@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
-import { useCall } from '../../context/CallContext';
 import { Avatar } from '../common/Avatar';
 import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
 import { DirectMessage, User } from '../../types';
@@ -442,7 +441,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     deleteMessage,
   } = useLalao();
 
-  const { startCall } = useCall();
 
   // Text / editing state
   const [inputMessage, setInputMessage] = useState('');
@@ -1248,40 +1246,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {!(conv as any).isGroupChat && !(conv as any).isPageConvo && (
-                <>
-                  <button
-                    id="btn-chat-voice-call"
-                    type="button"
-                    onClick={async () => {
-                      const res = await startCall({ recipient: conv.participant, type: 'voice', conversationId: conv.id });
-                      if (!res.success) {
-                        triggerShareToast(res.reason || 'Could not start call');
-                      }
-                    }}
-                    className="rounded-full p-2 text-theme-secondary hover:bg-theme-surface-hover hover:text-[#5E43F3] active:scale-95 transition-all cursor-pointer"
-                    title="Voice call"
-                    aria-label="Voice call"
-                  >
-                    <Phone className="w-4 h-4 stroke-[2.2]" />
-                  </button>
-                  <button
-                    id="btn-chat-video-call"
-                    type="button"
-                    onClick={async () => {
-                      const res = await startCall({ recipient: conv.participant, type: 'video', conversationId: conv.id });
-                      if (!res.success) {
-                        triggerShareToast(res.reason || 'Could not start call');
-                      }
-                    }}
-                    className="rounded-full p-2 text-theme-secondary hover:bg-theme-surface-hover hover:text-[#5E43F3] active:scale-95 transition-all cursor-pointer"
-                    title="Video call"
-                    aria-label="Video call"
-                  >
-                    <Video className="w-4 h-4 stroke-[2.2]" />
-                  </button>
-                </>
-              )}
               {isRoomChat && eggStatus && eggStatus.isEnabled && (
                 <RoomEggIndicator
                   points={eggStatus.availablePoints}
@@ -1470,23 +1434,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                             </span>
                           </div>
                         </div>
-
-                        {!(conv as any).isGroupChat && !(conv as any).isPageConvo && (
-                          <button
-                            type="button"
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              const isVid = msg.callType === 'video' || msg.text.toLowerCase().includes('video');
-                              const res = await startCall({ recipient: conv.participant, type: isVid ? 'video' : 'voice', conversationId: conv.id });
-                              if (!res.success) {
-                                triggerShareToast(res.reason || 'Could not start call');
-                              }
-                            }}
-                            className="px-2.5 py-1 rounded-full bg-[#5E43F3]/15 hover:bg-[#5E43F3]/25 text-[#8E79FC] text-[11px] font-semibold transition-colors shrink-0 cursor-pointer"
-                          >
-                            Call back
-                          </button>
-                        )}
                       </div>
                     ) : msg.viewOnce ? (
                       msg.viewOnceOpened ? (

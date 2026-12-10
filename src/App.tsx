@@ -40,9 +40,6 @@ import { SettingsPageView } from './components/profile/SettingsPageView';
 import { NotificationListener } from './components/notifications/NotificationListener';
 import { CommentsModal } from './components/common/CommentsModal';
 import { NotificationsModal } from './components/common/NotificationsModal';
-import { CallProvider } from './context/CallContext';
-import { IncomingCallModal } from './components/calls/IncomingCallModal';
-import { ActiveCallModal } from './components/calls/ActiveCallModal';
 import { AuthPromptModal } from './components/common/AuthPromptModal';
 import { PermissionPromptModal } from './components/permissions/PermissionPromptModal';
 import { DevicePermissionsModal } from './components/permissions/DevicePermissionsModal';
@@ -676,8 +673,6 @@ const LalaoAppContent: React.FC = () => {
       <CommentsModal />
       <NotificationsModal />
       <VideoFeedModal />
-      <IncomingCallModal />
-      <ActiveCallModal />
 
       {!['create-post'].includes(activeTab) && <CycleStoryViewerModal />}
       {!['create-post'].includes(activeTab) && <PermissionPromptModal />}
@@ -736,9 +731,7 @@ const LalaoApp: React.FC = () => (
   <KlyroWalletProvider>
     <EventDistributionProvider>
       <LalaoProvider>
-        <CallProvider>
-          <LalaoAppContent />
-        </CallProvider>
+        <LalaoAppContent />
       </LalaoProvider>
     </EventDistributionProvider>
   </KlyroWalletProvider>
