@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 import { BookOpen, Check, Clock3, ExternalLink, X, Clapperboard } from 'lucide-react';
 
 type ApplicationStatus = 'pending' | 'approved' | 'rejected';
@@ -10,8 +10,8 @@ export const AdminMangaCreatorApplications: React.FC = () => {
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const applications = useQuery(api.creators.listProfessionalCreatorApplications, { status });
-  const reviewApplication = useMutation(api.creators.reviewProfessionalCreatorApplication);
+  const applications = useBackendQuery<any[]>(null, 'app-user', 'listProfessionalCreatorApplications', { status });
+  const reviewApplication = useBackendMutation(null, 'app-user', 'reviewProfessionalCreatorApplication');
 
   const handleReview = async (applicationId: string, decision: 'approved' | 'rejected') => {
     setProcessingId(applicationId);

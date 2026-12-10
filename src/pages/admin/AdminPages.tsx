@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+import { UserIdentity } from '../../components/common/UserIdentity';
 import { Search, Building2, Users, Edit2, Play, Camera, X, Image as ImageIcon } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { uploadImageToCloudinary } from '../../lib/cloudinary';
@@ -17,21 +17,21 @@ export const AdminPages: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState('');
 
   const { generateCloudinarySignature } = useLalao();
-  const pages = useQuery(api.admin.listPages, {
+  const pages = useBackendQuery<any[]>(null, 'app-user', 'listPages', {
     search: search || undefined,
     type: typeFilter || undefined,
     limit: 100,
   });
 
-  const bootstrapPages = useMutation(api.admin.bootstrapPlatformPages);
-  const assignOwner = useMutation(api.admin.assignPageOwner);
-  const updatePageMedia = useMutation(api.admin.updatePageMediaByAdmin);
+  const bootstrapPages = useBackendMutation(null, 'app-user', 'bootstrapPlatformPages');
+  const assignOwner = useBackendMutation(null, 'app-user', 'assignPageOwner');
+  const updatePageMedia = useBackendMutation(null, 'app-user', 'updatePageMediaByAdmin');
 
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [selectedPage, setSelectedPage] = useState<any>(null);
   const [targetEmail, setTargetEmail] = useState('');
   const [userSearch, setUserSearch] = useState('');
-  const searchResults = useQuery(api.admin.listUsers, assignModalOpen ? { search: userSearch || undefined, limit: 5 } : 'skip') || [];
+  const searchResults = useBackendQuery<any[]>(null, 'app-user', 'listUsers', assignModalOpen ? { search: userSearch || undefined, limit: 5 } : 'skip') || [];
   const [assigning, setAssigning] = useState(false);
   const [bootstrapping, setBootstrapping] = useState(false);
 
@@ -379,7 +379,7 @@ export const AdminPages: React.FC = () => {
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-theme-primary truncate">{u.name}</p>
+                          <UserIdentity user={u} className="text-sm font-bold text-theme-primary" badgeSize="xs" />
                           <p className="text-xs text-theme-tertiary truncate">@{u.username} • {u.email}</p>
                         </div>
                         {targetEmail === u.email && (

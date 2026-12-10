@@ -28,9 +28,7 @@ import {
   ShieldCheck,
   Info
 } from 'lucide-react';
-import { useQuery, useMutation, useAction } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
-import { Id } from '../../../convex/_generated/dataModel';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import { AppIcon } from '../common/AppIcon';
 import { CampaignImageUploader } from './CampaignImageUploader';
@@ -38,10 +36,10 @@ import { CampaignVideoUploader } from './CampaignVideoUploader';
 
 export const AdvertiserDashboard: React.FC = () => {
   const { currentUser, location } = useLalao();
-  const campaigns = useQuery(api.ads.getMyCampaigns);
-  const advertizableRooms = useQuery(api.ads.getAdvertisableRooms);
+  const campaigns = useBackendQuery<any[]>(null, 'app-social', 'getMyCampaigns');
+  const advertizableRooms = useBackendQuery<any[]>(null, 'app-social', 'getAdvertisableRooms');
   const [activeView, setActiveView] = useState<'list' | 'create' | 'details'>('list');
-  const [selectedCampaignId, setSelectedCampaignId] = useState<Id<"adCampaigns"> | null>(null);
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
 
   // Stats calculation
   const totalCampaigns = campaigns?.length || 0;
@@ -216,7 +214,7 @@ export const AdvertiserDashboard: React.FC = () => {
  * Individual Campaign Item in List
  */
 const CampaignRowItem: React.FC<{ campaign: any; onSelect: () => void }> = ({ campaign, onSelect }) => {
-  const togglePause = useMutation(api.ads.togglePauseCampaign);
+  const togglePause = useBackendMutation(null, 'app-social', 'togglePauseCampaign');
   const [isToggling, setIsToggling] = useState(false);
 
   const statusColors: Record<string, string> = {
@@ -314,13 +312,13 @@ const CampaignRowItem: React.FC<{ campaign: any; onSelect: () => void }> = ({ ca
 /**
  * Multi-Step Campaign Creation Flow
  */
-const CampaignCreationWizard: React.FC<{ onSuccess: (id: any) => void; onCancel: () => void; advertizableRooms: Array<{ _id: Id<"groupChats">; name: string; category?: string; memberCount: number }> }> = ({
+const CampaignCreationWizard: React.FC<{ onSuccess: (id: any) => void; onCancel: () => void; advertizableRooms: Array<{ _id: string; name: string; category?: string; memberCount: number }> }> = ({
   onSuccess,
   onCancel,
   advertizableRooms,
 }) => {
   const { currentUser, location, posts } = useLalao();
-  const createCampaignMutation = useMutation(api.ads.createCampaign);
+  const createCampaignMutation = useBackendMutation(null, 'app-wallet', 'createCampaign');
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -413,7 +411,7 @@ const CampaignCreationWizard: React.FC<{ onSuccess: (id: any) => void; onCancel:
         objective,
         format,
         placement,
-        roomId: placement === 'room' ? roomId as Id<"groupChats"> : undefined,
+        roomId: placement === 'room' ? roomId : undefined,
         promotedPostId: format === 'promoted_post' && promotedPostId ? (promotedPostId as any) : undefined,
         creative: {
           headline: headline.trim(),
@@ -871,12 +869,12 @@ const CampaignCreationWizard: React.FC<{ onSuccess: (id: any) => void; onCancel:
 /**
  * Campaign Details & hosted checkout action view
  */
-const CampaignDetailsView: React.FC<{ campaignId: Id<"adCampaigns">; onBack: () => void }> = ({
+const CampaignDetailsView: React.FC<{ campaignId: string; onBack: () => void }> = ({
   campaignId,
   onBack,
 }) => {
-  const campaign = useQuery(api.ads.getCampaignById, { campaignId });
-  const initializePayment = useAction(api.adActions.initializeCampaignPayment);
+  const campaign = useBackendQuery<any>(null, 'app-social', 'getCampaignById', { campaignId });
+  const initializePayment = useBackendMutation(null, 'app-wallet', 'initializeCampaignPayment');
 
   const [isPaying, setIsPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);

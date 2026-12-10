@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';
 import { Avatar } from '../common/Avatar';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { 
   Users, 
   X, 
@@ -41,7 +41,7 @@ export const CreateGroupChatModal: React.FC = () => {
     showAuthPrompt,
   } = useLalao();
   const { isAuthenticated } = useAuth();
-  const createGroup = useMutation(api.groups.createGroup);
+  const createGroup = useBackendMutation(api.groups.createGroup, 'app-social', 'createGroup');
 
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');

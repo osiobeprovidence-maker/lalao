@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { useQuery, useMutation, useAction } from "convex/react";
-import { api } from "../../../convex/_generated/api";
+import { useBackendAction, useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { useCurrentUserQuery } from '../../hooks/useCurrentUserQuery';
+import { notifyWalletDataUpdated, useWalletBackend, useWalletBackendData } from '../../hooks/useWalletBackend';
+import { invokeSupabaseFunction, isSupabaseDataBackendEnabled } from '../../lib/supabase';
 import {
   ArrowLeft, ArrowUpRight, Copy, Plus, Check, Settings,
   MoreHorizontal, Wallet, ChevronRight, ChevronDown, X, Search, History,
@@ -85,21 +87,31 @@ export const WalletModal: React.FC = () => {
     triggerShareToast
   } = useLalao();
 
-  const wallet = useQuery(api.wallet.getWallet);
-  const dbTransactions = useQuery(api.wallet.getTransactions);
-  const currentUser = useQuery(api.users.getCurrentUser);
-  const userRole = useQuery(api.admin.getMyRole);
+  const supabaseWalletEnabled = isSupabaseDataBackendEnabled();
+  const supabaseWalletData = useWalletBackendData();
+  const walletBackend = useWalletBackend();
+  const wallet = supabaseWalletData.wallet;
+  const dbTransactions = supabaseWalletData.transactions;
+
+  // When Supabase is the wallet backend, a secure (hashed) PIN is the source of
+  // truth. Legacy wallets migrated from Convex plaintext credentials flag
+  // `pinRequiresSetup` and must establish a new PIN before PIN-authorized
+  // transactions, even though the legacy `hasPin` flag may still be true.
+  const walletNeedsPinSetup = Boolean((wallet as any)?.pinRequiresSetup || !(wallet as any)?.hasPin);
+  const walletPinEnabled = Boolean((wallet as any)?.hasPin && !(wallet as any)?.pinRequiresSetup);
+  const { data: currentUser } = useCurrentUserQuery();
+  const userRole = useBackendQuery<string>(null, 'app-user', 'getMyRole', {}, { unauthenticatedFallback: 'user' });
   const isDevAdmin = userRole === 'super_admin' || userRole === 'admin';
   // Reward balance powers the wallet's points pill and inline Rewards screen.
   // The backend returns null for anonymous users, so this is safe globally.
-  const rewardBalance = useQuery(api.rewards.getUserRewardBalance, {});
+  const rewardBalance = useBackendQuery<any>(null, 'app-wallet', 'getUserRewardBalance', {}, { unauthenticatedFallback: null });
 
-  const performTransferCredits = useMutation(api.wallet.transferCredits);
-  const performTransferCrypto = useMutation(api.wallet.transferCrypto);
-  const performTopUp = useMutation(api.wallet.topUp);
-  const performSetWalletPin = useMutation(api.wallet.setWalletPin);
-  const performRequestPinResetOtp = useAction(api.wallet.requestPinResetOtp);
-  const performResetWalletPinWithOtp = useMutation(api.wallet.resetWalletPinWithOtp);
+  const performTransferCredits = useBackendMutation(null, 'app-wallet', 'transferCredits');
+  const performTransferCrypto = useBackendMutation(null, 'app-wallet', 'transferCrypto');
+  const performTopUp = useBackendMutation(null, 'app-wallet', 'topUp');
+  const performSetWalletPin = useBackendMutation(null, 'app-wallet', 'createWalletPin');
+  const performRequestPinResetOtp = useBackendAction(null, 'app-wallet', 'requestPinResetOtp');
+  const performResetWalletPinWithOtp = useBackendMutation(null, 'app-wallet', 'resetPinWithOtp');
 
   // Settings / PIN State
   const [isPinSectionExpanded, setIsPinSectionExpanded] = useState(false);
@@ -115,32 +127,82 @@ export const WalletModal: React.FC = () => {
   const [forgotPinConfirmPin, setForgotPinConfirmPin] = useState('');
   const [forgotPinEmailMasked, setForgotPinEmailMasked] = useState('');
   const [isRequestingOtp, setIsRequestingOtp] = useState(false);
-  const performInitializeFunding = useAction((api as any).bachs?.initializeBachsFunding || api.wallet.initializeFunding);
-  const performVerifyFunding = useAction(api.bachs.verifyBachsFunding);
-  const performPurchaseService = useAction(api.market.purchaseService);
-  const fetchVariations = useAction(api.market.getVariations);
-  const fetchCablePackages = useAction(api.market.getCablePackages);
-  const verifyElectricityMeter = useAction(api.market.verifyElectricityMeter);
-  const verifyCableSmartcard = useAction(api.market.verifyCableSmartcard);
-  const verifyBettingCustomer = useAction(api.market.verifyBettingCustomer);
-  const fetchSmilePackages = useAction(api.market.getSmilePackages);
-  const fetchSpectranetPackages = useAction(api.market.getSpectranetPackages);
-  const fetchWAECPackages = useAction(api.market.getWAECPackages);
-  const fetchJAMBPackages = useAction(api.market.getJAMBPackages);
-  const serviceSettings = useQuery(api.clubkonnect.getCustomerServiceSettings);
+  const performInitializeFunding = useBackendAction(null, 'app-wallet', 'initializeFunding');
+  const performVerifyFunding = useBackendAction(null, 'app-wallet', 'verifyFunding');
+  const initializeWalletFunding = useCallback((args: { amount: number; reference: string; userId?: string }): Promise<any> => {
+    return supabaseWalletEnabled
+      ? invokeSupabaseFunction<any>('app-wallet', { operation: 'initializeFunding', payload: args })
+      : performInitializeFunding(args);
+  }, [supabaseWalletEnabled, performInitializeFunding]);
+  const verifyWalletFunding = useCallback(async (args: { reference: string; sessionId?: string }): Promise<any> => {
+    if (!supabaseWalletEnabled) return performVerifyFunding(args);
+    const result = await invokeSupabaseFunction<any>('app-wallet', { operation: 'verifyFunding', payload: args });
+    if (result?.success) notifyWalletDataUpdated();
+    return result;
+  }, [supabaseWalletEnabled, performVerifyFunding]);
+
+  // Supabase-backed PIN operations. When the staged backend is enabled, PIN
+  // creation/change/reset are verified server-side (never client-supplied IDs)
+  // and the plaintext PIN never travels beyond the Edge Function.
+  const handleSetWalletPin = useCallback(async (args: { pin: string; oldPin?: string }): Promise<any> => {
+    if (supabaseWalletEnabled) {
+      if (args.oldPin) {
+        return walletBackend.changeWalletPin({ oldPin: args.oldPin, newPin: args.pin });
+      }
+      return walletBackend.createWalletPin(args.pin);
+    }
+    return performSetWalletPin(args);
+  }, [supabaseWalletEnabled, walletBackend, performSetWalletPin]);
+
+  const handleRequestPinResetOtp = useCallback(async (): Promise<any> => {
+    if (supabaseWalletEnabled) return walletBackend.requestPinResetOtp();
+    return performRequestPinResetOtp();
+  }, [supabaseWalletEnabled, walletBackend, performRequestPinResetOtp]);
+
+  const handleResetWalletPinWithOtp = useCallback(async (args: { otp: string; newPin: string }): Promise<any> => {
+    if (supabaseWalletEnabled) return walletBackend.resetPinWithOtp(args);
+    return performResetWalletPinWithOtp(args);
+  }, [supabaseWalletEnabled, walletBackend, performResetWalletPinWithOtp]);
+
+  const handleTransferCredits = useCallback(async (args: { amount: number; recipientPageId: string; pin: string }): Promise<any> => {
+    if (supabaseWalletEnabled) return walletBackend.transferCredits(args);
+    return performTransferCredits(args);
+  }, [supabaseWalletEnabled, walletBackend, performTransferCredits]);
+
+  const performPurchaseService = useBackendAction(null, 'app-wallet', 'marketPurchase');
+
+  const handleMarketPurchase = useCallback(async (args: {
+    serviceCategory: string; provider: string; customerIdentifier: string;
+    product?: string; variationId?: string; amount: number; fee?: number;
+    pin: string; network?: string; meterType?: string;
+  }): Promise<any> => {
+    if (supabaseWalletEnabled) return walletBackend.marketPurchase(args);
+    return performPurchaseService(args);
+  }, [supabaseWalletEnabled, walletBackend, performPurchaseService]);
+
+  const fetchVariations = useBackendAction(null, 'app-wallet', 'getVariations');
+  const fetchCablePackages = useBackendAction(null, 'app-wallet', 'getCablePackages');
+  const verifyElectricityMeter = useBackendAction(null, 'app-wallet', 'verifyElectricityMeter');
+  const verifyCableSmartcard = useBackendAction(null, 'app-wallet', 'verifyCableSmartcard');
+  const verifyBettingCustomer = useBackendAction(null, 'app-wallet', 'verifyBettingCustomer');
+  const fetchSmilePackages = useBackendAction(null, 'app-wallet', 'getSmilePackages');
+  const fetchSpectranetPackages = useBackendAction(null, 'app-wallet', 'getSpectranetPackages');
+  const fetchWAECPackages = useBackendAction(null, 'app-wallet', 'getWAECPackages');
+  const fetchJAMBPackages = useBackendAction(null, 'app-wallet', 'getJAMBPackages');
+  const serviceSettings = useBackendQuery<any>(null, 'app-wallet', 'getCustomerServiceSettings', {}, { unauthenticatedFallback: null });
 
   // Subscriptions Marketplace Queries & State
-  const subscriptionCatalogue = useQuery(api.subscriptions.getJointheQCatalogue, {}) || [];
-  const userMemberships = useQuery(api.subscriptions.getMySubscriptions) || [];
+  const subscriptionCatalogue = useBackendQuery<any[]>(null, 'app-wallet', 'getJointheQCatalogue', {}, { unauthenticatedFallback: [] }) || [];
+  const userMemberships = useBackendQuery<any[]>(null, 'app-wallet', 'getMySubscriptions', {}, { unauthenticatedFallback: [] }) || [];
   const [selectedSubCategory, setSelectedSubCategory] = useState<string>('All');
   const [subscriptionSearchQuery, setSubscriptionSearchQuery] = useState<string>('');
   const [selectedWalletSubscription, setSelectedWalletSubscription] = useState<any>(null);
 
   // Crypto wallet — real Web3 connection
   const web3 = useWeb3Wallet();
-  const dbCryptoWallets = useQuery(api.cryptoWallets.getCryptoWallets);
-  const saveCryptoWallet = useMutation(api.cryptoWallets.saveCryptoWallet);
-  const disconnectCryptoWallet = useMutation(api.cryptoWallets.disconnectCryptoWallet);
+  const dbCryptoWallets = useBackendQuery<any[]>(null, 'app-wallet', 'getCryptoWallets', {}, { unauthenticatedFallback: [] });
+  const saveCryptoWallet = useBackendMutation(null, 'app-wallet', 'saveCryptoWallet');
+  const disconnectCryptoWallet = useBackendMutation(null, 'app-wallet', 'disconnectCryptoWallet');
   const [addressCopied, setAddressCopied] = useState(false);
 
   const [currentView, setCurrentView] = useState<WalletView>('home');
@@ -206,6 +268,7 @@ export const WalletModal: React.FC = () => {
   const [fundingError, setFundingError] = useState('');
   const [fundingStatusMessage, setFundingStatusMessage] = useState('');
   const [activePaymentRef, setActivePaymentRef] = useState<string>('');
+  const [activeBatchSessionId, setActiveBatchSessionId] = useState<string>('');
 
   // Withdrawal accounts: genuine, user-entered accounts only.
   // Never seed or display fictional bank accounts.
@@ -247,9 +310,9 @@ export const WalletModal: React.FC = () => {
     setFundingStatusMessage('Verifying payment with BACHS gateway...');
     navigateTo('fund_pending');
     try {
-      const result = await performVerifyFunding({
+      const result = await verifyWalletFunding({
         reference: referenceToVerify,
-        sessionId,
+        sessionId: sessionId || activeBatchSessionId || undefined,
       });
 
       if (result.success) {
@@ -389,10 +452,12 @@ export const WalletModal: React.FC = () => {
     };
   }, [isWalletModalOpen, setIsWalletModalOpen]);
 
-  const searchResults = useQuery(api.search.globalSearch, {
-    query: searchQuery,
-    filter: flowAssetType === 'LALAO_CREDITS' ? 'shop' : 'people'
-  });
+  const searchResults = useBackendQuery<any>(
+    null,
+    'app-search',
+    'globalSearch',
+    searchQuery ? { query: searchQuery, filter: flowAssetType === 'LALAO_CREDITS' ? 'shop' : 'people' } : 'skip',
+  );
 
   const filteredUsers = useMemo(() => {
     if (!searchQuery || !searchResults) return [];
@@ -406,7 +471,7 @@ export const WalletModal: React.FC = () => {
     const amt = parseFloat(flowAmount);
     try {
       if (flowAssetType === 'LALAO_CREDITS') {
-        const result = await performTransferCredits({
+        const result = await handleTransferCredits({
           amount: amt,
           recipientPageId: flowRecipient?.id as any,
           pin: pin
@@ -513,12 +578,14 @@ export const WalletModal: React.FC = () => {
             </h2>
           </div>
           <div className="flex items-center gap-2">
-            {currentView === 'home' && rewardBalance && (
+            {currentView === 'home' && (
               <button
                 onClick={() => navigateTo('rewards')}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#5E43F3]/10 border border-[#5E43F3]/20 text-[#5E43F3] hover:bg-[#5E43F3]/20 hover:text-[#4E34E0] transition-colors text-xs font-bold"
               >
-                {rewardBalance.availablePoints.toLocaleString()} pts
+                {typeof rewardBalance?.availablePoints === 'number'
+                  ? `${rewardBalance.availablePoints.toLocaleString()} pts`
+                  : 'Rewards'}
               </button>
             )}
             {currentView === 'home' && (
@@ -546,7 +613,7 @@ export const WalletModal: React.FC = () => {
                   <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-[#5E43F3] to-[#8A74F7]"></div>
 
                   <div className="text-4xl font-black text-theme-primary tracking-tighter mb-2">
-                    {internalBalance.toLocaleString()} LC
+                    {(typeof internalBalance === 'number' && Number.isFinite(internalBalance) ? internalBalance : 0).toLocaleString()} LC
                   </div>
                   <p className="text-xs text-theme-secondary text-center mb-6 max-w-[220px]">
                     Used for: Subscriptions & LaLao Partner Businesses
@@ -916,7 +983,7 @@ export const WalletModal: React.FC = () => {
                       )}
 
                       {/* CASE 1: PIN is already set, showing clean active status card with action buttons */}
-                      {(wallet as any)?.hasPin && !isChangingPin && !isForgotPinMode && (
+                      {walletPinEnabled && !isChangingPin && !isForgotPinMode && (
                         <div className="space-y-4 pt-1">
                           <div className="bg-theme-base/60 border border-theme-divider-light rounded-xl p-3.5 flex items-center justify-between">
                             <div className="flex items-center gap-3">
@@ -953,7 +1020,7 @@ export const WalletModal: React.FC = () => {
                                 setPinChangeSuccess('');
                                 setIsRequestingOtp(true);
                                 try {
-                                  const res = await performRequestPinResetOtp();
+                                  const res = await handleRequestPinResetOtp();
                                   setForgotPinEmailMasked(res.email || '');
                                   setIsForgotPinMode(true);
                                   setIsChangingPin(false);
@@ -974,7 +1041,7 @@ export const WalletModal: React.FC = () => {
                       )}
 
                       {/* CASE 2: Change PIN form (revealed when user clicks "Change PIN") */}
-                      {(wallet as any)?.hasPin && isChangingPin && !isForgotPinMode && (
+                      {walletPinEnabled && isChangingPin && !isForgotPinMode && (
                         <div className="space-y-3 pt-1">
                           <div className="flex items-center justify-between pb-1">
                             <span className="text-xs font-black text-theme-primary uppercase tracking-wider">Change Security PIN</span>
@@ -1056,7 +1123,7 @@ export const WalletModal: React.FC = () => {
                                 }
                                 setIsProcessing(true);
                                 try {
-                                  const res = await performSetWalletPin({
+                                  const res = await handleSetWalletPin({
                                     pin: newWalletPinInput,
                                     oldPin: oldWalletPinInput,
                                   });
@@ -1086,7 +1153,7 @@ export const WalletModal: React.FC = () => {
                                 setPinChangeSuccess('');
                                 setIsRequestingOtp(true);
                                 try {
-                                  const res = await performRequestPinResetOtp();
+                                  const res = await handleRequestPinResetOtp();
                                   setForgotPinEmailMasked(res.email || '');
                                   setIsForgotPinMode(true);
                                   setIsChangingPin(false);
@@ -1192,7 +1259,7 @@ export const WalletModal: React.FC = () => {
                                 }
                                 setIsProcessing(true);
                                 try {
-                                  const res = await performResetWalletPinWithOtp({
+                                  const res = await handleResetWalletPinWithOtp({
                                     otp: forgotPinOtp,
                                     newPin: forgotPinNewPin,
                                   });
@@ -1222,7 +1289,7 @@ export const WalletModal: React.FC = () => {
                                 setPinChangeSuccess('');
                                 setIsRequestingOtp(true);
                                 try {
-                                  const res = await performRequestPinResetOtp();
+                                  const res = await handleRequestPinResetOtp();
                                   setForgotPinEmailMasked(res.email || '');
                                   setPinChangeSuccess(`New code sent to ${res.email || 'your email'}.`);
                                 } catch (err: any) {
@@ -1240,7 +1307,7 @@ export const WalletModal: React.FC = () => {
                       )}
 
                       {/* CASE 4: Initial PIN setup when no PIN is yet configured */}
-                      {!(wallet as any)?.hasPin && !isForgotPinMode && (
+                      {walletNeedsPinSetup && !isForgotPinMode && (
                         <div className="space-y-3 pt-1">
                           <div>
                             <label className="block text-xs font-bold text-theme-tertiary uppercase tracking-wider mb-1.5">Create 4-Digit PIN</label>
@@ -1277,7 +1344,7 @@ export const WalletModal: React.FC = () => {
                               }
                               setIsProcessing(true);
                               try {
-                                const res = await performSetWalletPin({
+                                const res = await handleSetWalletPin({
                                   pin: newWalletPinInput,
                                 });
                                 setPinChangeSuccess(res.message || "PIN saved successfully!");
@@ -1847,9 +1914,10 @@ export const WalletModal: React.FC = () => {
                    <button
                      onClick={async () => {
                        setIsProcessing(true);
+                       setActiveBatchSessionId('');
                        setFundingStatusMessage('Initializing secure BACHS checkout...');
                        try {
-                         const initRes = await performInitializeFunding({
+                         const initRes = await initializeWalletFunding({
                            amount: parseFloat(flowAmount),
                            reference: currentFundingReference,
                            userId: currentUser?.id,
@@ -1858,6 +1926,7 @@ export const WalletModal: React.FC = () => {
                          if (initRes && initRes.reference) {
                            setActivePaymentRef(initRes.reference);
                          }
+                         if (typeof initRes?.sessionId === 'string') setActiveBatchSessionId(initRes.sessionId);
 
                          if (initRes?.checkoutUrl) {
                            // Navigate to pending while opening BACHS hosted checkout
@@ -1918,7 +1987,7 @@ export const WalletModal: React.FC = () => {
                  </div>
 
                  <button
-                   onClick={() => handleVerifyBachsPayment(currentFundingReference)}
+                   onClick={() => handleVerifyBachsPayment(currentFundingReference, activeBatchSessionId || undefined)}
                    disabled={isProcessing}
                    className="px-6 py-3 rounded-xl bg-theme-surface hover:bg-theme-surface-hover border border-theme-divider text-theme-primary font-bold text-sm transition-all"
                  >
@@ -4373,7 +4442,7 @@ export const WalletModal: React.FC = () => {
                  onClick={async () => {
                    setIsProcessing(true);
                    try {
-                     const res = await performPurchaseService({
+                     const res = await handleMarketPurchase({
                        serviceCategory: marketServiceType,
                        provider: marketProvider,
                        customerIdentifier: marketCustomerIdentifier,

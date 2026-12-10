@@ -6,7 +6,8 @@ import { transform } from 'esbuild';
 
 const functionPath = resolve('supabase/functions/app-search/index.ts');
 const source = readFileSync(functionPath, 'utf8')
-  .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__testWithLalaoAuth;');
+  .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__testWithLalaoAuth;')
+  .replace("import { sanitizeAvatarUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const module = { exports: {} as Record<string, unknown> };
@@ -76,6 +77,7 @@ function harness(options: { users?: User[]; pages?: Page[]; searches?: Search[] 
   const test = harness({
     searches: [
       { _id: 'person-ok', type: 'person', entityId: 'person-1', query: 'Ada', isVerified: false, verificationTier: 'none' },
+      { _id: 'person-expired', type: 'person', entityId: 'person-expired-user', query: 'Expired' },
       { _id: 'person-missing', type: 'person', entityId: 'deleted', query: 'Deleted', isVerified: true, verificationTier: 'premium' },
       { _id: 'person-no-id', type: 'person', query: 'No ID', isVerified: true, verificationTier: 'premium' },
       { _id: 'page', type: 'page', entityId: 'page-1', query: 'Lalao', isVerified: true, verificationTier: 'gold' },
@@ -83,7 +85,10 @@ function harness(options: { users?: User[]; pages?: Page[]; searches?: Search[] 
       { _id: 'keyword', type: 'keyword', query: 'music', isVerified: true, verificationTier: 'premium' },
       { _id: 'event', type: 'event', query: 'Festival' },
     ],
-    users: [{ _id: 'person-1', name: 'Ada Trusted', username: 'trusted', avatarUrl: 'trusted.png', verificationTier: 'gold', verificationStatus: 'active' }],
+    users: [
+      { _id: 'person-1', name: 'Ada Trusted', username: 'trusted', avatarUrl: 'trusted.png', verificationTier: 'gold', verificationStatus: 'active', verificationExpiresAt: Date.now() + 60_000 },
+      { _id: 'person-expired-user', verificationTier: 'priority', verificationStatus: 'active', verificationExpiresAt: Date.now() - 60_000 },
+    ],
     pages: [{ _id: 'page-1', name: 'Trusted Page', category: 'Community', avatar: 'page.png' }, { _id: 'shop-1', name: 'Trusted Shop', category: 'Retail', avatar: 'shop.png' }],
   });
   const response = await appSearch.fetch(test.request('getRecentSearches', {}), test.context);
@@ -93,13 +98,16 @@ function harness(options: { users?: User[]; pages?: Page[]; searches?: Search[] 
     _id: 'person-ok', type: 'person', entityId: 'person-1', query: 'Ada', isVerified: true,
     verificationTier: 'gold', title: 'Ada Trusted', subtitle: '@trusted', avatarUrl: 'trusted.png',
   });
+  assert.equal('verificationExpiresAt' in result[0], false, 'person search results never expose the user expiry timestamp');
   assert.deepEqual({ isVerified: result[1].isVerified, verificationTier: result[1].verificationTier }, { isVerified: false, verificationTier: 'none' });
+  assert.equal('verificationExpiresAt' in result[1], false, 'expired person search results do not expose the expiry timestamp');
   assert.deepEqual({ isVerified: result[2].isVerified, verificationTier: result[2].verificationTier }, { isVerified: false, verificationTier: 'none' });
-  assert.deepEqual({ title: result[3].title, subtitle: result[3].subtitle, avatarUrl: result[3].avatarUrl }, { title: 'Trusted Page', subtitle: 'Community', avatarUrl: 'page.png' });
-  assert.deepEqual({ title: result[4].title, subtitle: result[4].subtitle, avatarUrl: result[4].avatarUrl }, { title: 'Trusted Shop', subtitle: 'Retail', avatarUrl: 'shop.png' });
-  assert.equal(result[5].query, 'music');
-  assert.equal(result[5].isVerified, true, 'non-person search types retain their existing metadata');
-  assert.equal(result[6].query, 'Festival');
+  assert.deepEqual({ isVerified: result[3].isVerified, verificationTier: result[3].verificationTier }, { isVerified: false, verificationTier: 'none' });
+  assert.deepEqual({ title: result[4].title, subtitle: result[4].subtitle, avatarUrl: result[4].avatarUrl }, { title: 'Trusted Page', subtitle: 'Community', avatarUrl: 'page.png' });
+  assert.deepEqual({ title: result[5].title, subtitle: result[5].subtitle, avatarUrl: result[5].avatarUrl }, { title: 'Trusted Shop', subtitle: 'Retail', avatarUrl: 'shop.png' });
+  assert.equal(result[6].query, 'music');
+  assert.equal(result[6].isVerified, true, 'non-person search types retain their existing metadata');
+  assert.equal(result[7].query, 'Festival');
 }
 
 console.log('App search security tests passed (sanitize record payload, trusted person verification, fail-closed person fallbacks, and other search types).');

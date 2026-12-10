@@ -23,11 +23,11 @@ import {
   Briefcase,
   Tag,
 } from 'lucide-react';
-import { useAction, useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { SoundPickerModal, SelectedSoundData } from '../sounds/SoundPickerModal';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
+import { useBackendAction, useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Popover } from '../common/Popover';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { uploadImageToCloudinary } from '../../lib/cloudinary';
@@ -78,9 +78,11 @@ function PostComposerInner({
     generateCloudinarySignature,
   } = useLalao();
 
-  const generateUploadUrl = useMutation(api.social.generateUploadUrl);
-  const createMuxDirectUpload = useAction(api.mux.createDirectUpload);
-  const pollMuxStatus = useAction(api.mux.pollAndUpdatePost);
+  const generateUploadUrl = useBackendMutation(api.social.generateUploadUrl, 'app-social', 'generateUploadUrl');
+  const createR2VideoUpload = useBackendAction(api.mux.createDirectUpload, 'app-user', 'createR2VideoUpload');
+  const createMuxDirectUpload = useBackendAction(api.mux.createDirectUpload, 'app-user', 'createMuxDirectUpload');
+  const pollMuxStatus = useBackendAction(api.mux.pollAndUpdatePost, 'app-user', 'pollMuxAndUpdatePost', { invalidateSocial: true });
+  const checkMuxUploadStatus = useBackendAction(api.mux.pollAndUpdatePost, 'app-user', 'checkMuxUploadStatus');
 
   // States
   const [text, setText] = useState(initialText || '');
@@ -93,6 +95,55 @@ function PostComposerInner({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
+  const [restoredMuxUploadId, setRestoredMuxUploadId] = useState<string | null>(null);
+  const [restoredMuxState, setRestoredMuxState] = useState<{
+    status: 'checking' | 'uploading' | 'processing' | 'ready' | 'failed';
+    playbackId?: string;
+    playbackUrl?: string;
+    thumbnailUrl?: string;
+    error?: string;
+  } | null>(null);
+  const [showRecentUploadsModal, setShowRecentUploadsModal] = useState(false);
+
+  useEffect(() => {
+    if (!restoredMuxUploadId) {
+      setRestoredMuxState(null);
+      return;
+    }
+    let cancelled = false;
+    setRestoredMuxState({ status: 'checking' });
+    checkMuxUploadStatus({ muxUploadId: restoredMuxUploadId })
+      .then((res: any) => {
+        if (cancelled) return;
+        const status = res?.status;
+        if (status === 'ready' && res?.playbackId) {
+          setRestoredMuxState({
+            status: 'ready',
+            playbackId: res.playbackId,
+            playbackUrl: res.playbackUrl,
+            thumbnailUrl: res.thumbnailUrl,
+          });
+        } else if (status === 'failed' || status === 'errored') {
+          setRestoredMuxState({
+            status: 'failed',
+            error: res?.error || 'Saved video draft expired or failed to process.',
+          });
+        } else {
+          setRestoredMuxState({ status: status === 'uploading' ? 'uploading' : 'processing' });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRestoredMuxState({
+            status: 'failed',
+            error: 'Could not verify saved video draft status. Remove or replace it to continue.',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [restoredMuxUploadId]);
   const [attachedLocation, setAttachedLocation] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -161,11 +212,17 @@ function PostComposerInner({
   }, []);
 
   // Data for audience
-  const topicsData = useQuery(api.topics.listActiveTopics, currentUser ? {} : ('skip' as any));
-  const followedCommunities = useQuery(api.pages.getMyFollowedCommunities, currentUser ? {} : ('skip' as any));
+  const topicsData = useBackendQuery<any[]>(api.topics.listActiveTopics, 'app-social', 'listActiveTopics', currentUser ? {} : 'skip');
+  const followedCommunities = useBackendQuery<any[]>(api.pages.getMyFollowedCommunities, 'app-social', 'getMyFollowedCommunities', currentUser ? {} : 'skip');
 
   // Real drafts check
-  const draftsData = useQuery(api.social.getDrafts, currentUser ? {} : ('skip' as any));
+  const draftsData = useBackendQuery<any[]>(api.social.getDrafts, 'app-social', 'getDrafts', currentUser ? {} : 'skip');
+  const recentUploadsData = useBackendQuery<Array<{ url: string; createdAt: number; source: string }>>(
+    api.social.getDrafts,
+    'app-social',
+    'getRecentUploads',
+    currentUser && showRecentUploadsModal ? { limit: 24 } : 'skip'
+  );
   const hasDrafts = Boolean(draftsData && draftsData.length > 0);
   const [showDraftsModal, setShowDraftsModal] = useState(false);
 
@@ -173,6 +230,7 @@ function PostComposerInner({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const submitLockRef = useRef(false);
 
   const handleEmojiSelect = (emoji: string) => {
     const textarea = textareaRef.current;
@@ -207,6 +265,8 @@ function PostComposerInner({
     setSelectedFile(null);
     setMediaUrl('');
     setMediaType('image');
+    setRestoredMuxUploadId(null);
+    setShowRecentUploadsModal(false);
     setAttachedLocation(null);
     setAudience(initialPageRefId ? 'page' : 'everyone');
     setSelectedPageRefId(initialPageRefId || null);
@@ -236,14 +296,52 @@ function PostComposerInner({
     if (onClose) onClose();
   };
 
-  const hasDraftContent = Boolean(text.trim() || selectedFile || pollQuestion.trim() || gifUrl || eventDate);
+  const hasDraftContent = Boolean(
+    text.trim() || selectedFile || mediaUrl || restoredMuxUploadId || pollQuestion.trim() || gifUrl || eventDate
+  );
 
   const handleClose = async () => {
     if (hasDraftContent) {
       if (window.confirm('Save as draft?')) {
         try {
+          let draftMediaUrl: string | undefined;
+          let draftMediaType: 'image' | 'video' | undefined;
+
+          if (selectedFile) {
+            if (mediaType === 'video') {
+              const r2Response = await createR2VideoUpload({ contentType: selectedFile.type || 'video/mp4' });
+              const uploadUrl = r2Response?.uploadUrl;
+              const publicUrl = r2Response?.publicUrl;
+              if (typeof uploadUrl !== 'string' || !uploadUrl || typeof publicUrl !== 'string' || !publicUrl.startsWith('https://')) {
+                throw new Error('Could not initialize video upload for draft.');
+              }
+              await uploadFileWithProgress(uploadUrl, 'PUT', selectedFile, () => undefined);
+              draftMediaUrl = publicUrl;
+              draftMediaType = 'video';
+            } else {
+              const fileToUpload = selectedFile.type.startsWith('image/')
+                ? await compressImage(selectedFile, { maxWidth: 1600, quality: 0.82 })
+                : selectedFile;
+              const sig = await generateCloudinarySignature('posts');
+              const uploadedUrl = await uploadImageToCloudinary(fileToUpload, sig);
+              if (typeof uploadedUrl !== 'string' || !uploadedUrl.startsWith('https://')) {
+                throw new Error('Could not upload image for draft.');
+              }
+              draftMediaUrl = uploadedUrl;
+              draftMediaType = 'image';
+            }
+          } else if (restoredMuxUploadId) {
+            draftMediaUrl = `mux:${restoredMuxUploadId}`;
+            draftMediaType = 'video';
+          } else if (mediaUrl && !mediaUrl.startsWith('blob:')) {
+            draftMediaUrl = mediaUrl;
+            draftMediaType = mediaType;
+          }
+
           await saveDraft({
             text,
+            mediaUrl: draftMediaUrl,
+            mediaType: draftMediaType,
             audience,
             replyPermission,
             pollQuestion: showPoll ? pollQuestion : undefined,
@@ -252,8 +350,10 @@ function PostComposerInner({
             gifUrl: gifUrl || undefined,
           });
           triggerShareToast('Draft saved!');
-        } catch (err) {
-          console.error(err);
+        } catch (err: any) {
+          console.error('[Lalao Draft Save] Failed:', err);
+          triggerShareToast(err?.message || 'Failed to save draft media. Please try again.');
+          return;
         }
       }
     }
@@ -367,68 +467,75 @@ function PostComposerInner({
     });
 
   const handleSubmit = async () => {
-    if (!text.trim() && !selectedFile && !pollQuestion.trim()) return;
-    if (isSubmitting) return;
+    if (!text.trim() && !selectedFile && !mediaUrl && !restoredMuxUploadId && !pollQuestion.trim() && !gifUrl) return;
+    if (isSubmitting || submitLockRef.current) return;
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
 
     try {
-      let finalMediaUrl = mediaUrl;
+      let finalMediaUrl = mediaUrl && !mediaUrl.startsWith('blob:') ? mediaUrl : '';
       let finalMediaStorageId: string | undefined;
-      let finalMuxUploadId: string | undefined;
+      let finalMuxUploadId: string | undefined = restoredMuxUploadId || undefined;
+      let finalMuxPlaybackId: string | undefined = restoredMuxState?.status === 'ready' ? restoredMuxState.playbackId : undefined;
+      let finalMediaStatus: 'uploading' | 'processing' | 'ready' | 'failed' | undefined =
+        restoredMuxUploadId
+          ? restoredMuxState?.status === 'ready'
+            ? 'ready'
+            : 'processing'
+          : finalMediaUrl
+            ? 'ready'
+            : undefined;
+      if (restoredMuxUploadId && !selectedFile && restoredMuxState?.status === 'failed') {
+        triggerShareToast(restoredMuxState.error || 'Remove or replace the expired video draft before publishing.');
+        return;
+      }
       let finalMediaWidth: number | undefined;
       let finalMediaHeight: number | undefined;
 
       if (selectedFile) {
         if (mediaType === 'video') {
           try {
-            const { dataUrl, width, height } = await generateVideoPoster(selectedFile);
+            const { width, height } = await generateVideoPoster(selectedFile);
             finalMediaWidth = width;
             finalMediaHeight = height;
-            const { upload_url, upload_id } = await createMuxDirectUpload();
-            await uploadFileWithProgress(upload_url, 'PUT', selectedFile, () => undefined);
-            finalMuxUploadId = upload_id;
-            finalMediaUrl = dataUrl || mediaUrl;
-          } catch (muxErr) {
-            console.error('[Lalao Media Upload] Mux upload failed, falling back to storage:', muxErr);
-            try {
-              const uploadUrl = await generateUploadUrl();
-              const res = await uploadFileWithProgress(uploadUrl, 'POST', selectedFile, () => undefined);
-              finalMediaStorageId = res.storageId;
-              finalMediaUrl = '';
-            } catch (fallbackErr) {
-              console.error('[Lalao Media Upload] Video upload failed. All upload methods failed:', fallbackErr);
-              triggerShareToast('Video upload failed. Check your connection and try again.');
-              setIsSubmitting(false);
-              return;
+            const r2Response = await createR2VideoUpload({ contentType: selectedFile.type || 'video/mp4' });
+            const uploadUrl = r2Response?.uploadUrl;
+            const publicUrl = r2Response?.publicUrl;
+            if (typeof uploadUrl !== 'string' || !uploadUrl || typeof publicUrl !== 'string' || !publicUrl.startsWith('https://')) {
+              throw new Error('Invalid R2 video upload response.');
             }
+            await uploadFileWithProgress(uploadUrl, 'PUT', selectedFile, () => undefined);
+            finalMediaUrl = publicUrl;
+            finalMediaStatus = 'ready';
+          } catch (videoErr) {
+            console.error('[Lalao Media Upload] R2 video upload failed:', videoErr);
+            triggerShareToast('Video upload failed. Check your connection and try again.');
+            setIsSubmitting(false);
+            return;
           }
         } else {
           try {
             const fileToUpload = selectedFile.type.startsWith('image/')
               ? await compressImage(selectedFile, { maxWidth: 1600, quality: 0.82 })
               : selectedFile;
-            const uploadUrl = await generateUploadUrl();
-            const res = await uploadFileWithProgress(uploadUrl, 'POST', fileToUpload, () => undefined);
-            finalMediaStorageId = res.storageId;
-            finalMediaUrl = '';
-          } catch (storageErr) {
-            console.warn('[Lalao Media Upload] Storage upload failed; falling back to Cloudinary:', storageErr);
-            try {
-              const fileToUpload = selectedFile.type.startsWith('image/')
-                ? await compressImage(selectedFile, { maxWidth: 1600, quality: 0.82 })
-                : selectedFile;
-              const sig = await generateCloudinarySignature('posts');
-              finalMediaUrl = await uploadImageToCloudinary(fileToUpload, sig);
-            } catch (cloudErr) {
-              console.error('[Lalao Media Upload] Image upload failed:', cloudErr);
-              triggerShareToast('Image upload failed. Please try again.');
-              setIsSubmitting(false);
-              return;
+            const sig = await generateCloudinarySignature('posts');
+            const uploadedUrl = await uploadImageToCloudinary(fileToUpload, sig);
+            if (typeof uploadedUrl !== 'string' || !uploadedUrl.startsWith('https://')) {
+              throw new Error('Cloudinary returned an invalid image URL.');
             }
+            finalMediaUrl = uploadedUrl;
+            finalMediaStatus = 'ready';
+          } catch (cloudErr) {
+            console.error('[Lalao Media Upload] Cloudinary image upload failed:', cloudErr);
+            triggerShareToast('Image upload failed. Please try again.');
+            setIsSubmitting(false);
+            return;
           }
         }
       }
+
+      const verifiedGpsLocationName = location.isGpsDetected ? (location.name || '').trim() : '';
 
       let rallyData = undefined;
       if (rallyType) {
@@ -436,7 +543,7 @@ function PostComposerInner({
           type: rallyType,
           title: rallyTitle.trim(),
           description: rallyDescription.trim() || text.trim(),
-          location: rallyLocation.trim() || attachedLocation || location.name || 'Local',
+          location: rallyLocation.trim() || (attachedLocation || '').trim() || verifiedGpsLocationName,
           eventDate: rallyEventDate.trim(),
           eventTime: rallyEventTime.trim(),
           peopleNeeded: typeof rallyPeopleNeeded === 'number' ? rallyPeopleNeeded : undefined,
@@ -445,7 +552,7 @@ function PostComposerInner({
         };
       }
 
-      const postLocationName = rallyLocation.trim() || attachedLocation || location.name || '';
+      const postLocationName = rallyLocation.trim() || (attachedLocation || '').trim() || verifiedGpsLocationName;
       let postCoords: {
         lat?: number;
         lng?: number;
@@ -507,9 +614,13 @@ function PostComposerInner({
         text: text.trim(),
         mediaUrl: finalMediaUrl || undefined,
         mediaStorageId: finalMediaStorageId,
-        mediaType,
+        mediaType: selectedFile || finalMediaUrl || finalMuxUploadId ? mediaType : undefined,
         mediaWidth: finalMediaWidth,
         mediaHeight: finalMediaHeight,
+        muxUploadId: finalMuxUploadId,
+        muxPlaybackId: finalMuxPlaybackId,
+        mediaStatus: finalMediaStatus,
+        gifUrl: gifUrl || undefined,
         location: postLocationName || undefined,
         latitude: postCoords.lat,
         longitude: postCoords.lng,
@@ -525,6 +636,7 @@ function PostComposerInner({
         pollQuestion: showPoll ? pollQuestion.trim() : undefined,
         pollOptions: showPoll ? pollOptions.filter(o => o.trim() !== '') : undefined,
         pageRefId: selectedPageRefId || undefined,
+        groupRefId: selectedGroupRefId || undefined,
         contentTopics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
         rallyData: rallyData as any,
         // Sound attachment
@@ -537,17 +649,48 @@ function PostComposerInner({
         originalAudioVolume: attachedSound ? originalAudioVolume : undefined,
       });
 
-      if (finalMuxUploadId && created?.id) {
-        pollMuxStatus({ postId: created.id as any, uploadId: finalMuxUploadId }).catch(() => undefined);
+      if (!created?.id) {
+        return;
       }
 
-      triggerShareToast('Post published!');
+      if (finalMuxUploadId) {
+        const postId = created.id as any;
+        const muxUploadId = finalMuxUploadId;
+        void (async () => {
+          const maxAttempts = 12;
+          const intervalMs = 3000;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+              const pollRes = await pollMuxStatus({ postId, muxUploadId });
+              const status = pollRes?.status;
+              if (status === 'ready') return;
+              if (status === 'errored' || status === 'failed') {
+                console.error('[Lalao Mux Poll] Video processing failed:', pollRes);
+                triggerShareToast('Video processing failed. Please try uploading again.');
+                return;
+              }
+            } catch (pollErr) {
+              console.error(`[Lalao Mux Poll] Attempt ${attempt}/${maxAttempts} failed:`, pollErr);
+            }
+            if (attempt < maxAttempts) {
+              await new Promise((r) => setTimeout(r, intervalMs));
+            }
+          }
+          console.warn('[Lalao Mux Poll] Video processing still pending after max attempts.');
+        })();
+      }
+
       resetComposer();
+      setCreateFlowType(null);
+      setIsCreateSheetOpen(false);
+      setActiveTab('home');
+      onClose?.();
       onSuccess?.();
     } catch (err: any) {
       console.error('Post submit failed:', err);
       triggerShareToast(err?.message || 'Failed to publish post. Please try again.');
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -1026,6 +1169,47 @@ function PostComposerInner({
             </div>
           )}
 
+          {restoredMuxUploadId && !mediaUrl && (
+            <div className="relative mt-3 overflow-hidden rounded-[16px] border border-theme-divider bg-theme-surface-hover p-3">
+              {restoredMuxState?.status === 'ready' && restoredMuxState.thumbnailUrl ? (
+                <div className="relative">
+                  <img
+                    src={restoredMuxState.thumbnailUrl}
+                    alt="Restored video draft preview"
+                    className="max-h-[320px] w-full rounded-xl object-cover"
+                  />
+                  <span className="absolute bottom-2.5 left-2.5 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
+                    Video ready
+                  </span>
+                </div>
+              ) : restoredMuxState?.status === 'failed' ? (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500">
+                  {restoredMuxState.error || 'Saved video draft expired or failed. Remove or replace it to continue.'}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 py-4 text-xs text-theme-secondary">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#5E43F3]" />
+                  <span>
+                    {restoredMuxState?.status === 'checking'
+                      ? 'Checking saved video draft status...'
+                      : 'Video is processing on Mux. You can publish now or wait for preview.'}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setRestoredMuxUploadId(null);
+                  setRestoredMuxState(null);
+                }}
+                className="absolute right-2.5 top-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
+                aria-label="Remove restored video"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
           {mediaUrl && (
             <div className="relative mt-3 overflow-hidden rounded-[16px] border border-theme-divider bg-theme-surface-hover">
               {mediaType === 'video' ? (
@@ -1219,6 +1403,14 @@ function PostComposerInner({
             </button>
             <button
               type="button"
+              onClick={() => setShowRecentUploadsModal(true)}
+              className="flex h-9 items-center justify-center rounded-full px-2.5 text-xs font-semibold text-[#5E43F3] hover:bg-[#5E43F3]/10 transition"
+              title="Recent Uploads"
+            >
+              Recent
+            </button>
+            <button
+              type="button"
               onClick={() => videoInputRef.current?.click()}
               className="flex h-9 w-9 items-center justify-center rounded-full text-[#5E43F3] hover:bg-[#5E43F3]/10 transition"
               title="Video"
@@ -1327,7 +1519,7 @@ function PostComposerInner({
             id="single-post-submit"
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || (!text.trim() && !selectedFile && !pollQuestion.trim())}
+            disabled={isSubmitting || (!text.trim() && !selectedFile && !mediaUrl && !restoredMuxUploadId && !pollQuestion.trim() && !gifUrl)}
             className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#5E43F3] px-5 py-2 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#4E34E0] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Post'}
@@ -1372,22 +1564,106 @@ function PostComposerInner({
                       setText(draft.text || '');
                       setAudience(draft.audience || 'everyone');
                       setReplyPermission(draft.replyPermission || 'everyone');
+                      setGifUrl(draft.gifUrl || '');
+                      setSelectedPageRefId(draft.pageRefId || null);
+                      setSelectedFile(null);
+                      if (typeof draft.mediaUrl === 'string' && draft.mediaUrl.startsWith('mux:')) {
+                        setRestoredMuxUploadId(draft.mediaUrl.slice(4));
+                        setMediaUrl('');
+                        setMediaType('video');
+                      } else if (typeof draft.mediaUrl === 'string' && draft.mediaUrl && !draft.mediaUrl.startsWith('blob:')) {
+                        setRestoredMuxUploadId(null);
+                        setMediaUrl(draft.mediaUrl);
+                        setMediaType(draft.mediaType === 'video' ? 'video' : 'image');
+                      } else {
+                        setRestoredMuxUploadId(null);
+                        setMediaUrl('');
+                      }
                       if (draft.pollQuestion) {
                         setShowPoll(true);
                         setPollQuestion(draft.pollQuestion);
                         setPollOptions(draft.pollOptions || []);
+                      } else {
+                        setShowPoll(false);
+                        setPollQuestion('');
+                        setPollOptions([]);
                       }
                       setShowDraftsModal(false);
                     }}
-                    className="w-full text-left p-3 rounded-xl border border-theme-divider hover:bg-theme-base"
+                    className="w-full text-left p-3 rounded-xl border border-theme-divider hover:bg-theme-base flex items-center gap-3"
                   >
-                    <div className="text-sm text-theme-primary line-clamp-2">{draft.text || 'Empty text'}</div>
-                    <div className="text-xs text-theme-tertiary mt-1">{new Date(draft.updatedAt).toLocaleDateString()}</div>
+                    {typeof draft.mediaUrl === 'string' && draft.mediaUrl.startsWith('https://') && draft.mediaType !== 'video' && (
+                      <img src={draft.mediaUrl} alt="Draft media" className="h-11 w-11 rounded-lg object-cover shrink-0 border border-theme-divider" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm text-theme-primary line-clamp-2">{draft.text || (draft.mediaUrl ? 'Media draft' : 'Empty text')}</div>
+                      <div className="text-xs text-theme-tertiary mt-1 flex items-center gap-2">
+                        <span>{new Date(draft.updatedAt).toLocaleDateString()}</span>
+                        {draft.mediaUrl && (
+                          <span className="rounded bg-[#5E43F3]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#5E43F3]">
+                            {draft.mediaType === 'video' || String(draft.mediaUrl).startsWith('mux:') ? 'Video' : 'Image'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </button>
                 ))}
               </div>
             ) : (
               <div className="text-center py-6 text-sm text-theme-tertiary">No drafts yet.</div>
+            )}
+          </div>
+        </div>
+      )}
+      {showRecentUploadsModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-theme-surface p-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-theme-divider-light pb-3 mb-3">
+              <h3 className="font-bold text-theme-primary">Recent Uploads</h3>
+              <button
+                type="button"
+                onClick={() => setShowRecentUploadsModal(false)}
+                className="text-theme-tertiary hover:text-theme-primary"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {recentUploadsData === undefined ? (
+              <div className="flex items-center justify-center py-8 text-theme-tertiary">
+                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                <span className="text-sm">Loading recent uploads...</span>
+              </div>
+            ) : !Array.isArray(recentUploadsData) || recentUploadsData.length === 0 ? (
+              <div className="text-center py-8 text-sm text-theme-tertiary">
+                No recent image uploads yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 max-h-72 overflow-y-auto">
+                {recentUploadsData.map((item) => (
+                  <button
+                    key={item.url}
+                    type="button"
+                    onClick={() => {
+                      if (mediaUrl.startsWith('blob:')) {
+                        URL.revokeObjectURL(mediaUrl);
+                      }
+                      setSelectedFile(null);
+                      setRestoredMuxUploadId(null);
+                      setMediaType('image');
+                      setMediaUrl(item.url);
+                      setShowRecentUploadsModal(false);
+                    }}
+                    className="group relative aspect-square overflow-hidden rounded-xl border border-theme-divider bg-theme-base hover:ring-2 hover:ring-[#5E43F3]"
+                  >
+                    <img
+                      src={item.url}
+                      alt="Recent upload"
+                      className="h-full w-full object-cover transition group-hover:scale-105"
+                      loading="lazy"
+                    />
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>

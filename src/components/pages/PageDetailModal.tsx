@@ -48,9 +48,9 @@ import {
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Badge } from '../common/Badge';
 import { PostItem } from '../feed/PostItem';
 import { OrgEvent, ShopProduct } from '../../types';
@@ -148,11 +148,13 @@ export const PageDetailModal: React.FC = () => {
   const currentPage = pages ? (pages.find(p => p.id === activePageId || p.username === activePageId) || null) : undefined;
   const resolvedPageId = currentPage?.id;
 
-  const activePlans = useQuery(api.subscriptions.getPageSubscriptions, resolvedPageId && !isVirtualPage ? { pageId: resolvedPageId as any } : 'skip') || [];
-  const myMemberships = useQuery(api.subscriptions.getMyMemberships, currentUser ? { userId: (currentUser as any)._id || (currentUser as any).id } : 'skip') || [];
-  const pageLocations = useQuery(api.pages.getPageLocations, resolvedPageId && !isVirtualPage ? { pageId: resolvedPageId as any } : 'skip') || [];
-  const ensureRoomyOrg = useMutation((api.roomy as any)?.ensureRoomyOrganization);
-  const ensureJointheQ = useMutation(api.subscriptions.ensureJointheQPage);
+  const activePlans = useBackendQuery<any[]>(api.subscriptions.getPageSubscriptions, 'app-wallet', 'getPageSubscriptions', resolvedPageId && !isVirtualPage ? { pageId: resolvedPageId } : 'skip') || [];
+  const myMemberships = useBackendQuery<any[]>(api.subscriptions.getMyMemberships, 'app-wallet', 'getMyMemberships', currentUser ? { userId: (currentUser as any)._id || (currentUser as any).id } : 'skip') || [];
+  const pageLocations = useBackendQuery<any[]>(api.pages.getPageLocations, 'app-social', 'getPageLocations', resolvedPageId && !isVirtualPage ? { pageId: resolvedPageId } : 'skip') || [];
+  const ensureRoomyOrgMutation = useBackendMutation(null, 'app-social', 'ensureRoomyOrganization');
+  const ensureJointheQMutation = useBackendMutation(null, 'app-wallet', 'ensureJointheQPage');
+  const ensureRoomyOrg = async (args: any = {}) => ensureRoomyOrgMutation(args);
+  const ensureJointheQ = async (args: any = {}) => ensureJointheQMutation(args);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);

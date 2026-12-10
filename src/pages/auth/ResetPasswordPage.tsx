@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, ArrowRight, Loader2, Check, ShieldCheck } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppIcon } from '../../components/common/AppIcon';
+import { confirmPasswordReset, verifyPasswordResetCode } from 'firebase/auth';
+import { auth } from '../../lib/firebase';
 
 export const ResetPasswordPage: React.FC = () => {
   const navigate = useNavigate();
@@ -12,6 +14,26 @@ export const ResetPasswordPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [actionCode] = useState(() => new URLSearchParams(window.location.search).get('oobCode') ?? '');
+  const [isCodeValid, setIsCodeValid] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!auth || !actionCode) {
+      setIsCodeValid(false);
+      setError('This password reset link is invalid or incomplete. Request a new reset email.');
+      return () => { active = false; };
+    }
+    void verifyPasswordResetCode(auth, actionCode)
+      .then(() => { if (active) setIsCodeValid(true); })
+      .catch(() => {
+        if (active) {
+          setIsCodeValid(false);
+          setError('This password reset link has expired or was already used. Request a new reset email.');
+        }
+      });
+    return () => { active = false; };
+  }, [actionCode]);
 
   const strength = password.length === 0 ? 0 : password.length < 6 ? 1 : password.length < 10 ? 2 : /[^a-zA-Z0-9]/.test(password) ? 4 : 3;
   const strengthLabels = ['', 'Weak', 'Fair', 'Strong', 'Very strong'];
@@ -21,12 +43,23 @@ export const ResetPasswordPage: React.FC = () => {
     e.preventDefault();
     if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
     if (password !== confirm) { setError('Passwords do not match.'); return; }
+    if (!auth || !actionCode || isCodeValid !== true) { setError('This password reset link is not valid. Request a new reset email.'); return; }
     setError('');
     setIsLoading(true);
-    await new Promise((r) => setTimeout(r, 1200));
-    setIsLoading(false);
-    setDone(true);
-    setTimeout(() => navigate('/login'), 2000);
+    try {
+      await confirmPasswordReset(auth, actionCode, password);
+      setDone(true);
+      setTimeout(() => navigate('/login'), 2000);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setError(code === 'auth/weak-password'
+        ? 'Choose a stronger password.'
+        : code === 'auth/expired-action-code' || code === 'auth/invalid-action-code'
+          ? 'This password reset link has expired or was already used. Request a new reset email.'
+          : 'We could not update your password. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -105,7 +138,7 @@ export const ResetPasswordPage: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || isCodeValid !== true}
                 className="w-full py-3.5 rounded-xl bg-[#5E43F3] hover:bg-[#4E34E0] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-[#5E43F3]/25 disabled:opacity-60 cursor-pointer"
               >
                 {isLoading ? <><Loader2 className="w-4 h-4 animate-spin" /><span>Updating...</span></> : <><span>Reset Password</span><ArrowRight className="w-4 h-4" /></>}

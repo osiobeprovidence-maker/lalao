@@ -2,16 +2,22 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, MapPin, Users, Calendar, Chrome, Loader2 } from 'lucide-react';
 import { AppIcon } from '../../components/common/AppIcon';
-import { useAction, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
 import { createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
+import { useAuth } from '../../context/AuthContext';
 import { initiatePlaysoleLogin, PLAYSOLE_ENABLED } from '../../lib/playsoleAuth';
+import { ensureCurrentUserRecord, invokeSupabaseFunction, isSupabaseConfigured, isSupabaseDataBackendEnabled } from '../../lib/supabase';
 
 export const SignUpPage: React.FC = () => {
   const navigate = useNavigate();
-  const createUserRecord = useMutation(api.users.createUserRecord);
-  const sendVerificationOtp = useAction(api.emails.sendOtpEmail);
+  const canUsePlaysole = PLAYSOLE_ENABLED && isSupabaseConfigured();
+  const { selectFirebaseIdentity } = useAuth();
+  const provisionUserRecord = async (
+    hints: { email?: string; name?: string; avatarUrl?: string },
+    options?: { accessToken?: string | null },
+  ) => {
+    return ensureCurrentUserRecord(hints, options);
+  };
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,25 +38,30 @@ export const SignUpPage: React.FC = () => {
         setIsLoading(false);
         return;
       }
+      await selectFirebaseIdentity();
       const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const readyUser = userCredential.user ?? auth.currentUser;
       if (!readyUser) {
         throw new Error('Authentication is still loading. Please try again.');
       }
-      await readyUser.getIdToken(true);
-      
+      const freshIdToken = await readyUser.getIdToken(true);
+
       let attempts = 0;
-      while (attempts < 15) {
+      const maxAttempts = 3;
+      while (attempts < maxAttempts) {
         try {
-          await createUserRecord({ 
-            email: readyUser.email ?? undefined,
-            name: readyUser.displayName ?? undefined,
-            avatarUrl: readyUser.photoURL ?? undefined,
-          });
+          await provisionUserRecord(
+            {
+              email: readyUser.email ?? undefined,
+              name: readyUser.displayName ?? undefined,
+              avatarUrl: readyUser.photoURL ?? undefined,
+            },
+            { accessToken: freshIdToken },
+          );
           break;
         } catch (e: any) {
           if (e.message?.includes("Not authenticated")) {
-            await new Promise(r => setTimeout(r, 500));
+            await new Promise(r => setTimeout(r, 400));
             attempts++;
           } else {
             throw e;
@@ -60,11 +71,14 @@ export const SignUpPage: React.FC = () => {
       if (attempts >= 15) throw new Error('Server authentication timeout.');
 
       try {
-        // Creates and emails a fresh verification code; the page below lets the user verify.
-        await sendVerificationOtp();
+        if (isSupabaseDataBackendEnabled()) {
+          await invokeSupabaseFunction('app-user', { operation: 'sendOtpEmail', payload: {} });
+        } else {
+          throw new Error('Email verification is unavailable. Please try again later.');
+        }
       } catch (otpErr: any) {
-        // Never block signup on email delivery; the user can request a fresh code from /verify.
-        console.warn('Signup: failed to send verification email:', otpErr?.message ?? otpErr);
+        setError(otpErr?.message || 'Could not send the verification code. Please try again.');
+        return;
       }
       navigate('/verify', { state: { email: readyUser.email ?? undefined } });
     } catch (err: any) {
@@ -187,23 +201,22 @@ export const SignUpPage: React.FC = () => {
             </div>
 
             <div className="space-y-3">
-              {PLAYSOLE_ENABLED && (
               <button
                 type="button"
-                onClick={() => initiatePlaysoleLogin()}
-                className="w-full py-3.5 rounded-xl border border-black/10 dark:border-white/15 bg-black text-white hover:bg-neutral-900 font-bold text-base flex items-center justify-center gap-3 active:scale-[0.98] transition-all cursor-pointer shadow-sm"
+                disabled={!canUsePlaysole}
+                onClick={() => { if (canUsePlaysole) initiatePlaysoleLogin(); }}
+                className="w-full py-3.5 rounded-xl border border-black/10 dark:border-white/15 bg-black text-white hover:bg-neutral-900 font-bold text-base flex items-center justify-center gap-3 active:scale-[0.98] transition-all cursor-pointer shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <img 
-                  src="https://one.playsole.xyz/brand/playsole-logo.png" 
-                  alt="Playsole" 
-                  className="w-5 h-5 object-contain" 
+                <img
+                  src="https://one.playsole.xyz/brand/playsole-logo.png"
+                  alt="Playsole"
+                  className="w-5 h-5 object-contain"
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = 'https://one.playsole.xyz/brand/playsole-logo.png';
-                  }} 
+                  }}
                 />
-                <span>Sign in with Playsole</span>
+                <span>{canUsePlaysole ? 'Sign in with Playsole' : 'Playsole sign-in unavailable'}</span>
               </button>
-              )}
 
               <button
                 type="button"
@@ -213,29 +226,34 @@ export const SignUpPage: React.FC = () => {
                       setError('Authentication is not configured in this environment.');
                       return;
                     }
+                    await selectFirebaseIdentity();
                     const provider = new GoogleAuthProvider();
                     const credential = await signInWithPopup(auth, provider);
-                    await credential.user.getIdToken(true);
+                    const freshIdToken = await credential.user.getIdToken(true);
 
                     let attempts = 0;
-                    while (attempts < 15) {
+                    const maxAttempts = 3;
+                    while (attempts < maxAttempts) {
                       try {
-                        await createUserRecord({ 
-                          email: credential.user.email ?? undefined,
-                          name: credential.user.displayName ?? undefined,
-                          avatarUrl: credential.user.photoURL ?? undefined,
-                        });
+                        await provisionUserRecord(
+                          {
+                            email: credential.user.email ?? undefined,
+                            name: credential.user.displayName ?? undefined,
+                            avatarUrl: credential.user.photoURL ?? undefined,
+                          },
+                          { accessToken: freshIdToken },
+                        );
                         break;
                       } catch (e: any) {
                         if (e.message?.includes("Not authenticated")) {
-                          await new Promise(r => setTimeout(r, 500));
+                          await new Promise(r => setTimeout(r, 400));
                           attempts++;
                         } else {
                           throw e;
                         }
                       }
                     }
-                    if (attempts >= 15) throw new Error('Server authentication timeout.');
+                    if (attempts >= maxAttempts) throw new Error('Server authentication timeout.');
 
                     navigate('/onboarding/phone');
                   } catch (err: any) {

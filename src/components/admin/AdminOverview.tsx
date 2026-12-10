@@ -1,11 +1,10 @@
 // @ts-nocheck
 import React from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Users, Building2, Repeat, CreditCard, TrendingUp, UserX, Activity } from 'lucide-react';
 
 export const AdminOverview: React.FC = () => {
-  const stats = useQuery(api.admin.getDashboardStats);
+  const stats = useBackendQuery<any>(null, 'app-user', 'getDashboardStats');
 
   const StatCard = ({
     label,

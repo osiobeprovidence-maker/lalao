@@ -9,17 +9,16 @@ import {
   Music,
   Trash2,
   Edit3,
-  ShieldCheck,
   Disc,
   Heart,
   MessageCircle,
   ExternalLink,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import { WaveformVisualizer } from './WaveformVisualizer';
 import { globalAudio } from '../../services/audio/soundEngine';
+import { UserIdentity } from '../common/UserIdentity';
 
 interface SoundDetailModalProps {
   soundId: string | null;
@@ -41,18 +40,22 @@ export const SoundDetailModal: React.FC<SoundDetailModalProps> = ({
     setIsVideoFeedOpen,
   } = useLalao();
 
-  const sound = useQuery(
-    api.sounds.getSoundById,
-    soundId ? { soundId: soundId as any, currentUserId: currentUser?.id as any } : 'skip'
+  const sound = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getSoundById',
+    soundId ? { soundId, currentUserId: currentUser?.id } : 'skip'
   );
 
-  const videos = useQuery(
-    api.sounds.listVideosUsingSound,
-    soundId ? { soundId: soundId as any, limit: 24 } : 'skip'
+  const videos = useBackendQuery<any>(
+    null,
+    'app-social',
+    'listVideosUsingSound',
+    soundId ? { soundId, limit: 24 } : 'skip'
   );
 
-  const toggleFavoriteMutation = useMutation(api.sounds.toggleFavouriteSound);
-  const deleteSoundMutation = useMutation(api.sounds.deleteSound);
+  const toggleFavoriteMutation = useBackendMutation(null, 'app-social', 'toggleFavouriteSound');
+  const deleteSoundMutation = useBackendMutation(null, 'app-social', 'deleteSound');
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackProgress, setPlaybackProgress] = useState(0);
@@ -284,12 +287,11 @@ export const SoundDetailModal: React.FC<SoundDetailModalProps> = ({
                         {sound.creator.name[0]}
                       </div>
                     )}
-                    <span className="text-xs font-semibold text-gray-300">
-                      {sound.creator.name}
-                    </span>
-                    {sound.creator.isVerified && (
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#5E43F3]" />
-                    )}
+                    <UserIdentity
+                      user={sound.creator}
+                      className="text-xs font-semibold text-gray-300"
+                      badgeSize="xs"
+                    />
                   </button>
                 )}
 

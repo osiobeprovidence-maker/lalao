@@ -21,8 +21,7 @@ import {
   Menu,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 export type AdminSection =
   | 'overview'

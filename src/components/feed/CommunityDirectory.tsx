@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { Users, Search, Plus, MessageCircle } from 'lucide-react';
 import { Avatar } from '../common/Avatar';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Badge } from '../common/Badge';
 
 type DirectoryTab = 'joined' | 'discover';
@@ -16,12 +16,12 @@ export const CommunityDirectory: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
 
   // Pages & Stands
-  const joinedCommunities = useQuery(api.pages.getMyFollowedCommunities) ?? [];
-  const discoverCommunities = useQuery(api.pages.listDiscoverablePages) ?? [];
+  const joinedCommunities = useBackendQuery<any[]>(api.pages.getMyFollowedCommunities, 'app-social', 'getMyFollowedCommunities', {}, { unauthenticatedFallback: [] }) ?? [];
+  const discoverCommunities = useBackendQuery<any[]>(api.pages.listDiscoverablePages, 'app-social', 'listDiscoverablePages', {}, { unauthenticatedFallback: [] }) ?? [];
 
   // Unified Groups
-  const myGroups = useQuery(api.groups.getMyGroups) ?? [];
-  const discoverGroups = useQuery(api.groups.listDiscoverableGroups, { search: searchQuery || undefined }) ?? [];
+  const myGroups = useBackendQuery<any[]>(api.groups.getMyGroups, 'app-social', 'getMyGroups', {}, { unauthenticatedFallback: [] }) ?? [];
+  const discoverGroups = useBackendQuery<any[]>(api.groups.listDiscoverableGroups, 'app-social', 'listDiscoverableGroups', { search: searchQuery || undefined }, { unauthenticatedFallback: [] }) ?? [];
 
   // Filter discoverable pages that aren't already joined
   const discoverableOnlyPages = discoverCommunities

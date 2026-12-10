@@ -61,25 +61,32 @@ function principal(overrides: Partial<VerifiedLalaoPrincipal> = {}): VerifiedLal
   }, now), { isVerified: false, verificationTier: 'none' }, 'past expiry is inactive');
   assert.deepEqual(resolveLalaoUserVerification({
     verificationTier: 'creator', verificationStatus: 'active', verificationExpiresAt: now + 1,
-  }, now), { isVerified: true, verificationTier: 'creator' }, 'future expiry remains active');
+  }, now), {
+    isVerified: true, verificationTier: 'creator', verificationExpiresAt: now + 1,
+  }, 'future expiry remains active and is returned for client-side expiration');
   assert.deepEqual(resolveLalaoUserVerification({ verificationTier: 'none', verificationStatus: 'active' }, now), {
     isVerified: false, verificationTier: 'none',
   }, 'the none tier never grants a badge');
 }
 
 {
+  const expiresAt = Date.now() + 60_000;
   const { repo } = repository({
     async findLinkedUserIds() { return ['user_creator']; },
     async findUserById(userId) {
-      return { _id: userId, verificationTier: 'creator', verificationStatus: 'active', verificationExpiresAt: Date.now() + 60_000 };
+      return { _id: userId, verificationTier: 'creator', verificationStatus: 'active', verificationExpiresAt: expiresAt };
     },
   });
   const result = await resolveCurrentUser(principal(), repo);
   assert.equal(result.status, 200);
   const userBody = result.body as Record<string, unknown> | null;
   assert.deepEqual(
-    { isVerified: userBody?.isVerified, verificationTier: userBody?.verificationTier },
-    { isVerified: true, verificationTier: 'creator' },
+    {
+      isVerified: userBody?.isVerified,
+      verificationTier: userBody?.verificationTier,
+      verificationExpiresAt: userBody?.verificationExpiresAt,
+    },
+    { isVerified: true, verificationTier: 'creator', verificationExpiresAt: expiresAt },
     'the authenticated current-user response includes the live verification projection',
   );
 }

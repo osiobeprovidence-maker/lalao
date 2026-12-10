@@ -11,8 +11,11 @@
  *   - There is intentionally NO implicit production fallback.
  */
 
-const playsoleIssuer = import.meta.env.VITE_PLAYSOLE_ISSUER as string | undefined;
-const playsoleClientId = import.meta.env.VITE_PLAYSOLE_CLIENT_ID as string | undefined;
+import { invokeSupabaseFunction, isSupabaseDataBackendEnabled } from './supabase';
+
+const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+const playsoleIssuer = viteEnv?.VITE_PLAYSOLE_ISSUER;
+const playsoleClientId = viteEnv?.VITE_PLAYSOLE_CLIENT_ID;
 
 export const PLAYSOLE_ENABLED = Boolean(playsoleIssuer && playsoleClientId);
 
@@ -58,6 +61,59 @@ export interface PlaysoleSession {
   expiresAt: number; // epoch ms
   user: PlaysoleUserProfile;
   loginStatus?: 'ready' | 'link_required' | 'email_verification_required';
+  sessionProof?: string;
+}
+
+/** Apply and validate a refresh response without changing the selected OIDC subject. */
+export function applyPlaysoleRefreshResponse(
+  current: PlaysoleSession,
+  tokenData: PlaysoleTokenResponse,
+  now = Date.now(),
+): PlaysoleSession {
+  if (!tokenData || typeof tokenData.access_token !== 'string' || typeof tokenData.id_token !== 'string') {
+    throw new Error('Playsole token refresh returned an incomplete response.');
+  }
+  const claims = decodeJwtPayload<any>(tokenData.id_token);
+  const expectedIssuer = PLAYSOLE_CONFIG.issuer || 'https://one.playsole.xyz';
+  const expectedClientId = PLAYSOLE_CONFIG.clientId || 'lalao';
+  const audiences = Array.isArray(claims?.aud) ? claims.aud : [claims?.aud];
+  if (
+    !claims ||
+    claims.iss !== expectedIssuer ||
+    !audiences.includes(expectedClientId) ||
+    claims.sub !== current.user.sub ||
+    typeof claims.exp !== 'number' ||
+    claims.exp <= Math.floor(now / 1000)
+  ) {
+    throw new Error('Refreshed Playsole identity token did not match the active account. Sign in with Playsole again.');
+  }
+
+  const advertisedSeconds = Number(tokenData.expires_in);
+  const advertisedExpiresAt = Number.isFinite(advertisedSeconds) && advertisedSeconds > 0
+    ? now + advertisedSeconds * 1000
+    : claims.exp * 1000;
+  return {
+    ...current,
+    accessToken: tokenData.access_token,
+    idToken: tokenData.id_token,
+    refreshToken: tokenData.refresh_token || current.refreshToken,
+    expiresAt: Math.min(claims.exp * 1000, advertisedExpiresAt),
+  };
+}
+
+/** Refresh only when the session is near expiry; exposed for focused policy tests. */
+export async function refreshPlaysoleSession(
+  current: PlaysoleSession,
+  refresh: (refreshToken: string) => Promise<PlaysoleTokenResponse>,
+  now = Date.now(),
+): Promise<PlaysoleSession> {
+  if (current.expiresAt - now >= 5 * 60 * 1000) return current;
+  if (!current.refreshToken) {
+    if (current.expiresAt > now) return current;
+    throw new Error('Your Playsole session expired. Sign in with Playsole again.');
+  }
+  const response = await refresh(current.refreshToken);
+  return applyPlaysoleRefreshResponse(current, response, now);
 }
 
 /**
@@ -124,62 +180,75 @@ export function decodeJwtPayload<T = any>(token: string): T | null {
   }
 }
 
-/** Apply and validate a refresh response without changing the selected OIDC subject. */
-export function applyPlaysoleRefreshResponse(
-  current: PlaysoleSession,
-  tokenData: PlaysoleTokenResponse,
-  now = Date.now(),
-): PlaysoleSession {
-  if (!tokenData || typeof tokenData.access_token !== 'string' || typeof tokenData.id_token !== 'string') {
-    throw new Error('Playsole token refresh returned an incomplete response.');
-  }
-  const claims = decodeJwtPayload<any>(tokenData.id_token);
-  const audiences = Array.isArray(claims?.aud) ? claims.aud : [claims?.aud];
-  if (
-    !claims ||
-    claims.iss !== PLAYSOLE_CONFIG.issuer ||
-    !audiences.includes(PLAYSOLE_CONFIG.clientId) ||
-    claims.sub !== current.user.sub ||
-    typeof claims.exp !== 'number' ||
-    claims.exp <= Math.floor(now / 1000)
-  ) {
-    throw new Error('Refreshed Playsole identity token did not match the active account. Sign in with Playsole again.');
-  }
-
-  const advertisedSeconds = Number(tokenData.expires_in);
-  const advertisedExpiresAt = Number.isFinite(advertisedSeconds) && advertisedSeconds > 0
-    ? now + advertisedSeconds * 1000
-    : claims.exp * 1000;
-  return {
-    ...current,
-    accessToken: tokenData.access_token,
-    idToken: tokenData.id_token,
-    refreshToken: tokenData.refresh_token || current.refreshToken,
-    expiresAt: Math.min(claims.exp * 1000, advertisedExpiresAt),
-  };
-}
-
-/** Refresh Playsole tokens using a provider action when within the refresh window. */
-export async function refreshPlaysoleSession(
-  current: PlaysoleSession,
-  refresh: (refreshToken: string) => Promise<PlaysoleTokenResponse>,
-  now = Date.now(),
-): Promise<PlaysoleSession> {
-  if (current.expiresAt - now >= 5 * 60 * 1000) return current;
-  if (!current.refreshToken) {
-    if (current.expiresAt > now) return current;
-    throw new Error('Your Playsole session expired. Sign in with Playsole again.');
-  }
-  const response = await refresh(current.refreshToken);
-  return applyPlaysoleRefreshResponse(current, response, now);
-}
-
 
 /**
  * Get current Redirect URI based on window location
  */
 export function getPlaysoleRedirectUri(): string {
   return `${window.location.origin}/auth/playsole/callback`;
+}
+
+const PLAYSOLE_PKCE_FALLBACK_KEY = 'lalao_playsole_pkce_bundle';
+const PLAYSOLE_PKCE_TTL_MS = 10 * 60 * 1000;
+
+export function storePlaysolePkceBundle(
+  bundle: { verifier: string; state: string; nonce: string },
+  now = Date.now(),
+): void {
+  sessionStorage.setItem(PLAYSOLE_CONFIG.pkceVerifierKey, bundle.verifier);
+  sessionStorage.setItem(PLAYSOLE_CONFIG.authStateKey, bundle.state);
+  sessionStorage.setItem(PLAYSOLE_CONFIG.oidcNonceKey, bundle.nonce);
+  try {
+    localStorage.setItem(
+      PLAYSOLE_PKCE_FALLBACK_KEY,
+      JSON.stringify({ ...bundle, createdAt: now }),
+    );
+  } catch {
+    // Ignore localStorage quota/privacy errors; sessionStorage remains primary.
+  }
+}
+
+export function consumePlaysolePkceBundle(now = Date.now()): {
+  verifier: string | null;
+  expectedState: string | null;
+  expectedNonce: string | null;
+} {
+  let verifier = sessionStorage.getItem(PLAYSOLE_CONFIG.pkceVerifierKey);
+  let expectedState = sessionStorage.getItem(PLAYSOLE_CONFIG.authStateKey);
+  let expectedNonce = sessionStorage.getItem(PLAYSOLE_CONFIG.oidcNonceKey);
+
+  sessionStorage.removeItem(PLAYSOLE_CONFIG.pkceVerifierKey);
+  sessionStorage.removeItem(PLAYSOLE_CONFIG.authStateKey);
+  sessionStorage.removeItem(PLAYSOLE_CONFIG.oidcNonceKey);
+
+  let rawFallback: string | null = null;
+  try {
+    rawFallback = localStorage.getItem(PLAYSOLE_PKCE_FALLBACK_KEY);
+    localStorage.removeItem(PLAYSOLE_PKCE_FALLBACK_KEY);
+  } catch {
+    rawFallback = null;
+  }
+
+  if ((!verifier || !expectedState || !expectedNonce) && rawFallback) {
+    try {
+      const parsed = JSON.parse(rawFallback) as {
+        verifier?: string;
+        state?: string;
+        nonce?: string;
+        createdAt?: number;
+      };
+      const isFresh = typeof parsed.createdAt === 'number' && now - parsed.createdAt <= PLAYSOLE_PKCE_TTL_MS;
+      if (isFresh) {
+        verifier = verifier || parsed.verifier || null;
+        expectedState = expectedState || parsed.state || null;
+        expectedNonce = expectedNonce || parsed.nonce || null;
+      }
+    } catch {
+      // Ignore malformed fallback bundle.
+    }
+  }
+
+  return { verifier, expectedState, expectedNonce };
 }
 
 /**
@@ -194,10 +263,9 @@ export async function initiatePlaysoleLogin(options?: { prompt?: 'select_account
   const nonce = generateState();
   const redirectUri = getPlaysoleRedirectUri();
 
-  // Persist PKCE verifier and state in sessionStorage
-  sessionStorage.setItem(PLAYSOLE_CONFIG.pkceVerifierKey, verifier);
-  sessionStorage.setItem(PLAYSOLE_CONFIG.authStateKey, state);
-  sessionStorage.setItem(PLAYSOLE_CONFIG.oidcNonceKey, nonce);
+  // Persist PKCE verifier, state, and nonce in sessionStorage with a short-lived
+  // localStorage fallback so installed mobile PWAs survive cross-origin redirects.
+  storePlaysolePkceBundle({ verifier, state, nonce });
   if (options?.linkChallenge) {
     sessionStorage.setItem(PLAYSOLE_CONFIG.linkChallengeKey, options.linkChallenge);
   } else {
@@ -267,14 +335,7 @@ export async function handlePlaysoleCallback(
   if (!PLAYSOLE_ENABLED) {
     throw new Error('Playsole sign-in is not configured in this environment.');
   }
-  const expectedState = sessionStorage.getItem(PLAYSOLE_CONFIG.authStateKey);
-  const expectedNonce = sessionStorage.getItem(PLAYSOLE_CONFIG.oidcNonceKey);
-  const verifier = sessionStorage.getItem(PLAYSOLE_CONFIG.pkceVerifierKey);
-
-  // Clean up single-use PKCE credentials
-  sessionStorage.removeItem(PLAYSOLE_CONFIG.authStateKey);
-  sessionStorage.removeItem(PLAYSOLE_CONFIG.oidcNonceKey);
-  sessionStorage.removeItem(PLAYSOLE_CONFIG.pkceVerifierKey);
+  const { expectedState, expectedNonce, verifier } = consumePlaysolePkceBundle();
 
   if (!verifier) {
     throw new Error('PKCE verification error: Code verifier missing from session.');
@@ -318,6 +379,9 @@ export async function handlePlaysoleCallback(
     loginStatus = serverResult.loginStatus;
     if (serverResult.userProfile) {
       userProfile = serverResult.userProfile;
+    }
+    if (typeof serverResult.sessionProof === 'string' && serverResult.sessionProof.trim()) {
+      (tokenData as PlaysoleTokenResponse & { _sessionProof?: string })._sessionProof = serverResult.sessionProof.trim();
     }
   } else {
     tokenData = await directTokenExchange(code, verifier, redirectUri);
@@ -381,6 +445,9 @@ export async function handlePlaysoleCallback(
     expiresAt: Math.min(idTokenExpiresAt, advertisedExpiresAt),
     user: userProfile,
     loginStatus,
+    ...((tokenData as PlaysoleTokenResponse & { _sessionProof?: string })._sessionProof
+      ? { sessionProof: (tokenData as PlaysoleTokenResponse & { _sessionProof?: string })._sessionProof }
+      : {}),
   };
 
   if (options?.persist !== false) savePlaysoleSession(session);
@@ -461,63 +528,47 @@ export async function refreshPlaysoleTokenIfNeeded(): Promise<string | null> {
     const current = getPlaysoleSession();
     if (!current) return null;
 
-    if (!current.refreshToken) {
-      // Expired without a refresh token: end the stale session so the app
-      // shows the sign-in screen instead of making unauthenticated calls.
-      if (current.expiresAt <= Date.now()) clearPlaysoleSession();
-      return current.expiresAt > Date.now() ? current.idToken : null;
-    }
-
     try {
-      const { ConvexHttpClient } = await import('convex/browser');
-      const { api } = await import('../../convex/_generated/api');
-      const convexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;
-      if (!convexUrl) throw new Error('Lalao authentication is not configured.');
+      if (!isSupabaseDataBackendEnabled()) {
+        throw new Error('Playsole token refresh is unavailable. Sign in with Playsole again.');
+      }
 
-      const client = new ConvexHttpClient(convexUrl);
-
-      let tokenData: any = null;
-      let lastError: Error | null = null;
-      const backoffMs = [0, 500, 1500];
-      for (const delay of backoffMs) {
-        if (delay) await sleep(delay);
-        try {
-          tokenData = await client.action(api.playsole.refreshPlaysoleToken, {
-            refreshToken: current.refreshToken,
-          });
-          lastError = null;
-          break;
-        } catch (err) {
-          lastError = err instanceof Error ? err : new Error(String(err));
-          if (isDefinitiveRefreshFailure(lastError.message)) break;
+      const refreshedSession = await refreshPlaysoleSession(current, async (refreshToken) => {
+        let tokenData: PlaysoleTokenResponse | null = null;
+        let lastError: Error | null = null;
+        const backoffMs = [0, 500, 1500];
+        for (const delay of backoffMs) {
+          if (delay) await sleep(delay);
+          try {
+            tokenData = await invokeSupabaseFunction<PlaysoleTokenResponse>('app-user', {
+              operation: 'refreshPlaysoleToken',
+              payload: {
+                refreshToken,
+                ...(current.sessionProof ? { sessionProof: current.sessionProof } : {}),
+              },
+            });
+            lastError = null;
+            break;
+          } catch (err) {
+            lastError = err instanceof Error ? err : new Error(String(err));
+            const code = (err as { code?: string } | null)?.code;
+            if (code === 'SESSION_RESET_REQUIRED' || isDefinitiveRefreshFailure(lastError.message)) break;
+          }
         }
-      }
-      if (!tokenData) throw lastError ?? new Error('Playsole token refresh failed.');
+        if (!tokenData) throw lastError ?? new Error('Playsole token refresh failed.');
+        return tokenData;
+      });
 
-      const idClaims = decodeJwtPayload<any>(tokenData.id_token);
-      const audiences = Array.isArray(idClaims?.aud) ? idClaims.aud : [idClaims?.aud];
-      if (
-        !idClaims ||
-        idClaims.iss !== PLAYSOLE_CONFIG.issuer ||
-        !audiences.includes(PLAYSOLE_CONFIG.clientId) ||
-        !idClaims.sub ||
-        typeof idClaims.exp !== 'number' ||
-        idClaims.exp <= Math.floor(Date.now() / 1000)
-      ) {
-        throw new Error('Refreshed Playsole identity token was invalid.');
-      }
-
-      current.accessToken = tokenData.access_token;
-      current.idToken = tokenData.id_token;
-      if (tokenData.refresh_token) current.refreshToken = tokenData.refresh_token;
-      const advertisedExpiresAt = Date.now() + (tokenData.expires_in || 3600) * 1000;
-      current.expiresAt = Math.min(idClaims.exp * 1000, advertisedExpiresAt);
-
-      savePlaysoleSession(current);
-      return current.idToken;
+      if (refreshedSession !== current) savePlaysoleSession(refreshedSession);
+      return refreshedSession.idToken;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      const code = (err as { code?: string } | null)?.code;
       console.warn('Playsole token refresh failed:', message);
+      if (code === 'SESSION_RESET_REQUIRED') {
+        clearPlaysoleSession();
+        return null;
+      }
       // Keep using the current token if it has not expired yet.
       if (current.expiresAt > Date.now()) return current.idToken;
       // A transient failure (network, Convex restart, deployment hiccup) must

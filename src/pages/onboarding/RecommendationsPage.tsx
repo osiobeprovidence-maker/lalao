@@ -1,18 +1,30 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Check, Plus, UserPlus, Zap, X } from 'lucide-react';
+import { ArrowRight, Zap, X } from 'lucide-react';
 import { OnboardingLayout } from './OnboardingLayout';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../../components/common/Avatar';
-import { useLalao } from '../../context/LalaoContext';
+import { useUserBackendMutation } from '../../hooks/useUserBackendMutation';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 export const RecommendationsPage: React.FC = () => {
   const navigate = useNavigate();
-  const toggleFollowUser = useMutation(api.social.toggleFollowUser);
-  const toggleFollowPage = useMutation(api.pages.toggleFollowPage);
-  const recommendations = useQuery(api.recommendations.getOnboardingRecommendations, { limit: 15 });
-  const completeOnboarding = useMutation(api.users.completeOnboardingStep);
-  const dismissRec = useMutation(api.recommendations.dismissRecommendation);
+  const toggleFollowUser = useUserBackendMutation(
+    api.social.toggleFollowUser,
+    'toggleFollowUser',
+    'app-social',
+  );
+  const toggleFollowPage = useBackendMutation(api.pages.toggleFollowPage, 'app-social', 'toggleFollowPage');
+  const recommendationsResponse = useBackendQuery<any>(api.recommendations.getOnboardingRecommendations, 'app-search', 'getOnboardingRecommendations', { limit: 15 });
+  const recommendations = Array.isArray(recommendationsResponse)
+    ? recommendationsResponse.map((record) => ({ ...record, type: record.targetType ?? record.type }))
+    : recommendationsResponse
+      ? [
+          ...(Array.isArray(recommendationsResponse.people) ? recommendationsResponse.people : []),
+          ...(Array.isArray(recommendationsResponse.pages) ? recommendationsResponse.pages : []),
+        ].map((record) => ({ ...record, type: record.targetType }))
+      : undefined;
+  const completeOnboarding = useUserBackendMutation(api.users.completeOnboardingStep, 'completeOnboardingStep');
+  const dismissRec = useBackendMutation(api.recommendations.dismissRecommendation, 'app-search', 'dismissRecommendation');
   
   const [followingMap, setFollowingMap] = useState<Record<string, boolean>>({});
   const [dismissedMap, setDismissedMap] = useState<Record<string, boolean>>({});

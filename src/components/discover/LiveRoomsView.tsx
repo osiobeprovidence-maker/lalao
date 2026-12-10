@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { useLiveRoomRealtime } from '../../hooks/useLiveRoomRealtime';
 import {
   AlertCircle,
   ArrowLeft,
@@ -23,12 +24,13 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api } from '../../../convex/_generated/api';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '../common/Avatar';
+import { UserIdentity } from '../common/UserIdentity';
 import { SponsoredPostCard } from '../feed/SponsoredPostCard';
 import { RoomAdPurchaseModal } from '../ads/RoomAdPurchaseModal';
+import type { User } from '../../types';
 
 type Room = {
   id: string;
@@ -36,6 +38,7 @@ type Room = {
   username: string;
   hostName: string;
   hostUsername?: string;
+  host?: Partial<User> | null;
   description: string;
   coverImage: string;
   category: string;
@@ -103,55 +106,69 @@ export const LiveRoomsView: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const rooms = useQuery(api.groups.listDiscoverableGroups, {
+  const rooms = useBackendQuery<Room[]>(null, 'app-social', 'listDiscoverableGroups', {
     isChatroom: true,
     search: debouncedSearch || undefined,
     category: category === 'All' ? undefined : category,
-  }) as Room[] | undefined;
+  });
   const selectedRoom = rooms?.find((room) => room.id === selectedRoomId) ?? null;
 
-  const conversation = useQuery(
-    api.groups.getChatroomConversation,
+  const conversation = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getChatroomConversation',
     selectedRoomId ? { groupId: selectedRoomId } : 'skip',
-  ) as any;
-  const roomStatuses = useQuery(
-    api.liveRooms.listRoomStatuses,
-    selectedRoomId ? { groupId: selectedRoomId as any } : 'skip',
-  ) as any;
-  const roomTopics = useQuery(
-    api.liveRooms.getRoomTopics,
-    selectedRoomId ? { groupId: selectedRoomId as any } : 'skip',
-  ) as any;
-  const pinnedMessages = useQuery(
-    api.liveRooms.listPinnedMessages,
-    selectedRoomId ? { groupId: selectedRoomId as any } : 'skip',
-  ) as any;
-  const roomAdPlacement = useQuery(
-    api.ads.getGroupAdPlacement,
-    conversation?.id ? { conversationId: conversation.id as any } : 'skip',
-  ) as any;
+  );
+  const roomStatuses = useBackendQuery<any>(
+    null,
+    'app-social',
+    'listRoomStatuses',
+    selectedRoomId ? { groupId: selectedRoomId } : 'skip',
+  );
+  const roomTopics = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getRoomTopics',
+    selectedRoomId ? { groupId: selectedRoomId } : 'skip',
+  );
+  const pinnedMessages = useBackendQuery<any>(
+    null,
+    'app-social',
+    'listPinnedMessages',
+    selectedRoomId ? { groupId: selectedRoomId } : 'skip',
+  );
+  const roomAdPlacement = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getGroupAdPlacement',
+    conversation?.id ? { conversationId: conversation.id } : 'skip',
+  );
 
   const mentionMatch = mentionMatchFromDraft(draft);
   const topicMatch = !mentionMatch ? topicMatchFromDraft(draft) : null;
   const mentionQuery = mentionMatch ? mentionMatch[2] : null;
-  const mentionMembers = useQuery(
-    api.liveRooms.getRoomMentionMembers,
+  const mentionMembers = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getRoomMentionMembers',
     selectedRoomId && mentionQuery !== null
-      ? { groupId: selectedRoomId as any, search: mentionQuery || undefined }
+      ? { groupId: selectedRoomId, search: mentionQuery || undefined }
       : 'skip',
-  ) as any;
+  );
 
-  const requestToJoin = useMutation(api.groups.requestToJoin);
-  const sendMessage = useMutation(api.social.sendMessage);
-  const markConversationRead = useMutation(api.social.markConversationRead);
-  const generateUploadUrl = useMutation(api.social.generateUploadUrl);
-  const pinMessage = useMutation(api.liveRooms.pinRoomMessage);
-  const unpinMessage = useMutation(api.liveRooms.unpinRoomMessage);
-  const createTopic = useMutation(api.liveRooms.createRoomTopic);
-  const extendTopic = useMutation(api.liveRooms.extendRoomTopic);
-  const postRoomStatus = useMutation(api.liveRooms.postRoomStatus);
-  const deleteRoomStatus = useMutation(api.liveRooms.deleteRoomStatus);
-  const recordStatusView = useMutation(api.cycles.viewStory);
+  const requestToJoin = useBackendMutation(null, 'app-social', 'requestToJoin');
+  const sendMessage = useBackendMutation(null, 'app-social', 'sendMessage');
+  const markConversationRead = useBackendMutation(null, 'app-social', 'markConversationRead');
+  const generateUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const pinMessage = useBackendMutation(null, 'app-social', 'pinRoomMessage');
+  const unpinMessage = useBackendMutation(null, 'app-social', 'unpinRoomMessage');
+  const createTopic = useBackendMutation(null, 'app-social', 'createRoomTopic');
+  const extendTopic = useBackendMutation(null, 'app-social', 'extendRoomTopic');
+  const postRoomStatus = useBackendMutation(null, 'app-social', 'postRoomStatus');
+  const deleteRoomStatus = useBackendMutation(null, 'app-social', 'deleteRoomStatus');
+  const recordStatusView = useBackendMutation(null, 'app-social', 'viewStory');
+
+  useLiveRoomRealtime(selectedRoomId, conversation?.id ?? null);
 
   useEffect(() => {
     if (conversation?.id) void markConversationRead({ conversationId: conversation.id }).catch(() => undefined);
@@ -363,11 +380,19 @@ export const LiveRoomsView: React.FC = () => {
           </button>
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-bold text-theme-primary">{selectedRoom?.name ?? 'Live Room'}</h2>
-            <p className="text-xs text-theme-tertiary">
-              {selectedRoom
-                ? `LIVE · Hosted by ${selectedRoom.hostName} · ${selectedRoom.onlineMemberCount} here · ${selectedRoom.memberCount} members`
-                : 'Room messages are served by the existing Convex chat backend.'}
-            </p>
+            <div className="flex flex-wrap items-center gap-x-1 text-xs text-theme-tertiary">
+              {selectedRoom ? (
+                <>
+                  <span>LIVE · Hosted by</span>
+                  <UserIdentity
+                    user={selectedRoom.host ?? { name: selectedRoom.hostName, username: selectedRoom.hostUsername }}
+                    className="text-xs text-theme-tertiary"
+                    badgeSize="xs"
+                  />
+                  <span>· {selectedRoom.onlineMemberCount} here · {selectedRoom.memberCount} members</span>
+                </>
+              ) : 'Room messages are served by the existing Convex chat backend.'}
+            </div>
           </div>
           <button
             type="button"
@@ -403,7 +428,14 @@ export const LiveRoomsView: React.FC = () => {
                   >
                     <Pin size={12} className="mt-1 shrink-0 text-[#5E43F3]" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-theme-primary">{message.senderName} · {timeAgo(message.createdAt)}</span>
+                      <span className="block truncate text-xs font-semibold text-theme-primary">
+                        <UserIdentity
+                          user={message.sender ?? { name: message.senderName }}
+                          className="text-xs font-semibold text-theme-primary"
+                          badgeSize="xs"
+                        />
+                        {' · '}{timeAgo(message.createdAt)}
+                      </span>
                       <span className="line-clamp-2 block text-xs text-theme-secondary">{message.text || (message.type === 'image' ? '🖼️ Photo' : '🎬 Video')}</span>
                     </span>
                     <span
@@ -484,7 +516,13 @@ export const LiveRoomsView: React.FC = () => {
               <span className="rounded-full bg-gradient-to-tr from-[#818CF8] via-[#5E43F3] to-[#06B6D4] p-[2px]">
                 <Avatar src={member.avatarUrl} alt={member.name} size="md" className="border-2 border-theme-surface" />
               </span>
-              <span className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary">{member.isOwn ?? false ? 'You' : member.name.split(' ')[0]}</span>
+              {member.isOwn ?? false
+                ? <span className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary">You</span>
+                : <UserIdentity
+                    user={{ ...member, name: member.name.split(' ')[0] }}
+                    className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary"
+                    badgeSize="xs"
+                  />}
             </button>
           ))}
         </div>
@@ -500,7 +538,9 @@ export const LiveRoomsView: React.FC = () => {
                 return (
                   <React.Fragment key={message.id}>
                     <article id={`live-room-msg-${message._id}`} className={`group relative max-w-[85%] rounded-2xl px-4 py-2 ${message.isMine ? 'ml-auto bg-[#5E43F3] text-white' : 'bg-theme-base text-theme-primary'}`}>
-                      {!message.isMine && <p className="mb-1 text-[11px] font-semibold text-theme-tertiary">{message.sender?.name ?? 'Room member'}</p>}
+                      {!message.isMine && (message.sender
+                        ? <UserIdentity user={message.sender} className="mb-1 text-[11px] font-semibold text-theme-tertiary" badgeSize="xs" />
+                        : <p className="mb-1 text-[11px] font-semibold text-theme-tertiary">Room member</p>)}
                       {message.pinnedAt && <Pin size={11} className={`mb-1 ${message.isMine ? 'text-white/70' : 'text-[#5E43F3]'}`} aria-label="Pinned" />}
                       <MessageText text={message.text ?? ''} mine={message.isMine} onClickMention={(username) => navigate(`/manga/${username}`)} />
                       {message.mediaUrl && (message.type === 'video'
@@ -556,7 +596,7 @@ export const LiveRoomsView: React.FC = () => {
                         >
                           <Avatar src={member.avatarUrl} alt={member.name} size="xs" />
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-xs font-semibold text-theme-primary">{member.name}</span>
+                            <UserIdentity user={member} className="block truncate text-xs font-semibold text-theme-primary" badgeSize="xs" />
                             <span className="block truncate text-[10px] text-theme-tertiary">@{member.username}</span>
                           </span>
                         </button>
@@ -652,7 +692,7 @@ export const LiveRoomsView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Avatar src={viewedMember?.avatarUrl} alt={viewedMember?.name ?? 'Member'} size="sm" />
                 <div>
-                  <p className="text-sm font-bold text-white">{viewedMember?.name}</p>
+                  <UserIdentity user={viewedMember} className="text-sm font-bold text-white" badgeSize="xs" />
                   <p className="text-[10px] text-white/60">{viewedStory ? timeAgo(viewedStory.createdAt) : ''}{viewedStory?.isOwn ? ` · ${viewedStory.viewsCount ?? 0} views` : ''}</p>
                 </div>
               </div>
@@ -697,7 +737,16 @@ export const LiveRoomsView: React.FC = () => {
           const isMember = room.isMember || status === 'joined';
           return (
             <article key={room.id} className="overflow-hidden rounded-2xl border border-theme-divider bg-theme-surface">
-              {room.coverImage && <img src={room.coverImage} alt="" className="h-28 w-full object-cover" />}
+              <div className="h-28 w-full bg-gradient-to-r from-[#1d1836] via-[#2b1f5c] to-[#12121f] overflow-hidden">
+                {room.coverImage && (
+                  <img
+                    src={room.coverImage}
+                    alt={room.name}
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                    className="h-28 w-full object-cover"
+                  />
+                )}
+              </div>
               <div className="space-y-2 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-bold text-theme-primary">{room.name}</h3>
@@ -705,7 +754,15 @@ export const LiveRoomsView: React.FC = () => {
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> LIVE
                   </span>
                 </div>
-                <p className="text-xs text-theme-tertiary">Hosted by {room.hostName} · {room.category}</p>
+                <p className="flex items-center gap-1 text-xs text-theme-tertiary">
+                  Hosted by
+                  <UserIdentity
+                    user={room.host ?? { name: room.hostName, username: room.hostUsername }}
+                    className="text-xs text-theme-tertiary"
+                    badgeSize="xs"
+                  />
+                  · {room.category}
+                </p>
                 <p className="line-clamp-2 text-sm text-theme-secondary">{room.description}</p>
                 <p className="flex items-center gap-1 text-xs text-theme-tertiary"><Users size={14} />{room.onlineMemberCount} here · {room.memberCount} members</p>
                 {isMember ? <button type="button" onClick={() => setSelectedRoomId(room.id)} className="inline-flex items-center gap-2 rounded-lg border border-theme-divider px-3 py-2 text-sm text-theme-primary hover:bg-theme-surface-hover"><MessageSquare size={15} />Open Room</button>

@@ -39,8 +39,8 @@ import {
   getProximityCategory,
 } from '../../utils/locationUtils';
 import { User } from '../../types';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useRecentSearches } from '../../hooks/useRecentSearches';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 export const DiscoverView: React.FC = () => {
   const {
@@ -70,7 +70,7 @@ export const DiscoverView: React.FC = () => {
     triggerShareToast,
   } = useLalao();
 
-  const rawUsers = useQuery(api.social.listUsersForExplore);
+  const rawUsers = useBackendQuery<any[]>(null, 'app-search', 'listUsersForExplore');
   const users = rawUsers || [];
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -80,10 +80,14 @@ export const DiscoverView: React.FC = () => {
   const [locationMode, setLocationMode] = useState<'current' | 'selected' | 'global'>('current');
   const [isLocationModeMenuOpen, setIsLocationModeMenuOpen] = useState(false);
   const [isPlumMenuOpen, setIsPlumMenuOpen] = useState(false);
+  const [failedRoomImages, setFailedRoomImages] = useState<Record<string, boolean>>({});
+  const markRoomImageFailed = (url: string) => {
+    setFailedRoomImages((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
   const navigate = useNavigate();
 
   // Chatrooms query from backend (exclude obsolete dummy/demo rooms)
-  const rawChatrooms = useQuery(api.groups.listDiscoverableGroups, {
+  const rawChatrooms = useBackendQuery<any[]>(null, 'app-social', 'listDiscoverableGroups', {
     isChatroom: true,
     search: debouncedQuery || undefined,
     category: chatroomCategory !== 'All' ? chatroomCategory : undefined,
@@ -95,12 +99,14 @@ export const DiscoverView: React.FC = () => {
       'room-meet-connect',
       'room-entertainment-zone',
       'room-ideas-trending',
+      'room-naija-connect',
     ]);
     const demoNames = new Set([
       'general chat',
       'meet & connect',
       'entertainment zone',
       'ideas & trending',
+      'naija connect',
     ]);
     return rawChatrooms.filter((room: any) => {
       const u = (room.username || '').trim().toLowerCase();
@@ -110,8 +116,8 @@ export const DiscoverView: React.FC = () => {
   }, [rawChatrooms]);
 
   // Plum Page Discovery Preference ("I'm not interested" / "Hide this page")
-  const plumHiddenPref = useQuery(api.plum.getPageDiscoveryPreference, { pageSlugOrId: 'plum' });
-  const setPageDiscoveryPref = useMutation(api.plum.setPageDiscoveryPreference);
+  const plumHiddenPref = useBackendQuery<any>(null, 'app-search', 'getPageDiscoveryPreference', { pageSlugOrId: 'plum' });
+  const setPageDiscoveryPref = useBackendMutation(null, 'app-search', 'setPageDiscoveryPreference');
   const [localPlumHidden, setLocalPlumHidden] = useState<boolean | null>(null);
   const isPlumHidden = localPlumHidden !== null ? localPlumHidden : !!plumHiddenPref?.isHidden;
 
@@ -133,16 +139,14 @@ export const DiscoverView: React.FC = () => {
   }, [discoverSearchQuery, setDiscoverSearchQuery]);
 
   // Actual backend search query
-  const searchResults = useQuery(api.search.globalSearch, {
+  const searchResults = useBackendQuery<any>(null, 'app-search', 'globalSearch', {
     query: debouncedQuery,
     filter: activeFilter === 'rooms' ? 'pages' : activeFilter,
   });
 
   // Recent searches integration
-  const recentSearches = useQuery(api.search.getRecentSearches, { limit: 10 });
-  const recordSearch = useMutation(api.search.recordRecentSearch);
-  const removeSearch = useMutation(api.search.removeRecentSearch);
-  const requestToJoinRoom = useMutation(api.groups.requestToJoin);
+  const { data: recentSearches, recordSearch, removeSearch } = useRecentSearches(10);
+  const requestToJoinRoom = useBackendMutation(null, 'app-social', 'requestToJoin');
   const [joiningChatroomId, setJoiningChatroomId] = useState<string | null>(null);
 
   const openChatroom = async (room: any) => {
@@ -1015,21 +1019,26 @@ export const DiscoverView: React.FC = () => {
                     <p className="text-xs text-theme-tertiary">Try searching with a different room name or category.</p>
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {chatrooms.map((room: any) => {
-                      const roomImage = room.coverImage || room.avatarUrl;
+                      const coverUrl = room.coverImage || room.avatarUrl || '';
+                      const avatarUrl = room.avatarUrl || room.coverImage || '';
+                      const showCover = Boolean(coverUrl && !failedRoomImages[coverUrl]);
+                      const showAvatar = Boolean(avatarUrl && !failedRoomImages[avatarUrl]);
+                      const initial = String(room.name || 'R').trim().slice(0, 1).toUpperCase() || 'R';
                       return (
                         <div
                           key={room.id}
                           id={`chatroom-card-${room.id}`}
-                          className="group relative overflow-hidden rounded-2xl border border-theme-divider bg-theme-surface shadow-xs"
+                          className="group relative flex flex-col overflow-hidden rounded-2xl border border-theme-divider bg-theme-surface shadow-xs"
                         >
                           {/* Banner Cover */}
-                          <div className="relative h-24 w-full bg-gradient-to-r from-neutral-900 via-neutral-950 to-neutral-900 overflow-hidden">
-                            {roomImage && (
+                          <div className="relative h-24 w-full bg-gradient-to-r from-[#1d1836] via-[#2b1f5c] to-[#12121f] overflow-hidden">
+                            {showCover && (
                               <img
-                                src={roomImage}
+                                src={coverUrl}
                                 alt={room.name}
+                                onError={() => markRoomImageFailed(coverUrl)}
                                 className="w-full h-full object-cover opacity-60 group-hover:scale-105 transition-transform duration-500"
                               />
                             )}
@@ -1042,22 +1051,33 @@ export const DiscoverView: React.FC = () => {
                           </div>
 
                           {/* Content Body */}
-                          <div className="p-3.5 sm:p-4">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-center gap-3 min-w-0">
-                                {roomImage && <img src={roomImage} alt="" className="h-11 w-11 rounded-2xl border border-theme-divider object-cover shrink-0 shadow-sm" />}
+                          <div className="p-3.5 sm:p-4 flex flex-col flex-1">
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {showAvatar ? (
+                                  <img
+                                    src={avatarUrl}
+                                    alt={room.name}
+                                    onError={() => markRoomImageFailed(avatarUrl)}
+                                    className="h-10 w-10 rounded-xl border border-theme-divider object-cover shrink-0 shadow-sm"
+                                  />
+                                ) : (
+                                  <div className="h-10 w-10 rounded-xl border border-[#5E43F3]/30 bg-gradient-to-br from-[#5E43F3] to-[#3B26A8] text-white font-black text-sm flex items-center justify-center shrink-0 shadow-sm">
+                                    {initial}
+                                  </div>
+                                )}
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-1.5">
                                     <h3 className="font-black text-sm text-theme-primary truncate">
                                       {room.name}
                                     </h3>
                                     {room.isMember && (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
                                         JOINED
                                       </span>
                                     )}
                                   </div>
-                                  <p className="text-[11px] text-theme-tertiary font-mono">@{room.username}</p>
+                                  <p className="text-[11px] text-theme-tertiary font-mono truncate">@{room.username}</p>
                                 </div>
                               </div>
 
@@ -1067,7 +1087,7 @@ export const DiscoverView: React.FC = () => {
                                     type="button"
                                     onClick={() => void openChatroom(room)}
                                     disabled={joiningChatroomId === room.id}
-                                    className="px-3.5 py-1.5 rounded-full text-xs font-bold text-white bg-theme-surface border border-theme-divider hover:bg-theme-surface-hover transition-colors shrink-0 cursor-pointer shadow-xs disabled:opacity-50"
+                                    className="px-3 py-1.5 rounded-full text-xs font-bold text-theme-primary bg-theme-base border border-theme-divider hover:bg-theme-surface-hover transition-colors shrink-0 cursor-pointer shadow-xs disabled:opacity-50"
                                   >
                                     {joiningChatroomId === room.id ? 'Opening…' : 'View Room'}
                                   </button>
@@ -1076,7 +1096,7 @@ export const DiscoverView: React.FC = () => {
                                     type="button"
                                     onClick={() => void openChatroom(room)}
                                     disabled={joiningChatroomId === room.id}
-                                    className="px-3.5 py-1.5 rounded-full text-xs font-bold text-white bg-[#5E43F3] hover:bg-[#4E34E0] transition-colors shrink-0 cursor-pointer shadow-xs disabled:opacity-50"
+                                    className="px-3 py-1.5 rounded-full text-xs font-bold text-white bg-[#5E43F3] hover:bg-[#4E34E0] transition-colors shrink-0 cursor-pointer shadow-xs disabled:opacity-50"
                                   >
                                     {joiningChatroomId === room.id ? 'Joining…' : 'Join Room'}
                                   </button>
@@ -1091,7 +1111,7 @@ export const DiscoverView: React.FC = () => {
                             )}
 
                             {/* Genuine Member count */}
-                            <div className="flex items-center gap-3 mt-3 pt-2.5 border-t border-theme-divider text-[11px] text-theme-tertiary">
+                            <div className="flex items-center gap-2.5 mt-auto pt-3 border-t border-theme-divider text-[11px] text-theme-tertiary">
                               <div className="flex items-center gap-1.5">
                                 <Users className="w-3.5 h-3.5 text-theme-tertiary" />
                                 <span>

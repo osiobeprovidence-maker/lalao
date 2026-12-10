@@ -4,12 +4,7 @@ import { VerificationBadge } from './VerificationBadge';
 
 export type PublicIdentityType = 'display_name' | 'username' | 'both';
 
-export interface UserIdentityObject {
-  name?: string;
-  username?: string;
-  publicIdentityType?: PublicIdentityType;
-  [key: string]: any;
-}
+export type UserIdentityObject = Partial<User>;
 
 /**
  * Returns the single public label to show for a user based on their publicIdentityType preference.
@@ -18,7 +13,7 @@ export interface UserIdentityObject {
  * Includes reliable fallbacks so identity is never left blank.
  */
 export function getPublicIdentityLabel(
-  user?: UserIdentityObject | null,
+  user?: Partial<User> | UserIdentityObject | null,
   fallback: string = 'User'
 ): string {
   if (!user) return fallback;
@@ -39,10 +34,11 @@ export function getPublicIdentityLabel(
 }
 
 export interface UserIdentityProps {
-  user?: Partial<User> | UserIdentityObject | null;
+  user?: UserIdentityObject | null;
   className?: string;
   badgeSize?: 'xs' | 'sm' | 'md' | 'lg';
   showBadge?: boolean;
+  prefixUsername?: boolean;
   onClick?: (e: React.MouseEvent) => void;
   title?: string;
   as?: 'span' | 'h2' | 'h3' | 'h4' | 'p' | 'div';
@@ -58,21 +54,24 @@ export const UserIdentity: React.FC<UserIdentityProps> = ({
   className = '',
   badgeSize = 'xs',
   showBadge = true,
+  prefixUsername = false,
   onClick,
   title,
   as: Component = 'span',
 }) => {
-  const label = getPublicIdentityLabel(user);
+  const label = prefixUsername && user?.username?.trim()
+    ? `@${user.username.replace(/^@+/, '')}`
+    : getPublicIdentityLabel(user);
 
   return (
     <Component
       onClick={onClick}
       title={title}
-      className={`inline-flex items-center gap-1.5 min-w-0 ${onClick ? 'cursor-pointer' : ''} ${className}`}
+      className={`inline-flex max-w-full items-center gap-1.5 min-w-0 ${onClick ? 'cursor-pointer' : ''} ${className}`}
     >
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 truncate">{label}</span>
       {showBadge && user && (
-        <VerificationBadge user={user as any} size={badgeSize} asSpan />
+        <VerificationBadge user={user} size={badgeSize} asSpan />
       )}
     </Component>
   );

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import React, { useRef, useEffect } from 'react';
 import { LalaoProvider, useLalao } from './context/LalaoContext';
+import { useBackendQuery } from './hooks/useSupabaseBackend';
 import { VideoFeedModal } from './components/feed/VideoFeedModal';
 import { Header } from './components/navigation/Header';
 import { BottomNav } from './components/navigation/BottomNav';
@@ -38,9 +39,6 @@ import { SettingsPageView } from './components/profile/SettingsPageView';
 import { NotificationListener } from './components/notifications/NotificationListener';
 import { CommentsModal } from './components/common/CommentsModal';
 import { NotificationsModal } from './components/common/NotificationsModal';
-import { CallProvider } from './context/CallContext';
-import { IncomingCallModal } from './components/calls/IncomingCallModal';
-import { ActiveCallModal } from './components/calls/ActiveCallModal';
 import { AuthPromptModal } from './components/common/AuthPromptModal';
 import { PermissionPromptModal } from './components/permissions/PermissionPromptModal';
 import { DevicePermissionsModal } from './components/permissions/DevicePermissionsModal';
@@ -62,37 +60,28 @@ import { VerificationPageView } from './components/creators/VerificationPageView
 import { BetaTesterView } from './components/beta/BetaTesterView';
 import { AdvertiserDashboard } from './components/ads/AdvertiserDashboard';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { SupabaseCoreApp } from './components/core/SupabaseCoreApp';
 import { InstallAppModal } from './components/common/InstallAppModal';
 import { Check, Plus } from 'lucide-react';
+import { isSupabaseConfigured } from './lib/supabase';
 
 // Router
 import { Routes, Route, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
+import { useCurrentUserQuery, evaluateAdminRouteAccess } from './hooks/useCurrentUserQuery';
 
 
 /**
  * AdminRoute — redirects to /app when the user is not a super_admin.
  * Shows a spinner while checking.
  */
-import { useQuery } from 'convex/react';
-import { api } from '../convex/_generated/api';
-
 const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
-  const role = useQuery(api.admin.getMyRole);
-
-  // Hooks must run unconditionally, so the session query is skipped when there
-  // is no admin token instead of being called inside a conditional branch.
-  const token = typeof window !== 'undefined' ? sessionStorage.getItem('lalao_admin_token') : null;
-  const sessionValid = useQuery(
-    api.admin.verifyAdminSession,
-    token ? { token } : 'skip'
-  );
-
-  const isCheckingSession = !!token && sessionValid === undefined;
+  const { data: rawUser, error: userError } = useCurrentUserQuery();
+  const decision = evaluateAdminRouteAccess({ isAuthLoading, isAuthenticated, rawUser, userError });
 
   // Show loading spinner while verifying auth status
-  if (isAuthLoading || role === undefined || isCheckingSession) {
+  if (decision === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-theme-inverse">
         <div className="flex flex-col items-center gap-3">
@@ -103,10 +92,7 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     );
   }
 
-  const isAdminAccount = role === 'super_admin' || role === 'admin' || role === 'editor';
-
-  // Allow access if: authenticated, has admin role, and session is valid (or no token yet)
-  if (!isAuthenticated || !isAdminAccount || (!!token && sessionValid !== true)) {
+  if (decision === 'deny') {
     return <Navigate to="/app" replace />;
   }
 
@@ -177,6 +163,9 @@ const LalaoAppContent: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { isLoading: isAuthLoading, isAuthenticated } = useAuth();
+  const { data: currentUserRecord, error: currentUserError, retry: retryCurrentUser } = useCurrentUserQuery();
+  const isSignedOut = !isAuthenticated;
+  const isCurrentUserLoading = !isSignedOut && currentUserRecord === undefined && !currentUserError;
   const isMangaProfile = location.pathname.startsWith('/manga/');
   const isRewardsRoute = location.pathname === '/rewards';
 
@@ -342,7 +331,7 @@ const LalaoAppContent: React.FC = () => {
     }
   }, [location.pathname]);
 
-  const platformSettings = useQuery(api.platformSettings.getBrandingSettings);
+  const platformSettings = useBackendQuery<any>(null, 'app-user', 'getBrandingSettings', {}, { unauthenticatedFallback: null });
 
   useEffect(() => {
     if (platformSettings?.faviconUrl) {
@@ -427,14 +416,64 @@ const LalaoAppContent: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [activeTab]);
 
-  const currentUserQuery = useQuery(api.users.getCurrentUser);
-  
-  // Normal loading screen while resolving auth/user
-  if (isAuthLoading || currentUserQuery === undefined) {
+  // Authentication and the existing Supabase profile request are separate states.
+  if (isAuthLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-theme-surface">
-        <div className="w-8 h-8 rounded-full border-4 border-theme-divider border-t-[#5E43F3] animate-spin" />
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 rounded-full border-4 border-theme-divider border-t-[#5E43F3] animate-spin" />
+          <p className="text-sm text-theme-secondary">Restoring your sign-in…</p>
+        </div>
       </div>
+    );
+  }
+
+  // A signed-out visitor has no profile request to wait for. Existing route and
+  // action guards continue to direct protected actions through authentication.
+  if (isCurrentUserLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-theme-surface">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 rounded-full border-4 border-theme-divider border-t-[#5E43F3] animate-spin" />
+          <p className="text-sm text-theme-secondary">Loading your Lalao profile…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isSignedOut && currentUserError) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-theme-surface px-4">
+        <section role="alert" className="max-w-md rounded-2xl border border-theme-divider bg-theme-base p-6 text-center">
+          <h1 className="text-lg font-semibold text-theme-primary">We couldn’t load your Lalao profile</h1>
+          <p className="mt-2 text-sm text-theme-secondary">{currentUserError.message}</p>
+          <button
+            type="button"
+            onClick={retryCurrentUser}
+            className="mt-5 rounded-xl bg-[#5E43F3] px-4 py-2 text-sm font-semibold text-white"
+          >
+            Try again
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (!isSignedOut && currentUserRecord === null) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-theme-surface px-4">
+        <section role="alert" className="max-w-md rounded-2xl border border-theme-divider bg-theme-base p-6 text-center">
+          <h1 className="text-lg font-semibold text-theme-primary">Lalao profile not found</h1>
+          <p className="mt-2 text-sm text-theme-secondary">Your sign-in is valid, but no Lalao profile is linked to this identity.</p>
+          <button
+            type="button"
+            onClick={retryCurrentUser}
+            className="mt-5 rounded-xl bg-[#5E43F3] px-4 py-2 text-sm font-semibold text-white"
+          >
+            Check again
+          </button>
+        </section>
+      </main>
     );
   }
 
@@ -626,8 +665,6 @@ const LalaoAppContent: React.FC = () => {
       <CommentsModal />
       <NotificationsModal />
       <VideoFeedModal />
-      <IncomingCallModal />
-      <ActiveCallModal />
 
       {!['create-post'].includes(activeTab) && <CycleStoryViewerModal />}
       {!['create-post'].includes(activeTab) && <PermissionPromptModal />}
@@ -686,9 +723,7 @@ const LalaoApp: React.FC = () => (
   <KlyroWalletProvider>
     <EventDistributionProvider>
       <LalaoProvider>
-        <CallProvider>
-          <LalaoAppContent />
-        </CallProvider>
+        <LalaoAppContent />
       </LalaoProvider>
     </EventDistributionProvider>
   </KlyroWalletProvider>
@@ -697,7 +732,6 @@ const LalaoApp: React.FC = () => (
 export default function App() {
   return (
     <>
-    <ReferralCapture />
     <Routes>
       <Route path="/" element={<Navigate to="/app" replace />} />
 
@@ -727,6 +761,10 @@ export default function App() {
       <Route path="/manga/:username" element={<LalaoApp />} />
       <Route path="/app" element={<LalaoApp />} />
       <Route path="/app/*" element={<LalaoApp />} />
+      <Route path="/rooms" element={<LalaoApp />} />
+      <Route path="/live-rooms" element={<LalaoApp />} />
+      <Route path="/supabase-core" element={<SupabaseCoreApp />} />
+      <Route path="/supabase-core/*" element={<SupabaseCoreApp />} />
       <Route path="/rewards" element={<LalaoApp />}>
         <Route index element={<RewardsPage />} />
       </Route>

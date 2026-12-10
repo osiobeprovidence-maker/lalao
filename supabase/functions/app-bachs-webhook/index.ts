@@ -107,11 +107,46 @@ export default {
       }
       const reference = payment.reference;
       if (typeof reference !== 'string' || !reference) return textResponse('Invalid verified checkout', 400);
-      if (!reference.startsWith('BACHS_FUND_')) return await forwardExistingPayments(request, rawBody);
+      if (!reference.startsWith('BACHS_FUND_') && !reference.startsWith('LALAO_CREATOR_')) {
+        return await forwardExistingPayments(request, rawBody);
+      }
 
       const serviceUrl = runtimeEnv.get('SUPABASE_URL');
       const serviceKey = runtimeEnv.get('SUPABASE_SERVICE_ROLE_KEY');
       if (!serviceUrl || !serviceKey) return textResponse('Wallet settlement is not configured', 503);
+
+      if (reference.startsWith('LALAO_CREATOR_')) {
+        const subQuery = new URLSearchParams({
+          select: 'userId,price,currency,status',
+          bachsReference: `eq.${reference}`,
+          limit: '1',
+        });
+        const subResult = await serviceRequest<Array<{ userId: string; price: number; currency: string; status: string }>>(
+          serviceUrl, serviceKey, `creatorSubscriptions?${subQuery}`,
+        );
+        const pendingSub = subResult.data?.[0];
+        if (!subResult.response.ok || !pendingSub) return textResponse('Creator subscription record is not ready', 500);
+        if (String(payment.currency || '').toUpperCase() !== 'NGN') return textResponse('Currency mismatch', 200);
+        const amount = Number(payment.amount);
+        if (!Number.isSafeInteger(amount) || amount !== pendingSub.price) return textResponse('Amount mismatch', 400);
+        const userQuery = new URLSearchParams({ select: 'email,username', _id: `eq.${pendingSub.userId}`, limit: '1' });
+        const userResult = await serviceRequest<Array<{ email: string | null; username: string | null }>>(serviceUrl, serviceKey, `users?${userQuery}`);
+        const owner = userResult.data?.[0];
+        const email = String(payment.customer && (payment.customer as Record<string, unknown>).email
+          || payment.customer_details && (payment.customer_details as Record<string, unknown>).email || '').trim().toLowerCase();
+        const expectedEmail = (owner?.email || `${owner?.username || 'user'}@lalao.app`).toLowerCase();
+        if (!userResult.response.ok || !owner || String((payment.metadata as Record<string, unknown> | undefined)?.userId || '') !== pendingSub.userId || email !== expectedEmail) {
+          return textResponse('Checkout customer does not match the payment owner', 400);
+        }
+        const settlementResponse = await fetch(`${serviceUrl}/rest/v1/rpc/settle_lalao_creator_subscription`, {
+          method: 'POST',
+          headers: serviceHeaders(serviceKey),
+          body: JSON.stringify({ p_reference: reference, p_amount: amount, p_checkout_id: checkoutId }),
+        });
+        if (!settlementResponse.ok) return textResponse('Creator subscription settlement failed; Batch may retry.', 500);
+        const marked = await markEventProcessed(serviceUrl, serviceKey, envelope.id, eventType);
+        return textResponse(marked ? 'Creator subscription settled' : 'Duplicate event', 200);
+      }
       const referenceQuery = new URLSearchParams({ select: 'userId,amount,paymentProvider,status', reference: `eq.${reference}`, limit: '1' });
       const paymentResult = await serviceRequest<Array<{ userId: string; amount: number; paymentProvider: string; status: string }>>(
         serviceUrl, serviceKey, `walletTransactions?${referenceQuery}`,

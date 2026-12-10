@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import {
   Lightbulb,
   CheckCircle2,
@@ -37,11 +36,11 @@ export const AdminCommunitySuggestions: React.FC = () => {
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const suggestions = useQuery(api.community.listSuggestions, {
+  const suggestions = useBackendQuery<any[]>(null, 'app-social', 'listSuggestions', {
     statusFilter: statusFilter === 'all' ? undefined : statusFilter,
   }) ?? [];
 
-  const reviewSuggestion = useMutation(api.community.reviewSuggestion);
+  const reviewSuggestion = useBackendMutation(null, 'app-social', 'reviewSuggestion');
 
   const handleReview = async (
     suggestionId: string,

@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { X, Key, Shield, Activity, DollarSign, Database, Copy, RefreshCw, KeyRound, AlertTriangle, Check } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../../hooks/useSupabaseBackend';
+
 
 export const ApiPartnerDetailsModal: React.FC<{ partnerId: string, onClose: () => void }> = ({ partnerId, onClose }) => {
-  const details = useQuery(api.apiPartners.getPartnerDetails, { partnerId: partnerId as any });
-  const generateCredentials = useMutation(api.apiPartners.generateCredentials);
+  const details = useBackendQuery<any>(null, 'app-user', 'getPartnerDetails', { partnerId });
+  const generateCredentials = useBackendMutation(null, 'app-user', 'generatePartnerCredentials');
 
   const [generating, setGenerating] = useState(false);
   const [newCreds, setNewCreds] = useState<{ rawKey: string, env: string } | null>(null);

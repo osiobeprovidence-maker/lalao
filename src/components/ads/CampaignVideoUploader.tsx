@@ -9,8 +9,7 @@ import {
   Loader2,
   Play,
 } from 'lucide-react';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 // Configured size limits based on Lalao storage infrastructure
 const MAX_VIDEO_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB limit
@@ -42,8 +41,8 @@ export const CampaignVideoUploader: React.FC<CampaignVideoUploaderProps> = ({
   const videoPreviewRef = useRef<HTMLVideoElement>(null);
 
   // Storage mutation hooks
-  const generateConvexUploadUrl = useMutation(api.social.generateUploadUrl);
-  const resolveConvexStorageUrl = useMutation(api.social.resolveStorageUrl);
+  const generateConvexUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveConvexStorageUrl = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
 
   // Synchronize local preview when mediaUrl changes externally
   useEffect(() => {

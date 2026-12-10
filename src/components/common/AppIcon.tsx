@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
 import { LalaoMascot } from '../mascot/LalaoMascot';
+import { invokeSupabaseFunction, isSupabaseDataBackendEnabled } from '../../lib/supabase';
+import { useAuth } from '../../context/AuthContext';
 
 interface AppIconProps {
   className?: string;
@@ -14,11 +14,24 @@ export const AppIcon: React.FC<AppIconProps> = ({
   fallbackClassName = "",
   alt = "Lalao App Icon"
 }) => {
-  const settings = useQuery(api.platformSettings.getBrandingSettings);
+  const { isAuthenticated } = useAuth();
+  const [settings, setSettings] = useState<any>(undefined);
   const preferredSrc = settings?.appIconUrl || '/app-icon.png';
   
   const [currentSrc, setCurrentSrc] = useState<string>(preferredSrc);
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    if (!isSupabaseDataBackendEnabled() || !isAuthenticated) {
+      setSettings(undefined);
+      return;
+    }
+    let active = true;
+    invokeSupabaseFunction<any>('app-user', { operation: 'getBrandingSettings', payload: {} })
+      .then((value) => { if (active) setSettings(value); })
+      .catch(() => { if (active) setSettings(undefined); });
+    return () => { active = false; };
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (settings?.appIconUrl) {

@@ -16,20 +16,18 @@ import {
   Pause,
   Clock
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
-import { Id } from '../../../convex/_generated/dataModel';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 export const AdminAds: React.FC = () => {
-  const overview = useQuery(api.ads.adminGetAdOverview);
+  const overview = useBackendQuery<any>(null, 'app-social', 'adminGetAdOverview');
   const [statusFilter, setStatusFilter] = useState('all');
   const [moderationFilter, setModerationFilter] = useState('all');
-  const campaigns = useQuery(api.ads.adminGetCampaigns, {
+  const campaigns = useBackendQuery<any[]>(null, 'app-social', 'adminGetCampaigns', {
     status: statusFilter,
     moderationStatus: moderationFilter,
   });
 
-  const reviewMutation = useMutation(api.ads.adminReviewCampaign);
+  const reviewMutation = useBackendMutation(null, 'app-social', 'adminReviewCampaign');
 
   const [selectedCampaign, setSelectedCampaign] = useState<any | null>(null);
   const [reviewDecision, setReviewDecision] = useState<'approve' | 'reject' | 'suspend' | null>(null);

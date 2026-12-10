@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
-import { VerificationBadge } from '../common/VerificationBadge';
+import { UserIdentity } from '../common/UserIdentity';
 
 export const CycleStoryViewerModal: React.FC = () => {
   const {
@@ -255,6 +255,7 @@ export const CycleStoryViewerModal: React.FC = () => {
   const authorAvatar = isMyCycle
     ? currentUser.avatar
     : activeCycle.user?.avatar || activeCycle.avatar;
+  const authorUser = isMyCycle ? currentUser : activeCycle.user;
 
   const handleOpenProfile = () => {
     setIsPaused(true);
@@ -271,7 +272,6 @@ export const CycleStoryViewerModal: React.FC = () => {
       postsCount: 524,
       viewsCount: 2840000,
       isFollowing: true,
-      isVerified: true,
     };
     closeCycleStory();
     setActiveUserProfile(userToOpen);
@@ -380,9 +380,12 @@ export const CycleStoryViewerModal: React.FC = () => {
             </div>
             <div className="min-w-0 flex flex-col">
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm text-white truncate drop-shadow-sm group-hover:underline">
-                  {authorName}
-                </span>
+                <UserIdentity
+                  user={authorUser}
+                  prefixUsername
+                  className="font-bold text-sm text-white truncate drop-shadow-sm group-hover:underline"
+                  badgeSize="xs"
+                />
               </div>
               <span className="text-[11px] text-white/65 font-medium drop-shadow-xs">
                 {formatTime(currentItem.createdAt)}
@@ -799,7 +802,7 @@ export const CycleStoryViewerModal: React.FC = () => {
                   >
                     <Avatar src={authorAvatar} alt={authorName} size="md" />
                     <div className="min-w-0 flex-1">
-                      <h4 className="text-sm font-bold text-white truncate">{authorName}</h4>
+                      <UserIdentity user={authorUser} className="text-sm font-bold text-white" badgeSize="xs" />
                       <p className="text-xs text-white/65 truncate">@{authorName}</p>
                     </div>
                     <span className="text-xs font-bold text-[#5E43F3] bg-[#5E43F3]/20 px-2.5 py-1 rounded-full">
@@ -959,6 +962,10 @@ export const CycleStoryViewerModal: React.FC = () => {
                             username: viewer.name.toLowerCase().replace(/\s+/g, '_'),
                             avatar: viewer.avatar,
                             userType: 'person',
+                            isVerified: viewer.isVerified,
+                            verificationTier: viewer.verificationTier,
+                            verificationStatus: viewer.verificationStatus,
+                            verificationExpiresAt: viewer.verificationExpiresAt,
                             bio: 'Lalao community resident.',
                             location: 'Nearby',
                             followersCount: 140,
@@ -971,7 +978,7 @@ export const CycleStoryViewerModal: React.FC = () => {
                           <Avatar src={viewer?.avatar} alt={viewer?.name || 'Viewer'} size="sm" />
                           <div>
                             <p className="text-xs font-bold text-white leading-tight">
-                              {viewer?.name} <VerificationBadge user={viewer} size="xs" className="ml-0.5" />
+                              <UserIdentity user={viewer} className="text-xs font-bold text-white" badgeSize="xs" />
                             </p>
                             <p className="text-[10px] text-white/65">{viewer?.viewedAt}</p>
                           </div>
@@ -1003,7 +1010,7 @@ export const CycleStoryViewerModal: React.FC = () => {
                           <Avatar src={viewer?.avatar} alt={viewer?.name || 'Liker'} size="sm" />
                           <div>
                             <p className="text-xs font-bold text-white leading-tight">
-                              {viewer?.name} <VerificationBadge user={viewer} size="xs" className="ml-0.5" />
+                              <UserIdentity user={viewer} className="text-xs font-bold text-white" badgeSize="xs" />
                             </p>
                             <p className="text-[10px] text-white/65 flex items-center gap-1">
                               <span>❤️ Reacted with love</span>
@@ -1035,7 +1042,7 @@ export const CycleStoryViewerModal: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <Avatar src={reply.user?.avatar} alt={reply.user?.name} size="xs" />
                             <span className="text-xs font-bold text-white">
-                              {reply.user?.name} <VerificationBadge user={reply.user} size="xs" className="ml-0.5" />
+                              <UserIdentity user={reply.user} className="text-xs font-bold text-white" badgeSize="xs" />
                             </span>
                           </div>
                           <span className="text-[10px] text-white/65">{reply.createdAt}</span>

@@ -101,13 +101,14 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        'convex/react': path.resolve(__dirname, 'src/lib/convexReactAdapter.tsx'),
         'react': path.resolve(__dirname, 'node_modules/react'),
         'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
       },
       dedupe: ['react', 'react-dom'],
     },
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react-router-dom', 'convex/react'],
+      include: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react-router-dom'],
     },
     build: {
       chunkSizeWarningLimit: 1000,
@@ -115,6 +116,8 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules')) {
+              // Remove Convex vendor chunk to avoid bundling unused Convex code
+              if (id.includes('convex')) return null;
               if (id.includes('@mux')) return 'vendor-mux';
               if (id.includes('agora-rtc-sdk-ng') || id.includes('agora-token')) return 'vendor-agora';
               if (id.includes('firebase')) return 'vendor-firebase';

@@ -1,8 +1,8 @@
 import React from 'react';
-import { ConvexProviderWithAuth } from 'convex/react';
+import { ConvexProviderWithAuth } from '../../lib/convexReactAdapter';
 import { DynamicBranding } from './DynamicBranding';
 import { ConvexFeatureBoundary } from './ConvexFeatureBoundary';
-import { hasConvexDeployment } from '../../lib/supabase';
+import { getConvexDeploymentUrl, hasConvexDeployment } from '../../lib/supabase';
 import { useOptionalConvexClient } from '../../context/OptionalConvexClientContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -21,12 +21,20 @@ export const ConvexAppBoundary: React.FC<{
   children: React.ReactNode;
   feature?: string;
   unavailableFallback?: React.ReactNode;
-}> = ({ children, feature = 'Lalao app', unavailableFallback }) => (
-  <ConvexFeatureBoundary
-    feature={feature}
-    available={hasConvexDeployment()}
-    unavailableFallback={unavailableFallback}
-  >
-    <ConvexFeatureProvider>{children}</ConvexFeatureProvider>
-  </ConvexFeatureBoundary>
-);
+  allowConfiguredClient?: boolean;
+}> = ({ children, feature = 'Lalao app', unavailableFallback, allowConfiguredClient = false }) => {
+  const client = useOptionalConvexClient();
+  const available = allowConfiguredClient
+    ? client !== null && getConvexDeploymentUrl() !== null
+    : hasConvexDeployment();
+
+  return (
+    <ConvexFeatureBoundary
+      feature={feature}
+      available={available}
+      unavailableFallback={unavailableFallback}
+    >
+      <ConvexFeatureProvider>{children}</ConvexFeatureProvider>
+    </ConvexFeatureBoundary>
+  );
+};

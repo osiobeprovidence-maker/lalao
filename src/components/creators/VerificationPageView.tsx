@@ -11,11 +11,11 @@ import {
   ShieldCheck,
   CheckCircle2,
 } from 'lucide-react';
-import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { VerificationBadge } from '../common/VerificationBadge';
 import { VerificationTier } from '../../types';
+import { useBackendAction, useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 export const VerificationPageView: React.FC = () => {
   const {
@@ -35,10 +35,13 @@ export const VerificationPageView: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const tiersConfig = useQuery(api.creators.getCreatorTiers);
-  const beginTierPurchase = useMutation(api.creators.beginBachsTierPurchase);
-  const initializeBachsPayment = useAction(api.bachs.initializeBachsPayment);
-  const attachCheckout = useMutation(api.creators.attachBachsTierCheckout);
+  const tiersConfig = useBackendQuery<any[]>(api.creators.getCreatorTiers, 'app-user', 'getCreatorTiers');
+  const creatorAccess = useBackendQuery<any>(api.creators.getMyCreatorSubscription, 'app-user', 'getMyCreatorSubscription');
+  const beginTierPurchase = useBackendMutation(api.creators.beginBachsTierPurchase, 'app-user', 'beginBachsTierPurchase');
+  const startCreatorFreeTrial = useBackendMutation(api.creators.startCreatorFreeTrial, 'app-user', 'startCreatorFreeTrial');
+  const initializeBachsPayment = useBackendAction(api.bachs.initializeBachsPayment, 'app-wallet', 'initializeBachsPayment');
+  const attachCheckout = useBackendMutation(api.creators.attachBachsTierCheckout, 'app-user', 'attachBachsTierCheckout');
+  const isCreatorTrialActive = creatorAccess?.isTrial === true;
 
   // Selected tier configuration
   const currentSelectedConfig = tiersConfig?.find((t) => t.id === selectedTier) || {
@@ -57,17 +60,30 @@ export const VerificationPageView: React.FC = () => {
         : 800,
   };
 
-  const handleBachsSubscribe = async () => {
+  const handleBachsSubscribe = async (requestedTier = selectedTier) => {
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      const tier = selectedTier === 'creator_premium' ? 'creator' : selectedTier;
+      const tier = requestedTier === 'creator_premium' ? 'creator' : requestedTier;
       const purchase = await beginTierPurchase({ tier: tier as 'verified' | 'priority' | 'creator' });
       const checkout = await initializeBachsPayment({ amount: purchase.amount, currency: purchase.currency, reference: purchase.reference, purpose: 'creator_subscription' });
       await attachCheckout({ reference: purchase.reference, checkoutId: checkout.sessionId, checkoutUrl: checkout.checkoutUrl });
       window.location.assign(checkout.checkoutUrl);
     } catch (err: any) {
       setErrorMsg(err.message || 'Could not start Batch checkout.');
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStartCreatorTrial = async () => {
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await startCreatorFreeTrial({});
+      triggerShareToast('Your 14-day Creator Premium trial is active. It will not auto-renew.');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Could not start the Creator Premium trial.');
+    } finally {
       setIsSubmitting(false);
     }
   };
@@ -101,7 +117,7 @@ export const VerificationPageView: React.FC = () => {
       : 'Standard Verified';
 
   const activeMonthlyPrice =
-    subscription.price ||
+    isCreatorTrialActive ? 0 : subscription.price ||
     (subscription.tier === 'creator' || subscription.tier === 'creator_premium'
       ? 3500
       : subscription.tier === 'priority'
@@ -167,7 +183,7 @@ export const VerificationPageView: React.FC = () => {
                       <span className="text-base font-black text-theme-primary">
                         {currentUser?.name}
                       </span>
-                      <VerificationBadge tier={subscription.tier} size="xs" />
+                      <VerificationBadge user={currentUser} size="xs" />
                     </div>
                     <div className="flex items-center gap-2 mt-0.5">
                       <span className="text-xs font-black text-[#5E43F3]">
@@ -175,14 +191,14 @@ export const VerificationPageView: React.FC = () => {
                       </span>
                       <span className="text-xs text-theme-tertiary">·</span>
                       <span className="text-xs font-semibold text-theme-secondary">
-                        ₦{activeMonthlyPrice.toLocaleString()}/month
+                        {isCreatorTrialActive ? 'Free 14-day trial' : `₦${activeMonthlyPrice.toLocaleString()}/month`}
                       </span>
                     </div>
                   </div>
                 </div>
 
                 <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#5E43F3]/10 text-[#5E43F3] border border-[#5E43F3]/20 shrink-0">
-                  Active
+                  {isCreatorTrialActive ? 'Trial' : 'Active'}
                 </span>
               </div>
 
@@ -199,11 +215,26 @@ export const VerificationPageView: React.FC = () => {
                 <div className="p-3 rounded-xl bg-theme-base border border-theme-divider-light space-y-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-theme-tertiary flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-[#5E43F3]" />
-                    Next Billing / Renewal
+                    {isCreatorTrialActive ? 'Trial ends' : 'Next Billing / Renewal'}
                   </span>
                   <p className="font-bold text-theme-primary">{activeBillingDateFormatted}</p>
                 </div>
               </div>
+
+              {isCreatorTrialActive && (
+                <div className="rounded-2xl border border-[#5E43F3]/20 bg-[#5E43F3]/[0.06] p-4">
+                  <p className="text-xs font-bold text-theme-primary">Your trial will not auto-renew or charge you.</p>
+                  <p className="mt-1 text-[11px] text-theme-secondary">Choose a paid Creator Premium plan before it ends to keep your access.</p>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleBachsSubscribe('creator')}
+                    className="mt-3 w-full rounded-xl bg-[#5E43F3] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {isSubmitting ? 'Opening checkout…' : 'Continue with paid Creator Premium'}
+                  </button>
+                </div>
+              )}
 
               {/* Creator Premium Specific Feature Callout */}
               {isCreatorPremiumActive && (
@@ -255,7 +286,8 @@ export const VerificationPageView: React.FC = () => {
               </div>
 
               {/* Cancellation Action */}
-              <div className="pt-3 border-t border-theme-divider-light flex items-center justify-between gap-4 flex-wrap">
+              {!isCreatorTrialActive && (
+                <div className="pt-3 border-t border-theme-divider-light flex items-center justify-between gap-4 flex-wrap">
                 <div>
                   <h4 className="text-xs font-bold text-theme-primary">Manage Subscription</h4>
                   <p className="text-[11px] text-theme-tertiary">
@@ -274,7 +306,8 @@ export const VerificationPageView: React.FC = () => {
                   ) : null}
                   <span>Cancel Subscription</span>
                 </button>
-              </div>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -314,13 +347,13 @@ export const VerificationPageView: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <VerificationBadge tier="verified" size="md" />
+                    <VerificationBadge tier="verified" preview size="md" />
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-black text-theme-primary">
                           Standard Verified
                         </span>
-                        <VerificationBadge tier="verified" size="xs" />
+                        <VerificationBadge tier="verified" preview size="xs" />
                       </div>
                       <span className="text-xs font-black text-[#5E43F3]">
                         ₦800 <span className="text-[11px] font-normal text-theme-tertiary">/ month</span>
@@ -374,13 +407,13 @@ export const VerificationPageView: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <VerificationBadge tier="priority" size="md" />
+                    <VerificationBadge tier="priority" preview size="md" />
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-black text-theme-primary">
                           Priority Verified
                         </span>
-                        <VerificationBadge tier="priority" size="xs" />
+                        <VerificationBadge tier="priority" preview size="xs" />
                       </div>
                       <span className="text-xs font-black text-[#5E43F3]">
                         ₦1,700 <span className="text-[11px] font-normal text-theme-tertiary">/ month</span>
@@ -434,13 +467,13 @@ export const VerificationPageView: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <VerificationBadge tier="creator" size="md" />
+                    <VerificationBadge tier="creator" preview size="md" />
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-black text-theme-primary">
                           Creator Premium
                         </span>
-                        <VerificationBadge tier="creator" size="xs" />
+                        <VerificationBadge tier="creator" preview size="xs" />
                         <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#5E43F3]/10 text-[#5E43F3]">
                           Full Hub
                         </span>
@@ -538,10 +571,20 @@ export const VerificationPageView: React.FC = () => {
 
             {/* ── ACTION BUTTON ── */}
             <div className="pt-2">
+              {selectedTier === 'creator' && creatorAccess?.trialAvailable && (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleStartCreatorTrial}
+                  className="mb-3 w-full rounded-xl border border-[#5E43F3]/30 bg-[#5E43F3]/[0.06] px-4 py-3 text-sm font-bold text-[#5E43F3] disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Starting trial…' : 'Start 14-day Creator Premium trial — free'}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={handleBachsSubscribe}
+                onClick={() => handleBachsSubscribe()}
                 className="w-full py-3.5 px-4 rounded-xl bg-[#5E43F3] hover:bg-[#4E34E0] active:scale-[0.99] disabled:opacity-50 text-white text-sm font-bold shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 {isSubmitting ? (
@@ -557,7 +600,7 @@ export const VerificationPageView: React.FC = () => {
               </button>
 
               <p className="text-[11px] text-theme-tertiary text-center mt-3 leading-relaxed">
-                This plan lasts 30 days. Renew before expiry to keep your badge and benefits active.
+                This paid plan lasts 30 days and renews manually. It does not auto-charge.
               </p>
             </div>
           </div>

@@ -21,16 +21,13 @@ import {
   Users,
   Megaphone,
 } from 'lucide-react';
-import { useMutation, usePaginatedQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
-import { useCall } from '../../context/CallContext';
 import { Avatar } from '../common/Avatar';
 import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
 import { DirectMessage, User } from '../../types';
 import { compressImage } from '../../lib/imageCompression';
 import { ChatroomMembersModal, type ChatroomMember } from './ChatroomMembersModal';
-import { useQuery } from 'convex/react';
 import { RoomEggIndicator } from '../rewards/RoomEggIndicator';
 import { LalaoEggDashboardModal } from '../rewards/LalaoEggDashboardModal';
 import { SponsoredPostCard } from '../feed/SponsoredPostCard';
@@ -444,7 +441,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     deleteMessage,
   } = useLalao();
 
-  const { startCall } = useCall();
 
   // Text / editing state
   const [inputMessage, setInputMessage] = useState('');
@@ -458,8 +454,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const [isLocalRoomAdDemoEnabled, setIsLocalRoomAdDemoEnabled] = useState(
     () => import.meta.env.DEV && window.localStorage.getItem('lalao_room_ad_demo') !== 'disabled',
   );
-  const eggStatus = useQuery((api as any).egg?.getMyEggStatus);
-  const recordEggHeartbeat = useMutation((api as any).egg?.recordRoomHeartbeat);
+  const eggStatus = useBackendQuery<any>(null, 'app-wallet', 'getMyEggStatus');
+  const recordEggHeartbeat = useBackendMutation(null, 'app-wallet', 'recordRoomHeartbeat');
 
   // Media upload state
   const [mediaFile, setMediaFile] = useState<File | null>(null);
@@ -468,9 +464,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [isViewOnce, setIsViewOnce] = useState(false);
   const [activeViewOnceMedia, setActiveViewOnceMedia] = useState<{ id: string, url: string, type: 'image' | 'video' | 'voice', duration?: number } | null>(null);
-  const generateUploadUrl = useMutation(api.social.generateUploadUrl);
-  const markViewOnceOpenedMutation = useMutation(api.social.markViewOnceOpened);
-  const setChatroomPresence = useMutation(api.groups.setChatroomPresence);
+  const generateUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const markViewOnceOpenedMutation = useBackendMutation(null, 'app-social', 'markViewOnceOpened');
+  const setChatroomPresence = useBackendMutation(null, 'app-social', 'setChatroomPresence');
 
   // Voice recording state machine
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
@@ -507,15 +503,37 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const isRoomChat = Boolean(roomChat?.isChatroom);
   const roomId = roomChat?.isChatroom ? String(roomChat._id ?? roomChat.id ?? (conv as any)?.groupChatId ?? '') : '';
   const isBackendConversation = Boolean(activeChatId && !activeChatId.startsWith('conv_') && !activeChatId.startsWith('mock_'));
-  const paginatedMessages = usePaginatedQuery(
-    api.social.getConversationMessages,
+  const [messageLimit, setMessageLimit] = useState(50);
+  useEffect(() => {
+    setMessageLimit(50);
+  }, [activeChatId]);
+  const messagesResponse = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getConversationMessages',
     isBackendConversation && activeChatId
-      ? { conversationId: activeChatId as Id<'conversations'> }
+      ? { conversationId: activeChatId, limit: messageLimit }
       : 'skip',
-    { initialNumItems: 50 },
   );
-  const groupAdPlacement = useQuery(
-    api.ads.getGroupAdPlacement,
+  const paginatedMessages = useMemo(() => {
+    const raw = Array.isArray(messagesResponse)
+      ? messagesResponse
+      : Array.isArray(messagesResponse?.page)
+        ? messagesResponse.page
+        : Array.isArray(messagesResponse?.messages)
+          ? messagesResponse.messages
+          : [];
+    const hasMore = Boolean(messagesResponse?.continueCursor || (raw.length >= messageLimit));
+    return {
+      results: raw,
+      status: messagesResponse === undefined ? 'LoadingFirstPage' : hasMore ? 'CanLoadMore' : 'Exhausted',
+      loadMore: (numItems: number) => setMessageLimit((prev) => prev + numItems),
+    };
+  }, [messagesResponse, messageLimit]);
+  const groupAdPlacement = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getGroupAdPlacement',
     !import.meta.env.DEV && isRoomChat && conv ? { conversationId: (conv as any).id } : 'skip',
   );
   const sortedMessages = useMemo(
@@ -1228,40 +1246,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {!(conv as any).isGroupChat && !(conv as any).isPageConvo && (
-                <>
-                  <button
-                    id="btn-chat-voice-call"
-                    type="button"
-                    onClick={async () => {
-                      const res = await startCall({ recipient: conv.participant, type: 'voice', conversationId: conv.id });
-                      if (!res.success) {
-                        triggerShareToast(res.reason || 'Could not start call');
-                      }
-                    }}
-                    className="rounded-full p-2 text-theme-secondary hover:bg-theme-surface-hover hover:text-[#5E43F3] active:scale-95 transition-all cursor-pointer"
-                    title="Voice call"
-                    aria-label="Voice call"
-                  >
-                    <Phone className="w-4 h-4 stroke-[2.2]" />
-                  </button>
-                  <button
-                    id="btn-chat-video-call"
-                    type="button"
-                    onClick={async () => {
-                      const res = await startCall({ recipient: conv.participant, type: 'video', conversationId: conv.id });
-                      if (!res.success) {
-                        triggerShareToast(res.reason || 'Could not start call');
-                      }
-                    }}
-                    className="rounded-full p-2 text-theme-secondary hover:bg-theme-surface-hover hover:text-[#5E43F3] active:scale-95 transition-all cursor-pointer"
-                    title="Video call"
-                    aria-label="Video call"
-                  >
-                    <Video className="w-4 h-4 stroke-[2.2]" />
-                  </button>
-                </>
-              )}
               {isRoomChat && eggStatus && eggStatus.isEnabled && (
                 <RoomEggIndicator
                   points={eggStatus.availablePoints}
@@ -1450,23 +1434,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                             </span>
                           </div>
                         </div>
-
-                        {!(conv as any).isGroupChat && !(conv as any).isPageConvo && (
-                          <button
-                            type="button"
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              const isVid = msg.callType === 'video' || msg.text.toLowerCase().includes('video');
-                              const res = await startCall({ recipient: conv.participant, type: isVid ? 'video' : 'voice', conversationId: conv.id });
-                              if (!res.success) {
-                                triggerShareToast(res.reason || 'Could not start call');
-                              }
-                            }}
-                            className="px-2.5 py-1 rounded-full bg-[#5E43F3]/15 hover:bg-[#5E43F3]/25 text-[#8E79FC] text-[11px] font-semibold transition-colors shrink-0 cursor-pointer"
-                          >
-                            Call back
-                          </button>
-                        )}
                       </div>
                     ) : msg.viewOnce ? (
                       msg.viewOnceOpened ? (

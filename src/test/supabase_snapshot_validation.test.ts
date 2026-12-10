@@ -27,8 +27,8 @@ try {
   }]);
   const valid = validateSnapshotDirectory(root);
   assert.equal(valid.mode, "dry-run");
-  assert.equal(valid.sourceTables, 102);
-  assert.equal(valid.tableFiles, 102);
+  assert.equal(valid.sourceTables, tableNames.length);
+  assert.equal(valid.tableFiles, tableNames.length);
   assert.equal(valid.records, 2);
   assert.equal(valid.validRecords, 2);
   assert.equal(valid.issueCount, 0);

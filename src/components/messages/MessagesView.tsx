@@ -16,14 +16,16 @@ import {
   History,
   Users,
 } from 'lucide-react';
-import { useMutation, useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { Badge } from '../common/Badge';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { UserIdentity } from '../common/UserIdentity';
 import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
+import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
+import { isSupabasePeopleDiscoveryBackendEnabled } from '../../lib/supabase';
 
 export const MessagesView: React.FC = () => {
   const {
@@ -40,7 +42,13 @@ export const MessagesView: React.FC = () => {
     setIsCreateGroupChatOpen,
   } = useLalao();
 
-  const discoverableCount = useQuery(api.social.getDiscoverablePeopleCount) ?? 0;
+  const { data: discoverableCount } = useSocialBackendQuery<number>(
+    api.social.getDiscoverablePeopleCount,
+    'getDiscoverablePeopleCount',
+    {},
+    0,
+    isSupabasePeopleDiscoveryBackendEnabled(),
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -50,7 +58,7 @@ export const MessagesView: React.FC = () => {
   const [customValue, setCustomValue] = useState(currentUser?.disappearingCustomValue?.toString() || '1');
   const [customUnit, setCustomUnit] = useState(currentUser?.disappearingCustomUnit || 'days');
   
-  const updateDisappearingMessages = useMutation(api.social.updateDisappearingMessages);
+  const updateDisappearingMessages = useBackendMutation(api.social.updateDisappearingMessages, 'app-social', 'updateDisappearingMessages');
   
   const handleSaveSettings = () => {
     updateDisappearingMessages({

@@ -1,59 +1,61 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
-import { ConvexProviderWithAuth, ConvexReactClient } from 'convex/react';
+import { ApplicationProviders } from './RootProviders';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { DynamicBranding } from './components/common/DynamicBranding';
-import { ThemeProvider } from './context/ThemeContext';
-import { PWAProvider } from './hooks/usePWA';
+import { isSupabaseConfigured } from './lib/supabase';
 import App from './App.tsx';
 import './index.css';
 
-const convexUrl = import.meta.env.VITE_CONVEX_URL;
+// ─── Stale chunk guard ───────────────────────────────────────────────────────
+// When a new deployment rotates chunk hashes, browsers with a cached index.html
+// will try to load old chunk filenames and get a 404.  Catch that specific
+// error and do a single hard-reload so users always get the fresh bundle.
+// A session-storage flag prevents an infinite reload loop if the server itself
+// is broken.
+if (typeof window !== 'undefined') {
+  // Vite ≥ 4.4 emits this event specifically for failed preload/dynamic imports
+  window.addEventListener('vite:preloadError', () => {
+    if (!sessionStorage.getItem('__chunk_reload')) {
+      sessionStorage.setItem('__chunk_reload', '1');
+      window.location.reload();
+    }
+  });
 
-if (!convexUrl) {
-  createRoot(document.getElementById('root')!).render(
-    <div className="min-h-screen flex items-center justify-center bg-[#0B0F19] text-white p-6 font-sans">
-      <div className="max-w-md w-full bg-[#161B26] p-8 rounded-2xl border border-white/10 text-center space-y-5 shadow-2xl">
-        <div className="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 mx-auto flex items-center justify-center font-bold text-xl">
-          ⚡
-        </div>
-        <div className="space-y-2">
-          <h2 className="text-xl font-bold tracking-tight">Convex URL Missing</h2>
-          <p className="text-sm text-neutral-400 leading-relaxed">
-            Your frontend cannot connect to Convex because <code className="text-indigo-400 bg-white/5 px-1.5 py-0.5 rounded text-xs">VITE_CONVEX_URL</code> is not configured.
-          </p>
-        </div>
-        <div className="bg-[#0B0F19] p-4 rounded-xl border border-white/10 text-left space-y-2">
-          <p className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">Run in your terminal:</p>
-          <code className="block text-sm font-mono text-indigo-300 select-all">npx convex dev</code>
-        </div>
-        <p className="text-xs text-neutral-500">
-          This will link your backend deployment and generate your <code className="text-neutral-400">.env.local</code> file automatically.
-        </p>
-      </div>
-    </div>
+  // Fallback: catch failed <script> tag loads (older Vite or non-module errors)
+  window.addEventListener(
+    'error',
+    (event) => {
+      const src = (event.target as HTMLScriptElement | null)?.src ?? '';
+      const isChunkFail =
+        src.includes('/assets/') &&
+        (src.endsWith('.js') || src.endsWith('.css'));
+      if (isChunkFail && !sessionStorage.getItem('__chunk_reload')) {
+        sessionStorage.setItem('__chunk_reload', '1');
+        window.location.reload();
+      }
+    },
+    true,
   );
-} else {
-  const convex = new ConvexReactClient(convexUrl);
 
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <AuthProvider>
-        <ConvexProviderWithAuth client={convex} useAuth={useAuth}>
-          <DynamicBranding />
-          <ThemeProvider>
-            <BrowserRouter>
-              <PWAProvider>
-                <App />
-              </PWAProvider>
-            </BrowserRouter>
-          </ThemeProvider>
-        </ConvexProviderWithAuth>
-      </AuthProvider>
-    </StrictMode>,
-  );
+  // Clear the guard once everything has loaded successfully,
+  // so the next deployment can trigger a reload again if needed.
+  window.addEventListener('load', () => {
+    sessionStorage.removeItem('__chunk_reload');
+  });
 }
+// ─────────────────────────────────────────────────────────────────────────────
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <ApplicationProviders
+      supabaseConfigured={isSupabaseConfigured()}
+      AuthenticationProvider={AuthProvider}
+      useAuthHook={useAuth}
+    >
+      <App />
+    </ApplicationProviders>
+  </StrictMode>,
+);
 
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
@@ -64,7 +66,7 @@ if ('serviceWorker' in navigator) {
         },
         (err) => {
           console.log('ServiceWorker registration failed: ', err);
-        }
+        },
       );
     });
   } else {

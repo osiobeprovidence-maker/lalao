@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { X, Check } from 'lucide-react';
-import { useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendMutation } from '../../../hooks/useSupabaseBackend';
 
 interface RoomyProfileModalProps {
   profile: any;
@@ -15,7 +14,7 @@ export const RoomyProfileModal: React.FC<RoomyProfileModalProps> = ({ profile, o
   const [bio, setBio] = useState(profile?.bio || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const updateProfile = useMutation(api.roomy.updateProfile);
+  const updateProfile = useBackendMutation(null, 'app-social', 'updateProfile');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

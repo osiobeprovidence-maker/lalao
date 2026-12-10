@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { X, AlertTriangle } from 'lucide-react';
 import { Id } from '../../../convex/_generated/dataModel';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 interface ReportModalProps {
   isOpen: boolean;
@@ -36,7 +36,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
   const [description, setDescription] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const createReport = useMutation(api.reports.createReport);
+  const createReport = useBackendMutation(api.reports.createReport, 'app-social', 'createReport');
 
   if (!isOpen) return null;
 

@@ -1,12 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, ArrowRight, Loader2 } from 'lucide-react';
 import { AppIcon } from '../../components/common/AppIcon';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
-import { signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
+import {
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  GoogleAuthProvider,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import { auth } from '../../lib/firebase';
+import { useAuth } from '../../context/AuthContext';
 import { initiatePlaysoleLogin, PLAYSOLE_ENABLED } from '../../lib/playsoleAuth';
+import { ensureCurrentUserRecord, isSupabaseConfigured } from '../../lib/supabase';
 
 const POST_LOGIN_REDIRECT_KEY = 'lalao_post_login_redirect';
 
@@ -19,12 +26,74 @@ export const LoginPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const redirectTo = safeRedirect(searchParams.get('redirect'));
   const signupPath = redirectTo !== '/app' ? `/signup?redirect=${encodeURIComponent(redirectTo)}` : '/signup';
-  const createUserRecord = useMutation(api.users.createUserRecord);
+  const canUsePlaysole = PLAYSOLE_ENABLED && isSupabaseConfigured();
+  const { selectFirebaseIdentity } = useAuth();
+  const provisionUserRecord = async (
+    hints: { email?: string; name?: string; avatarUrl?: string },
+    options?: { accessToken?: string | null },
+  ) => {
+    return ensureCurrentUserRecord(hints, options);
+  };
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const redirectHandledRef = useRef(false);
+
+  const completeFirebaseSignIn = async (readyUser: FirebaseUser) => {
+    const freshIdToken = await readyUser.getIdToken(true);
+    let attempts = 0;
+    const maxAttempts = 3;
+    while (attempts < maxAttempts) {
+      try {
+        await provisionUserRecord(
+          {
+            email: readyUser.email ?? undefined,
+            name: readyUser.displayName ?? undefined,
+            avatarUrl: readyUser.photoURL ?? undefined,
+          },
+          { accessToken: freshIdToken },
+        );
+        break;
+      } catch (e: any) {
+        if (e.message?.includes('Not authenticated')) {
+          await new Promise((r) => setTimeout(r, 400));
+          attempts++;
+        } else {
+          throw e;
+        }
+      }
+    }
+    if (attempts >= maxAttempts) throw new Error('Server authentication timeout.');
+    navigate(redirectTo, { replace: true });
+  };
+
+  useEffect(() => {
+    if (!auth || redirectHandledRef.current) return;
+    redirectHandledRef.current = true;
+    let active = true;
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!active || !result?.user) return;
+        setIsLoading(true);
+        setError('');
+        try {
+          await selectFirebaseIdentity();
+          await completeFirebaseSignIn(result.user);
+        } catch (err: any) {
+          if (active) setError(err?.message || 'Google sign-in failed.');
+        } finally {
+          if (active) setIsLoading(false);
+        }
+      })
+      .catch((err: any) => {
+        if (active && err?.code !== 'auth/no-auth-event') {
+          setError(err?.message || 'Google sign-in failed.');
+        }
+      });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,33 +109,37 @@ export const LoginPage: React.FC = () => {
         setIsLoading(false);
         return;
       }
+      await selectFirebaseIdentity();
       const userCredential = await signInWithEmailAndPassword(auth, identifier.trim(), password);
       const readyUser = userCredential.user ?? auth.currentUser;
       if (!readyUser) {
         throw new Error('Authentication is still loading. Please try again.');
       }
-      await readyUser.getIdToken(true);
-      
-      // Retry loop to ensure Convex receives the auth token
+      const freshIdToken = await readyUser.getIdToken(true);
+
       let attempts = 0;
-      while (attempts < 15) {
+      const maxAttempts = 3;
+      while (attempts < maxAttempts) {
         try {
-          await createUserRecord({ 
-            email: readyUser.email ?? undefined,
-            name: readyUser.displayName ?? undefined,
-            avatarUrl: readyUser.photoURL ?? undefined,
-          });
+          await provisionUserRecord(
+            {
+              email: readyUser.email ?? undefined,
+              name: readyUser.displayName ?? undefined,
+              avatarUrl: readyUser.photoURL ?? undefined,
+            },
+            { accessToken: freshIdToken },
+          );
           break;
         } catch (e: any) {
           if (e.message?.includes("Not authenticated")) {
-            await new Promise(r => setTimeout(r, 500));
+            await new Promise(r => setTimeout(r, 400));
             attempts++;
           } else {
             throw e;
           }
         }
       }
-      if (attempts >= 15) throw new Error('Server authentication timeout.');
+      if (attempts >= maxAttempts) throw new Error('Server authentication timeout.');
 
       navigate(redirectTo);
     } catch (err: any) {
@@ -234,10 +307,11 @@ export const LoginPage: React.FC = () => {
 
           {/* Social auth options */}
           <div className="space-y-2.5">
-            {PLAYSOLE_ENABLED && (
             <button
               type="button"
+              disabled={!canUsePlaysole}
               onClick={() => {
+                if (!canUsePlaysole) return;
                 try {
                   if (redirectTo !== '/app') {
                     sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, redirectTo);
@@ -249,19 +323,18 @@ export const LoginPage: React.FC = () => {
                 }
                 initiatePlaysoleLogin();
               }}
-              className="w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl border border-black/10 dark:border-white/15 bg-black text-white hover:bg-neutral-900 text-sm font-semibold transition-all cursor-pointer active:scale-[0.98] shadow-sm"
+              className="w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl border border-black/10 dark:border-white/15 bg-black text-white hover:bg-neutral-900 text-sm font-semibold transition-all cursor-pointer active:scale-[0.98] shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <img 
-                src="https://one.playsole.xyz/brand/playsole-logo.png" 
-                alt="Playsole" 
-                className="w-4 h-4 object-contain" 
+              <img
+                src="https://one.playsole.xyz/brand/playsole-logo.png"
+                alt="Playsole"
+                className="w-4 h-4 object-contain"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).src = 'https://one.playsole.xyz/brand/playsole-logo.png';
-                }} 
+                }}
               />
-              <span>Sign in with Playsole</span>
+              <span>{canUsePlaysole ? 'Sign in with Playsole' : 'Playsole sign-in unavailable'}</span>
             </button>
-            )}
 
             <button 
               type="button"
@@ -271,31 +344,32 @@ export const LoginPage: React.FC = () => {
                     setError('Authentication is not configured in this environment.');
                     return;
                   }
+                  await selectFirebaseIdentity();
                   const provider = new GoogleAuthProvider();
-                  const credential = await signInWithPopup(auth, provider);
-                  await credential.user.getIdToken(true);
-                  
-                  let attempts = 0;
-                  while (attempts < 15) {
-                    try {
-                      await createUserRecord({ 
-                        email: credential.user.email ?? undefined,
-                        name: credential.user.displayName ?? undefined,
-                        avatarUrl: credential.user.photoURL ?? undefined,
-                      });
-                      break;
-                    } catch (e: any) {
-                      if (e.message?.includes("Not authenticated")) {
-                        await new Promise(r => setTimeout(r, 500));
-                        attempts++;
-                      } else {
-                        throw e;
-                      }
-                    }
+                  const isStandalonePwa =
+                    typeof window !== 'undefined' && (
+                      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+                      (navigator as Navigator & { standalone?: boolean }).standalone === true
+                    );
+                  if (isStandalonePwa) {
+                    await signInWithRedirect(auth, provider);
+                    return;
                   }
-                  if (attempts >= 15) throw new Error('Server authentication timeout.');
-
-                  navigate(redirectTo);
+                  try {
+                    const credential = await signInWithPopup(auth, provider);
+                    await completeFirebaseSignIn(credential.user);
+                  } catch (popupErr: any) {
+                    const code = String(popupErr?.code || '');
+                    if (
+                      code === 'auth/popup-blocked' ||
+                      code === 'auth/operation-not-supported-in-this-environment' ||
+                      code === 'auth/cancelled-popup-request'
+                    ) {
+                      await signInWithRedirect(auth, provider);
+                      return;
+                    }
+                    throw popupErr;
+                  }
                 } catch (err: any) {
                   setError(err.message || 'Google sign-in failed.');
                 }

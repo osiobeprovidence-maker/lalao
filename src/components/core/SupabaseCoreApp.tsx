@@ -5,8 +5,10 @@ import { useAuth } from '../../context/AuthContext';
 import { useCurrentUserQuery } from '../../hooks/useCurrentUserQuery';
 import { invokeSupabaseFunction } from '../../lib/supabase';
 import type { Post, User } from '../../types';
-import { ConvexRoomsBoundary } from '../common/ConvexRoomsBoundary';
-import { LiveRoomsView } from '../discover/LiveRoomsView';
+import { UserIdentity } from '../common/UserIdentity';
+import { Avatar } from '../common/Avatar';
+import { PostImage } from '../common/PostImage';
+import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../../lib/mediaUrl';
 
 type CoreTab = 'home' | 'discover' | 'notifications' | 'profile';
 
@@ -28,6 +30,7 @@ export function SupabaseCoreApp() {
   const { isAuthenticated, isLoading: authLoading, authError } = useAuth();
   const { data: rawUser, error: userError, retry } = useCurrentUserQuery();
   const [tab, setTab] = useState<CoreTab>('home');
+  const [feedType, setFeedType] = useState<'for_you' | 'following' | 'nearby'>('for_you');
   const [discoverSection, setDiscoverSection] = useState<'people' | 'rooms'>('people');
   const [posts, setPosts] = useState<Post[]>([]);
   const [people, setPeople] = useState<User[]>([]);
@@ -47,7 +50,7 @@ export function SupabaseCoreApp() {
     setError(null);
     const operation = tab === 'home' ? SUPABASE_CORE_OPERATIONS.feed.operation
       : tab === 'discover' ? SUPABASE_CORE_OPERATIONS.discover.operation : SUPABASE_CORE_OPERATIONS.notifications.operation;
-    const payload = tab === 'home' ? { feedType: 'for_you' } : tab === 'discover' ? { limit: 25 } : {};
+    const payload = tab === 'home' ? { feedType } : tab === 'discover' ? { limit: 25 } : {};
     const functionName = tab === 'home' ? SUPABASE_CORE_OPERATIONS.feed.functionName
       : tab === 'discover' ? SUPABASE_CORE_OPERATIONS.discover.functionName : SUPABASE_CORE_OPERATIONS.notifications.functionName;
     invokeSupabaseFunction<any[]>(functionName, { operation, payload })
@@ -63,14 +66,14 @@ export function SupabaseCoreApp() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [isAuthenticated, tab, discoverSection]);
+  }, [isAuthenticated, tab, feedType, discoverSection]);
 
   const user = rawUser && typeof rawUser === 'object' ? rawUser as Record<string, any> : null;
   const currentUser: User | null = user ? {
     id: user._id,
     name: user.name || 'User',
     username: user.username || '',
-    avatar: user.avatarUrl || user.avatar || '',
+    avatar: sanitizeAvatarUrl(user.avatarUrl) || sanitizeAvatarUrl(user.avatar),
     userType: user.userType || 'person',
     bio: user.bio || '',
     location: user.locationName || user.location || '',
@@ -78,6 +81,9 @@ export function SupabaseCoreApp() {
     followingCount: Number(user.followingCount || 0),
     isVerified: Boolean(user.isVerified),
     verificationTier: user.verificationTier || 'none',
+    verificationStatus: user.verificationStatus,
+    verificationExpiresAt: user.verificationExpiresAt,
+    publicIdentityType: user.publicIdentityType,
   } : null;
 
   const toggleLike = async (post: Post) => {
@@ -151,14 +157,18 @@ export function SupabaseCoreApp() {
           ? <div className="py-8 text-center text-theme-tertiary" role="status">Loading Lalao…</div>
           : !isAuthenticated ? <section className="rounded-2xl border border-theme-divider bg-theme-surface p-6">{authError && <p role="alert" className="mb-3 text-sm text-rose-400">{authError}</p>}<p>Sign in to see your Lalao feed, discover people, and manage your profile.</p><button className="mt-4 rounded-xl bg-[#5E43F3] px-4 py-2 text-white" onClick={() => navigate('/login')}>Sign in</button></section>
           : userError ? <section className="rounded-2xl border border-theme-divider bg-theme-surface p-6"><p>Your Lalao profile could not be loaded.</p><button className="mt-3 text-[#5E43F3]" onClick={retry}>Try again</button></section>
-          : tab === 'profile' ? currentUser && <section className="rounded-2xl border border-theme-divider bg-theme-surface p-6"><img className="mb-4 h-20 w-20 rounded-full object-cover" src={currentUser.avatar} alt=""/><h2 className="text-xl font-semibold">{currentUser.name}</h2><p className="text-theme-tertiary">@{currentUser.username}</p>{currentUser.bio && <p className="mt-3">{currentUser.bio}</p>}<p className="mt-4">{currentUser.followersCount} followers · {currentUser.followingCount} following</p></section>
-          : tab === 'discover' && discoverSection === 'rooms' ? <ConvexRoomsBoundary><LiveRoomsView /></ConvexRoomsBoundary>
+          : tab === 'profile' ? currentUser && <section className="rounded-2xl border border-theme-divider bg-theme-surface p-6"><Avatar className="mb-4" size="xl" src={currentUser.avatar} alt={currentUser.name}/><h2><UserIdentity user={currentUser} className="text-xl font-semibold" badgeSize="sm"/></h2><p className="text-theme-tertiary">@{currentUser.username}</p>{currentUser.bio && <p className="mt-3">{currentUser.bio}</p>}<p className="mt-4">{currentUser.followersCount} followers · {currentUser.followingCount} following</p></section>
+          : tab === 'discover' && discoverSection === 'rooms' ? <section className="rounded-2xl border border-theme-divider bg-theme-surface p-6 text-center"><h2 className="font-semibold text-theme-primary">Live Rooms</h2><p className="mt-2 text-sm text-theme-tertiary">Live Rooms are running on Supabase. Select a room to join.</p></section>
           : <>
+            {tab === 'home' && <div role="group" aria-label="Feed filters" className="mb-4 flex gap-2">{([['for_you', 'For You'], ['following', 'Following'], ['nearby', 'Nearby']] as const).map(([id, label]) => <button key={id} type="button" onClick={() => setFeedType(id)} aria-pressed={feedType === id} className={`rounded-xl px-4 py-2 text-sm font-medium ${feedType === id ? 'bg-[#5E43F3] text-white' : 'border border-theme-divider text-theme-secondary'}`}>{label}</button>)}</div>}
             {error && <div role="alert" className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm">{error}</div>}
             {loading && <div role="status" className="py-8 text-center text-theme-tertiary">Loading from Supabase…</div>}
-            {!loading && !error && tab === 'home' && (posts.length ? posts.map((post) => <article key={post.id} className="mb-4 rounded-2xl border border-theme-divider bg-theme-surface p-5"><div className="flex items-center gap-3"><img className="h-10 w-10 rounded-full object-cover" src={post.author?.avatar} alt=""/><div><strong>{post.author?.name}</strong><p className="text-sm text-theme-tertiary">@{post.author?.username} · {post.createdAt}</p></div></div><p className="my-4 whitespace-pre-wrap">{post.text}</p>{post.mediaUrl && <img className="max-h-[32rem] w-full rounded-xl object-cover" src={post.mediaUrl} alt="Post media"/>}<button onClick={() => void toggleLike(post)} aria-pressed={post.isLiked} className="mt-4 inline-flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-theme-surface-hover"><Heart size={18} fill={post.isLiked ? 'currentColor' : 'none'}/>{post.likesCount} Likes</button></article>) : <p className="rounded-2xl border border-theme-divider p-6 text-theme-tertiary">No posts are available in your feed yet.</p>)}
-            {!loading && !error && tab === 'discover' && (people.length ? <div className="space-y-3">{people.map((person: User) => <article key={person.id} className="flex items-center gap-3 rounded-2xl border border-theme-divider bg-theme-surface p-4"><img className="h-12 w-12 rounded-full object-cover" src={person.avatar} alt=""/><div className="min-w-0 flex-1"><strong>{person.name}</strong><p className="text-sm text-theme-tertiary">@{person.username}</p></div><button onClick={() => void toggleFollow(person)} aria-pressed={Boolean(person.isFollowing)} className="rounded-lg border border-theme-divider px-3 py-2 text-sm">{person.isFollowing ? 'Following' : 'Follow'}</button></article>)}</div> : <p className="rounded-2xl border border-theme-divider p-6 text-theme-tertiary">No people to show right now.</p>)}
-            {!loading && !error && tab === 'notifications' && (notifications.length ? <div className="space-y-3">{notifications.map((notification: any) => <article key={notification.id} className="rounded-2xl border border-theme-divider bg-theme-surface p-4"><strong>{notification.actor?.name || 'Lalao'}</strong> {notification.text}<p className="mt-1 text-sm text-theme-tertiary">{notification.timestamp}</p>{!notification.isRead && <button onClick={() => void markNotificationRead(notification.id)} className="mt-2 text-sm text-[#5E43F3]">Mark as read</button>}</article>)}</div> : <p className="rounded-2xl border border-theme-divider p-6 text-theme-tertiary">You’re all caught up.</p>)}
+            {!loading && !error && tab === 'home' && (posts.length ? posts.map((post) => {
+              const mediaSrc = sanitizeMediaUrl(post.mediaUrl);
+              return <article key={post.id} className="mb-4 rounded-2xl border border-theme-divider bg-theme-surface p-5"><div className="flex items-center gap-3"><Avatar size="sm" src={post.author?.avatar} alt={post.author?.name || 'User'}/><div><UserIdentity user={post.author} className="font-bold text-theme-primary" badgeSize="sm"/><p className="text-sm text-theme-tertiary">@{post.author?.username} · {post.createdAt}</p></div></div><p className="my-4 whitespace-pre-wrap">{post.text}</p>{mediaSrc && (post.mediaType === 'video' ? <video controls preload="metadata" className="max-h-[32rem] w-full rounded-xl bg-black" src={mediaSrc}/> : <PostImage src={mediaSrc} maxHeight={512} alt="Post media"/>)}<button onClick={() => void toggleLike(post)} aria-pressed={post.isLiked} className="mt-4 inline-flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-theme-surface-hover"><Heart size={18} fill={post.isLiked ? 'currentColor' : 'none'}/>{post.likesCount} Likes</button></article>;
+            }) : <p className="rounded-2xl border border-theme-divider p-6 text-theme-tertiary">No posts are available in your feed yet.</p>)}
+            {!loading && !error && tab === 'discover' && (people.length ? <div className="space-y-3">{people.map((person: User) => <article key={person.id} className="flex items-center gap-3 rounded-2xl border border-theme-divider bg-theme-surface p-4"><Avatar size="md" src={person.avatar} alt={person.name}/><div className="min-w-0 flex-1"><UserIdentity user={person} className="font-bold text-theme-primary" badgeSize="sm"/><p className="text-sm text-theme-tertiary">@{person.username}</p></div><button onClick={() => void toggleFollow(person)} aria-pressed={Boolean(person.isFollowing)} className="rounded-lg border border-theme-divider px-3 py-2 text-sm">{person.isFollowing ? 'Following' : 'Follow'}</button></article>)}</div> : <p className="rounded-2xl border border-theme-divider p-6 text-theme-tertiary">No people to show right now.</p>)}
+            {!loading && !error && tab === 'notifications' && (notifications.length ? <div className="space-y-3">{notifications.map((notification: any) => <article key={notification.id} className="rounded-2xl border border-theme-divider bg-theme-surface p-4">{notification.actor ? <UserIdentity user={notification.actor} className="font-bold text-theme-primary" badgeSize="sm"/> : <strong>Lalao</strong>} {notification.text}<p className="mt-1 text-sm text-theme-tertiary">{notification.timestamp}</p>{!notification.isRead && <button onClick={() => void markNotificationRead(notification.id)} className="mt-2 text-sm text-[#5E43F3]">Mark as read</button>}</article>)}</div> : <p className="rounded-2xl border border-theme-divider p-6 text-theme-tertiary">You’re all caught up.</p>)}
           </>}
       </main>
     </div>

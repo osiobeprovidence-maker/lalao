@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { 
   Smartphone, 
   Download, 
@@ -20,10 +20,10 @@ export const BetaTesterView: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser, triggerShareToast } = useLalao();
 
-  const settings = useQuery(api.beta.getBetaSettings);
-  const currentRelease = useQuery(api.beta.getCurrentRelease);
+  const settings = useBackendQuery<any>(api.beta.getBetaSettings, 'app-user', 'getBetaSettings');
+  const currentRelease = useBackendQuery<any>(api.beta.getCurrentRelease, 'app-user', 'getCurrentRelease');
 
-  const submitFeedback = useMutation(api.beta.submitFeedback);
+  const submitFeedback = useBackendMutation(api.beta.submitFeedback, 'app-user', 'submitBetaFeedback');
 
   const [activeTab, setActiveTab] = useState<'hub' | 'feedback'>('hub');
   

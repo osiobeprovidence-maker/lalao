@@ -26,11 +26,11 @@ import { Badge } from '../common/Badge';
 import { UserIdentity, getPublicIdentityLabel } from '../common/UserIdentity';
 import { useLalao } from '../../context/LalaoContext';
 import { formatDistance, getProximityCategory } from '../../utils/locationUtils';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Id } from '../../../convex/_generated/dataModel';
 import { getTopicIcon } from '../../utils/topicIcons';
 import { PostImage } from '../common/PostImage';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { VideoPlayer } from './VideoPlayer';
 import { CommentThread } from '../common/CommentsModal';
 import { CommentComposer } from '../common/CommentComposer';
@@ -888,7 +888,7 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
 
 const InlineComments = ({ postId, postAuthorId }: { postId: string, postAuthorId: string }) => {
   const { toggleLikeComment, deleteComment, setActiveUserProfile, currentUser } = useLalao();
-  const comments = useQuery(api.social.getCommentsForPost, { postId: postId as Id<"posts"> });
+  const comments = useBackendQuery<any[]>(api.social.getCommentsForPost, 'app-social', 'getCommentsForPost', { postId }, { unauthenticatedFallback: [] });
   const [replyingTo, setReplyingTo] = useState<{ commentId: string; username: string } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
 

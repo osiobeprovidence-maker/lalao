@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { Page, RoomyListing } from '../../../types';
 import { Search, MapPin, Plus, Filter, Heart, Home, Users, User } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../../hooks/useSupabaseBackend';
 import { useAuth } from '../../../context/AuthContext';
 import { RoomyProfileModal } from './RoomyProfileModal';
 import { CreateListingModal } from './CreateListingModal';
@@ -30,17 +29,17 @@ export const RoomyTab: React.FC<RoomyTabProps> = ({ page }) => {
   const [selectedListing, setSelectedListing] = useState<RoomyListing | null>(null);
 
   const listingsQueryArg = filterType === 'all' || filterType === 'saved' ? undefined : filterType;
-  const queriedListings = useQuery(api.roomy.getListings, { 
+  const queriedListings = useBackendQuery<any[]>(null, 'app-social', 'getListings', { 
     type: listingsQueryArg,
     locationQuery: searchQuery || undefined 
   }) || [];
 
-  const savedListingsQuery = useQuery(api.roomy.getSavedListings) || [];
+  const savedListingsQuery = useBackendQuery<any[]>(null, 'app-social', 'getSavedListings') || [];
   
   const dbListings = filterType === 'saved' ? savedListingsQuery : queriedListings;
 
-  const myProfile = useQuery(api.roomy.getMyProfile);
-  const toggleSave = useMutation(api.roomy.toggleSaveListing);
+  const myProfile = useBackendQuery<any>(null, 'app-social', 'getMyProfile');
+  const toggleSave = useBackendMutation(null, 'app-social', 'toggleSaveListing');
 
   const handleCreateListing = (type: 'room_offered' | 'room_wanted' | 'roommate_wanted') => {
     setCreateListingDefaultType(type);

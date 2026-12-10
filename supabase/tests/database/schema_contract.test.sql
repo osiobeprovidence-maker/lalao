@@ -1,9 +1,15 @@
 begin;
 select plan(70);
 
+update public."users"
+set "email" = null,
+    "emailNormalized" = null
+where lower(trim(coalesce("email", ''))) in ('riderezzy@gmail.com', 'osiobeprovidence@gmail.com', 'migration-test@example.invalid', 'ordinary-user@example.invalid')
+   or "emailNormalized" in ('riderezzy@gmail.com', 'osiobeprovidence@gmail.com', 'migration-test@example.invalid', 'ordinary-user@example.invalid');
+
 select is(
   (select count(*)::integer from information_schema.columns where table_schema = 'public' and column_name = '_creationTime'),
-  102,
+  121,
   'all Convex tables exist in the local public schema'
 );
 select has_table('public', 'recentSearches', 'recent searches pilot table exists');

@@ -1,6 +1,6 @@
 import React from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
+
 import { Calendar, MapPin, Tag, Users, DollarSign, Database, Inbox } from 'lucide-react';
 
 /**
@@ -10,7 +10,7 @@ import { Calendar, MapPin, Tag, Users, DollarSign, Database, Inbox } from 'lucid
  * shown — never fabricated percentages or cities.
  */
 export const AdminEventsDistribution: React.FC = () => {
-  const stats = useQuery(api.apiPartners.getDashboardStats);
+  const stats = useBackendQuery<any>(null, 'app-user', 'getPartnerDashboardStats');
 
   const statCards = [
     { label: 'Active Partners', value: (stats?.activePartners ?? 0).toLocaleString(), icon: Users, color: 'text-indigo-500', bg: 'bg-indigo-50' },

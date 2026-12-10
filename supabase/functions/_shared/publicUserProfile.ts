@@ -1,4 +1,5 @@
 import { resolveLalaoUserVerification } from './currentUser.ts';
+import { sanitizeAvatarUrl } from './mediaUrl.ts';
 
 const publicProfileFields = [
   '_id',
@@ -57,7 +58,7 @@ export function projectPublicUserProfile(
     if (user[field] !== undefined) profile[field] = user[field];
   }
 
-  const avatar = typeof user.avatarUrl === 'string' ? user.avatarUrl : '';
+  const avatar = sanitizeAvatarUrl(user.avatarUrl);
   profile.avatarUrl = avatar;
   profile.avatar = avatar;
   if (typeof user.locationName === 'string') profile.location = user.locationName;
@@ -69,7 +70,9 @@ export function projectPublicUserProfile(
     if (age !== null) profile.age = age;
   }
 
-  Object.assign(profile, resolveLalaoUserVerification(user, now.getTime()));
+  const { isVerified, verificationTier } = resolveLalaoUserVerification(user, now.getTime());
+  profile.isVerified = isVerified;
+  profile.verificationTier = verificationTier;
 
   if (user.creatorAccountStatus === 'suspended' || user.creatorAccountStatus === 'closed') {
     for (const field of [

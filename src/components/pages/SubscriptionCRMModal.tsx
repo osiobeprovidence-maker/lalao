@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Repeat, Plus, Users, Wallet, CreditCard } from 'lucide-react';
 import { Page } from '../../types';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { CreateSubscriptionWizard } from './CreateSubscriptionWizard';
+import { UserIdentity } from '../common/UserIdentity';
 
 interface SubscriptionCRMModalProps {
   page: Page;
@@ -15,7 +15,7 @@ export const SubscriptionCRMModal: React.FC<SubscriptionCRMModalProps> = ({ page
   const [isCreateWizardOpen, setIsCreateWizardOpen] = useState(false);
   const [selectedListing, setSelectedListing] = useState<any>(null);
 
-  const crmData = useQuery(api.subscriptions.getCRMData, { pageId: page.id as any });
+  const crmData = useBackendQuery<any>(null, 'app-wallet', 'getCRMData', { pageId: page.id });
 
   if (!isOpen) return null;
 
@@ -171,7 +171,7 @@ const ListingDetailView = ({ listing }: { listing: any }) => {
                 </div>
                 {slot.status === 'occupied' && slot.member ? (
                   <div>
-                    <p className="font-bold text-theme-primary">{slot.member.name || slot.member.username}</p>
+                    <UserIdentity user={slot.member} className="font-bold text-theme-primary" badgeSize="xs" />
                     <p className="text-xs text-theme-tertiary">{slot.role || 'Member'} • Joined {new Date(slot.membership?.startedAt).toLocaleDateString()}</p>
                   </div>
                 ) : (

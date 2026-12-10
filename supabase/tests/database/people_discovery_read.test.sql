@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(13);
+SELECT plan(14);
 
 CREATE TEMP TABLE people_discovery_baseline AS
 SELECT count(*)::bigint AS eligible_count
@@ -10,16 +10,17 @@ WHERE COALESCE("suspended", false) = false
 INSERT INTO public."users" (
   "_id", "tokenIdentifier", "name", "username", "interests",
   "followersCount", "followingCount", "createdAt", "updatedAt",
-  "onboardingStep", "accessStatus", "suspended", "verificationTier"
+  "onboardingStep", "accessStatus", "suspended", "verificationTier",
+  "verificationStatus", "verificationExpiresAt"
 ) VALUES
-  ('people-discovery-viewer-test', 'people-discovery-viewer-token', 'Viewer', 'pd-viewer', '["pd-interest-a","pd-interest-b"]'::jsonb, 0, 0, 1, 1, 'complete', 'available', false, 'none'),
-  ('people-discovery-shared-test', 'people-discovery-shared-token', 'Shared interests', 'pd-shared', '["pd-interest-a","pd-interest-b"]'::jsonb, 2, 0, 2, 2, 'complete', 'available', false, 'verified'),
-  ('people-discovery-popular-test', 'people-discovery-popular-token', 'Popular', 'pd-popular', '["pd-interest-a"]'::jsonb, 99, 0, 3, 3, 'complete', 'available', false, 'none'),
-  ('people-discovery-followed-test', 'people-discovery-followed-token', 'Followed', 'pd-followed', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 4, 4, 'complete', 'available', false, 'none'),
-  ('people-discovery-suspended-test', 'people-discovery-suspended-token', 'Suspended', 'pd-suspended', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 5, 5, 'complete', 'available', true, 'none'),
-  ('people-discovery-restricted-test', 'people-discovery-restricted-token', 'Restricted', 'pd-restricted', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 6, 6, 'complete', 'country_restricted', false, 'none'),
-  ('people-discovery-waitlisted-test', 'people-discovery-waitlisted-token', 'Waitlisted', 'pd-waitlisted', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 7, 7, 'complete', 'waitlisted', false, 'none'),
-  ('people-discovery-follower-test', 'people-discovery-follower-token', 'Follower', 'pd-follower', '["pd-interest-a","pd-interest-b"]'::jsonb, 0, 1, 8, 8, 'complete', 'available', false, 'none');
+  ('people-discovery-viewer-test', 'people-discovery-viewer-token', 'Viewer', 'pd-viewer', '["pd-interest-a","pd-interest-b"]'::jsonb, 0, 0, 1, 1, 'complete', 'available', false, 'none', null, null),
+  ('people-discovery-shared-test', 'people-discovery-shared-token', 'Shared interests', 'pd-shared', '["pd-interest-a","pd-interest-b"]'::jsonb, 2, 0, 2, 2, 'complete', 'available', false, 'verified', 'active', 4102444800000),
+  ('people-discovery-popular-test', 'people-discovery-popular-token', 'Popular', 'pd-popular', '["pd-interest-a"]'::jsonb, 99, 0, 3, 3, 'complete', 'available', false, 'none', null, null),
+  ('people-discovery-followed-test', 'people-discovery-followed-token', 'Followed', 'pd-followed', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 4, 4, 'complete', 'available', false, 'none', null, null),
+  ('people-discovery-suspended-test', 'people-discovery-suspended-token', 'Suspended', 'pd-suspended', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 5, 5, 'complete', 'available', true, 'none', null, null),
+  ('people-discovery-restricted-test', 'people-discovery-restricted-token', 'Restricted', 'pd-restricted', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 6, 6, 'complete', 'country_restricted', false, 'none', null, null),
+  ('people-discovery-waitlisted-test', 'people-discovery-waitlisted-token', 'Waitlisted', 'pd-waitlisted', '["pd-interest-a","pd-interest-b"]'::jsonb, 100, 0, 7, 7, 'complete', 'waitlisted', false, 'none', null, null),
+  ('people-discovery-follower-test', 'people-discovery-follower-token', 'Follower', 'pd-follower', '["pd-interest-a","pd-interest-b"]'::jsonb, 0, 1, 8, 8, 'complete', 'available', false, 'none', null, null);
 
 INSERT INTO public."follows" ("_id", "followerId", "followingId", "createdAt")
 VALUES
@@ -54,6 +55,12 @@ SELECT is(
   public.get_lalao_discoverable_people('people-discovery-viewer-test', 2)->0->>'verificationTier',
   'verified',
   'active non-expired verification is projected'
+);
+
+SELECT is(
+  public.get_lalao_discoverable_people('people-discovery-viewer-test', 2)->0->>'verificationExpiresAt',
+  '4102444800000',
+  'active verification expiration is projected for client-side refresh'
 );
 
 SELECT ok(

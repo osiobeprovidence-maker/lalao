@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 import { 
   Users, 
   Bug, 
@@ -15,15 +15,15 @@ import {
 } from 'lucide-react';
 
 export const AdminBetaTesters: React.FC = () => {
-  const stats = useQuery(api.beta.getAdminDashboardStats);
-  const testers = useQuery(api.beta.getTesters);
-  const feedbackList = useQuery(api.beta.getFeedback);
-  const releases = useQuery(api.beta.getReleases);
-  const settings = useQuery(api.beta.getBetaSettings);
+  const stats = useBackendQuery<any>(null, 'app-user', 'getBetaAdminDashboardStats');
+  const testers = useBackendQuery<any[]>(null, 'app-user', 'getBetaTesters');
+  const feedbackList = useBackendQuery<any[]>(null, 'app-user', 'getBetaFeedback');
+  const releases = useBackendQuery<any[]>(null, 'app-user', 'getBetaReleases');
+  const settings = useBackendQuery<any>(null, 'app-user', 'getBetaSettings');
 
-  const createRelease = useMutation(api.beta.createRelease);
-  const updateFeedbackStatus = useMutation(api.beta.updateFeedbackStatus);
-  const updateSettings = useMutation(api.beta.updateSettings);
+  const createRelease = useBackendMutation(null, 'app-user', 'createBetaRelease');
+  const updateFeedbackStatus = useBackendMutation(null, 'app-user', 'updateBetaFeedbackStatus');
+  const updateSettings = useBackendMutation(null, 'app-user', 'updateBetaSettings');
 
   const [activeTab, setActiveTab] = useState<'testers' | 'feedback' | 'releases' | 'settings'>('testers');
 

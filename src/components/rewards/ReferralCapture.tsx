@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useAuth } from '../../context/AuthContext';
 
 export const PENDING_REFERRAL_KEY = 'lalao.pendingReferralCode';
@@ -35,7 +34,7 @@ export const ReferralLanding: React.FC = () => {
  */
 export const ReferralCapture: React.FC = () => {
   const { isAuthenticated } = useAuth();
-  const registerReferral = useMutation(api.rewards.registerReferral);
+  const registerReferral = useBackendMutation(null, 'app-wallet', 'registerReferral');
   const attemptedCode = useRef<string | null>(null);
 
   useEffect(() => {

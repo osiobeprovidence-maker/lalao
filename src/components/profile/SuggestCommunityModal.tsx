@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Lightbulb, Loader2 } from 'lucide-react';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 interface SuggestCommunityModalProps {
   isOpen: boolean;
@@ -12,7 +12,7 @@ export const SuggestCommunityModal: React.FC<SuggestCommunityModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const submitSuggestion = useMutation(api.community.submitSuggestion);
+  const submitSuggestion = useBackendMutation(api.community.submitSuggestion, 'app-social', 'submitCommunitySuggestion');
 
   const [communityName, setCommunityName] = useState('');
   const [description, setDescription] = useState('');

@@ -12,8 +12,9 @@
  * - Safe deep link notification click navigation
  */
 
-export const ONESIGNAL_ENABLED = Boolean(import.meta.env.VITE_ONESIGNAL_APP_ID);
-export const ONESIGNAL_APP_ID = import.meta.env.VITE_ONESIGNAL_APP_ID as string | undefined;
+const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+export const ONESIGNAL_ENABLED = Boolean(viteEnv?.VITE_ONESIGNAL_APP_ID);
+export const ONESIGNAL_APP_ID = viteEnv?.VITE_ONESIGNAL_APP_ID;
 
 declare global {
   interface Window {

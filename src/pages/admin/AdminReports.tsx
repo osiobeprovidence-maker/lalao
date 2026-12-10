@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { ShieldAlert, AlertTriangle, CheckCircle2, XCircle, Search, ChevronRight, X, Trash2, Loader2 } from 'lucide-react';
+import { UserIdentity } from '../../components/common/UserIdentity';
 
 const PRIORITY_COLORS: Record<string, string> = {
   low: 'bg-theme-surface-hover text-theme-secondary border-theme-divider',
@@ -25,29 +25,32 @@ export const AdminReports: React.FC = () => {
   const [selectedSeverity, setSelectedSeverity] = useState<string>('');
   const [adminNotes, setAdminNotes] = useState('');
 
-  const moderationReasons = useQuery(api.moderation.listReasons);
-  const seedReasons = useMutation(api.moderation.seedReasons);
+  const moderationReasons = useBackendQuery<any[]>(null, 'app-social', 'listModerationReasons');
+  const seedReasons = useBackendMutation(null, 'app-social', 'seedModerationReasons');
   const [isSeeding, setIsSeeding] = useState(false);
 
   React.useEffect(() => {
     if (moderationReasons !== undefined && moderationReasons.length === 0 && !isSeeding) {
       setIsSeeding(true);
-      seedReasons().finally(() => setIsSeeding(false));
+      seedReasons({}).finally(() => setIsSeeding(false));
     }
   }, [moderationReasons, seedReasons, isSeeding]);
 
-  const reports = useQuery(api.reports.listReports, {
+  const reports = useBackendQuery<any[]>(null, 'app-social', 'listReports', {
     status: statusFilter !== 'all' ? statusFilter : undefined,
     limit: 100,
   });
 
-  const selectedReportDetails = useQuery(api.reports.getReportDetails, 
-    selectedReportId ? { reportId: selectedReportId } : "skip"
+  const selectedReportDetails = useBackendQuery<any>(
+    null,
+    'app-social',
+    'getReportDetails',
+    selectedReportId ? { reportId: selectedReportId } : 'skip'
   );
 
-  const updateReportStatus = useMutation(api.reports.updateReportStatus);
+  const updateReportStatus = useBackendMutation(null, 'app-social', 'updateReportStatus');
 
-  const removePost = useMutation(api.admin.removePost);
+  const removePost = useBackendMutation(null, 'app-social', 'removePost');
 
   const handleRemovePost = async (postId: string) => {
     if (!selectedReasonId || !selectedSeverity) {
@@ -288,7 +291,18 @@ export const AdminReports: React.FC = () => {
                             )}
                           </div>
                           <div>
-                            <p className="font-bold text-theme-primary text-sm">{selectedReportDetails.targetData.authorName}</p>
+                            <UserIdentity
+                              user={{
+                                name: selectedReportDetails.targetData.authorName,
+                                username: selectedReportDetails.targetData.authorUsername,
+                                isVerified: selectedReportDetails.targetData.isVerified,
+                                verificationTier: selectedReportDetails.targetData.verificationTier,
+                                verificationStatus: selectedReportDetails.targetData.verificationStatus,
+                                verificationExpiresAt: selectedReportDetails.targetData.verificationExpiresAt,
+                              }}
+                              className="font-bold text-theme-primary text-sm"
+                              badgeSize="xs"
+                            />
                             <p className="text-theme-tertiary text-xs">@{selectedReportDetails.targetData.authorUsername}</p>
                           </div>
                         </div>

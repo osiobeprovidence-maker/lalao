@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock3, Heart, MessageCircle, Play, Repeat2, Video as VideoIcon } from 'lucide-react';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Post } from '../../types';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { VerificationBadge } from '../common/VerificationBadge';
 import { getPublicIdentityLabel } from '../common/UserIdentity';
 
@@ -191,7 +191,7 @@ export const VideosDiscoveryView: React.FC = () => {
   const [sortMode, setSortMode] = useState<SortMode>('for-you');
   const [accumulatedPosts, setAccumulatedPosts] = useState<VideoDiscoveryPost[]>([]);
 
-  const result = useQuery(api.social.listVideoPosts, { limit: 24, cursor });
+  const result = useBackendQuery<any>(api.social.listVideoPosts, 'app-social', 'listVideoPosts', { limit: 24, cursor }, { unauthenticatedFallback: { posts: [], nextCursor: null } });
 
   useEffect(() => {
     if (result?.posts) {

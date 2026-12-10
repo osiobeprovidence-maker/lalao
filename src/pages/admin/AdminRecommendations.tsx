@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { Plus, Trash2, Search, Star, Zap } from 'lucide-react';
 import { Avatar } from '../../components/common/Avatar';
 
 export const AdminRecommendations: React.FC = () => {
-  const recommendations = useQuery(api.recommendations.getAllRecommendations) || [];
-  const addSeed = useMutation(api.recommendations.addRecommendationSeed);
-  const removeSeed = useMutation(api.recommendations.removeRecommendationSeed);
+  const recommendations = useBackendQuery<any[]>(null, 'app-social', 'getAllRecommendations') || [];
+  const addSeed = useBackendMutation(null, 'app-social', 'addRecommendationSeed');
+  const removeSeed = useBackendMutation(null, 'app-social', 'removeRecommendationSeed');
 
   const [isAdding, setIsAdding] = useState(false);
   const [targetId, setTargetId] = useState('');

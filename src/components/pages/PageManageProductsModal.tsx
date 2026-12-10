@@ -13,8 +13,7 @@ import {
 import { Page, ShopProduct } from '../../types';
 import { useLalao } from '../../context/LalaoContext';
 import { uploadImageToCloudinary, uploadImageWithFallback } from '../../lib/cloudinary';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 interface PageManageProductsModalProps {
   page: Page;
@@ -31,8 +30,8 @@ export const PageManageProductsModal: React.FC<PageManageProductsModalProps> = (
 }) => {
   const { addPageProduct, deletePageProduct, generateCloudinarySignature, triggerShareToast, pageProducts } = useLalao();
 
-  const generateConvexUploadUrl = useMutation(api.social.generateUploadUrl);
-  const resolveStorageUrl = useMutation(api.social.resolveStorageUrl);
+  const generateConvexUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveStorageUrl = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
 
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [isUploading, setIsUploading] = useState(false);

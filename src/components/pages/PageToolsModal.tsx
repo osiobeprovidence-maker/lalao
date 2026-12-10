@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Briefcase, Gift, Tag, Repeat, Users, BarChart, Settings, Check, Gavel, CalendarDays, ConciergeBell } from 'lucide-react';
 import { Page } from '../../types';
 import { useLalao } from '../../context/LalaoContext';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 interface PageToolsModalProps {
   page: Page;
@@ -17,7 +16,7 @@ export const PageToolsModal: React.FC<PageToolsModalProps> = ({
   onClose,
 }) => {
   const { setIsManageSubscriptionsOpen } = useLalao();
-  const updateSettings = useMutation(api.pages.updatePageBusinessSettings);
+  const updateSettings = useBackendMutation(null, 'app-social', 'updatePageBusinessSettings');
 
   const [businessType, setBusinessType] = useState<'commerce' | 'subscription' | 'hybrid'>(page.businessType || 'commerce');
   const [activeTools, setActiveTools] = useState<string[]>(page.activeTools || ['shop', 'products', 'orders']);

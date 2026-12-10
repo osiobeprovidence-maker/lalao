@@ -1,7 +1,6 @@
 // @ts-nocheck
 import React, { useState, useEffect } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import {
   CreditCard, Users, Plus, Search, Check, AlertCircle, X,
   Calendar, Loader2, RefreshCw, Info,
@@ -51,10 +50,10 @@ const INITIAL_FORM = {
 };
 
 export const AdminSubscriptions: React.FC = () => {
-  const subscriptions   = useQuery(api.admin.getSubscriptionsOverview);
-  const jointheQPage    = useQuery(api.subscriptions.getJointheQPage);
-  const ensureJointheQ  = useMutation(api.subscriptions.ensureJointheQPage);
-  const createListing   = useMutation(api.subscriptions.createSubscriptionListing);
+  const subscriptions   = useBackendQuery<any[]>(null, 'app-user', 'getSubscriptionsOverview');
+  const jointheQPage    = useBackendQuery<any>(null, 'app-wallet', 'getJointheQPage');
+  const ensureJointheQ  = useBackendMutation(null, 'app-wallet', 'ensureJointheQPage');
+  const createListing   = useBackendMutation(null, 'app-wallet', 'createSubscriptionListing');
   // updateListing available for future use
   // const updateListing = useMutation(api.subscriptions.updateSubscriptionListing);
 

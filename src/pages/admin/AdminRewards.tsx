@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 import {
   Gift, Star, Users, Clock, CheckCircle2, XCircle, AlertTriangle,
   Plus, Edit2, Trash2, Mail, Smartphone, CreditCard, Store, Award,
@@ -60,19 +60,19 @@ export const AdminRewards: React.FC = () => {
   // Uncontrolled config inputs are captured here until the admin saves them.
   const configEdits = React.useRef<Record<string, string>>({});
 
-  const config = useQuery(api.rewards.getRewardConfigAdmin);
-  const catalogue = useQuery(api.rewards.getAllRewardCatalogue);
-  const redemptions = useQuery(api.rewards.getRewardRedemptionsAdmin, { limit: 100 });
-  const analytics = useQuery(api.rewards.getRewardAnalytics);
+  const config = useBackendQuery<any>(null, 'app-wallet', 'getRewardConfigAdmin');
+  const catalogue = useBackendQuery<any[]>(null, 'app-wallet', 'getAllRewardCatalogue');
+  const redemptions = useBackendQuery<any[]>(null, 'app-wallet', 'getRewardRedemptionsAdmin', { limit: 100 });
+  const analytics = useBackendQuery<any>(null, 'app-wallet', 'getRewardAnalytics');
 
-  const createReward = useMutation(api.rewards.createReward);
-  const updateReward = useMutation(api.rewards.updateReward);
-  const archiveReward = useMutation(api.rewards.archiveReward);
-  const approveRedemption = useMutation(api.rewards.approveRedemption);
-  const fulfillRedemption = useMutation(api.rewards.fulfillRedemption);
-  const rejectRedemption = useMutation(api.rewards.rejectRedemption);
-  const updateRewardConfig = useMutation(api.rewards.updateRewardConfig);
-  const ensureRewardsReady = useMutation(api.rewards.ensureRewardsReady);
+  const createReward = useBackendMutation(null, 'app-wallet', 'createReward');
+  const updateReward = useBackendMutation(null, 'app-wallet', 'updateReward');
+  const archiveReward = useBackendMutation(null, 'app-wallet', 'archiveReward');
+  const approveRedemption = useBackendMutation(null, 'app-wallet', 'approveRedemption');
+  const fulfillRedemption = useBackendMutation(null, 'app-wallet', 'fulfillRedemption');
+  const rejectRedemption = useBackendMutation(null, 'app-wallet', 'rejectRedemption');
+  const updateRewardConfig = useBackendMutation(null, 'app-wallet', 'updateRewardConfig');
+  const ensureRewardsReady = useBackendMutation(null, 'app-wallet', 'ensureRewardsReady');
 
   // Make sure the default earning rules exist so this page never shows an
   // empty configuration list on a fresh deployment.

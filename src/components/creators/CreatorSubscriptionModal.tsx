@@ -7,10 +7,10 @@ import {
   Clock,
   BadgeCheck,
 } from 'lucide-react';
-import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { VerificationBadge } from '../common/VerificationBadge';
 import { VerificationTier } from '../../types';
+import { useBackendAction, useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 interface CreatorSubscriptionModalProps {
   isOpen: boolean;
@@ -24,15 +24,15 @@ export const CreatorSubscriptionModal: React.FC<CreatorSubscriptionModalProps> =
   onClose,
   initialTier = 'creator',
 }) => {
-  const beginTierPurchase = useMutation(api.creators.beginBachsTierPurchase);
-  const initializeBachsPayment = useAction(api.bachs.initializeBachsPayment);
-  const attachCheckout = useMutation(api.creators.attachBachsTierCheckout);
+  const beginTierPurchase = useBackendMutation(api.creators.beginBachsTierPurchase, 'app-user', 'beginBachsTierPurchase');
+  const initializeBachsPayment = useBackendAction(api.bachs.initializeBachsPayment, 'app-wallet', 'initializeBachsPayment');
+  const attachCheckout = useBackendMutation(api.creators.attachBachsTierCheckout, 'app-user', 'attachBachsTierCheckout');
 
   const [selectedTier, setSelectedTier] = useState<'verified' | 'priority' | 'creator'>(initialTier);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const tiersConfig = useQuery(api.creators.getCreatorTiers);
+  const tiersConfig = useBackendQuery<any[]>(api.creators.getCreatorTiers, 'app-user', 'getCreatorTiers');
 
   if (!isOpen) return null;
 
@@ -105,7 +105,7 @@ export const CreatorSubscriptionModal: React.FC<CreatorSubscriptionModalProps> =
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <VerificationBadge tier={t.id as any} size="md" />
+                      <VerificationBadge tier={t.id as any} preview size="md" />
                       <div>
                         <div className="text-xs font-black text-theme-primary">{t.name}</div>
                         <span className="text-xs font-bold text-[#5E43F3]">

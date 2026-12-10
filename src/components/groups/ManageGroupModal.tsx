@@ -21,12 +21,11 @@ import {
   Flame,
   Plus,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
-import { VerificationBadge } from '../common/VerificationBadge';
-import { getPublicIdentityLabel } from '../common/UserIdentity';
+import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 interface ManageGroupModalProps {
   groupId: string;
@@ -46,20 +45,20 @@ export const ManageGroupModal: React.FC<ManageGroupModalProps> = ({
   const [activeTab, setActiveTab] = useState<ManageTab>('profile');
 
   // Queries
-  const group = useQuery(api.groups.getGroup, isOpen && groupId ? { groupId } : 'skip');
-  const members = useQuery(api.groups.getGroupMembers, isOpen && groupId ? { groupId } : 'skip') || [];
-  const joinRequests = useQuery(api.groups.getGroupJoinRequests, isOpen && groupId ? { groupId } : 'skip') || [];
-  const analytics = useQuery(api.groups.getGroupAnalytics, isOpen && groupId ? { groupId } : 'skip');
+  const group = useBackendQuery<any>(api.groups.getGroup, 'app-social', 'getGroup', isOpen && groupId ? { groupId } : 'skip');
+  const members = useBackendQuery<any[]>(api.groups.getGroupMembers, 'app-social', 'getGroupMembers', isOpen && groupId ? { groupId } : 'skip') || [];
+  const joinRequests = useBackendQuery<any[]>(api.groups.getGroupJoinRequests, 'app-social', 'getGroupJoinRequests', isOpen && groupId ? { groupId } : 'skip') || [];
+  const analytics = useBackendQuery<any>(api.groups.getGroupAnalytics, 'app-social', 'getGroupAnalytics', isOpen && groupId ? { groupId } : 'skip');
 
   // Mutations
-  const updateProfileMutation = useMutation(api.groups.updateGroupProfile);
-  const updatePrivacyMutation = useMutation(api.groups.updateGroupPrivacy);
-  const updateCommunityMutation = useMutation(api.groups.updateCommunitySettings);
-  const reviewJoinRequestMutation = useMutation(api.groups.reviewJoinRequest);
-  const inviteMemberMutation = useMutation(api.groups.inviteMember);
-  const updateRoleMutation = useMutation(api.groups.updateMemberRole);
-  const transferOwnershipMutation = useMutation(api.groups.transferOwnership);
-  const removeMemberMutation = useMutation(api.groups.removeMember);
+  const updateProfileMutation = useBackendMutation(api.groups.updateGroupProfile, 'app-social', 'updateGroupProfile');
+  const updatePrivacyMutation = useBackendMutation(api.groups.updateGroupPrivacy, 'app-social', 'updateGroupPrivacy');
+  const updateCommunityMutation = useBackendMutation(api.groups.updateCommunitySettings, 'app-social', 'updateCommunitySettings');
+  const reviewJoinRequestMutation = useBackendMutation(api.groups.reviewJoinRequest, 'app-social', 'reviewJoinRequest');
+  const inviteMemberMutation = useBackendMutation(api.groups.inviteMember, 'app-social', 'inviteMember');
+  const updateRoleMutation = useBackendMutation(api.groups.updateMemberRole, 'app-social', 'updateMemberRole');
+  const transferOwnershipMutation = useBackendMutation(api.groups.transferOwnership, 'app-social', 'transferOwnership');
+  const removeMemberMutation = useBackendMutation(api.groups.removeMember, 'app-social', 'removeMember');
 
   // Form states
   const [name, setName] = useState('');
@@ -625,8 +624,7 @@ export const ManageGroupModal: React.FC<ManageGroupModalProps> = ({
                         <Avatar src={member.avatar} alt={getPublicIdentityLabel(member)} size="sm" />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1">
-                            <span className="text-xs font-bold text-theme-primary truncate">{getPublicIdentityLabel(member)}</span>
-                            <VerificationBadge user={member} size="xs" />
+                            <UserIdentity user={member} className="text-xs font-bold text-theme-primary" badgeSize="xs" />
                           </div>
                         </div>
                       </div>
@@ -693,7 +691,9 @@ export const ManageGroupModal: React.FC<ManageGroupModalProps> = ({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Avatar src={req.user?.avatar} alt={req.user ? getPublicIdentityLabel(req.user) : 'User'} size="sm" />
                         <div className="min-w-0">
-                          <span className="text-xs font-bold text-theme-primary block truncate">{req.user ? getPublicIdentityLabel(req.user) : 'User'}</span>
+                          {req.user
+                            ? <UserIdentity user={req.user} className="text-xs font-bold text-theme-primary" badgeSize="xs" />
+                            : <span className="text-xs font-bold text-theme-primary block truncate">User</span>}
                         </div>
                       </div>
 

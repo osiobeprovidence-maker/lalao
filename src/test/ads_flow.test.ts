@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { validateDestinationUrl, automatedContentScreening } from '../../convex/ads';
+import { validateDestinationUrl, automatedContentScreening, shouldTriggerGroupAdPlacement, selectEligibleGroupCampaign, countQualifyingGroupMessages, isWithinDailyImpressionLimit } from '../../convex/ads';
 
 describe('Lalao Ads — Policy, Validation & Lifecycle Logic', () => {
   it('validateDestinationUrl permits valid HTTPS URLs and internal Lalao routes', () => {
@@ -103,6 +103,13 @@ describe('Lalao Ads — Policy, Validation & Lifecycle Logic', () => {
     assert.strictEqual(isCompleted, true);
   });
 
+  it('Applies a per-day campaign impression cap without trusting a client session ID', () => {
+    assert.strictEqual(isWithinDailyImpressionLimit(0, 5), true);
+    assert.strictEqual(isWithinDailyImpressionLimit(4, 5), true);
+    assert.strictEqual(isWithinDailyImpressionLimit(5, 5), false);
+    assert.strictEqual(isWithinDailyImpressionLimit(100, undefined), true);
+  });
+
   it('Enforces media upload validation and rejects blob URLs', () => {
     // Blob URLs must be rejected from persistence
     const blobUrl = 'blob:https://lalao.website/62f689e4-5bfd-4630-9b44-67215c2d61a8';
@@ -134,5 +141,50 @@ describe('Lalao Ads — Policy, Validation & Lifecycle Logic', () => {
     assert.strictEqual(allowedVideoExts.some(ext => 'ad_creative.avi'.endsWith(ext)), false);
     assert.strictEqual(45 * 1024 * 1024 <= maxVideoBytes, true);
     assert.strictEqual(120 * 1024 * 1024 <= maxVideoBytes, false);
+  });
+
+  it('Triggers a group ad placement after the configured combined message cadence', () => {
+    assert.strictEqual(shouldTriggerGroupAdPlacement({ messagesSinceLastPlacement: 19, cadence: 20 }), false);
+    assert.strictEqual(shouldTriggerGroupAdPlacement({ messagesSinceLastPlacement: 20, cadence: 20 }), true);
+    assert.strictEqual(shouldTriggerGroupAdPlacement({ messagesSinceLastPlacement: 45, cadence: 20, cooldownUntil: Date.now() - 1000 }), true);
+  });
+
+  it('Honors the minimum advertisement cooldown between placements', () => {
+    assert.strictEqual(shouldTriggerGroupAdPlacement({ messagesSinceLastPlacement: 20, cadence: 20, cooldownUntil: Date.now() + 5000 }), false);
+    assert.strictEqual(shouldTriggerGroupAdPlacement({ messagesSinceLastPlacement: 20, cadence: 20, cooldownUntil: Date.now() - 5000 }), true);
+  });
+
+  it('Counts only qualifying group messages since the last placement', () => {
+    const groupChat = { creatorId: 'u1', memberIds: ['u1', 'u2', 'u3'] };
+    const messages = [
+      { senderId: 'u2', type: 'text', createdAt: 100 },
+      { senderId: 'u3', type: 'image', createdAt: 200 },
+      { senderId: 'u3', type: 'call', createdAt: 300 },
+      { senderId: 'u9', type: 'text', createdAt: 400 },
+      { senderId: 'u2', type: 'text', createdAt: 150, pageSenderId: 'page-1' },
+      { senderId: 'u2', type: 'text', createdAt: 50 },
+    ];
+    assert.strictEqual(countQualifyingGroupMessages(messages, 60, groupChat), 2);
+  });
+
+  it('Rotates eligible room campaigns while avoiding recent advertiser repetition', () => {
+    const now = 1_000_000_000_000;
+    const campaigns = [
+      { placement: 'room', roomId: 'room-a', status: 'active', moderationStatus: 'approved', schedule: { startDate: 0, endDate: 2e12 }, budget: { spentKobo: 0, totalBudgetKobo: 1e6 }, userId: 'adv-1', maxImpressionsPerDay: 5 },
+      { placement: 'room', roomId: 'room-a', status: 'active', moderationStatus: 'approved', schedule: { startDate: 0, endDate: 2e12 }, budget: { spentKobo: 0, totalBudgetKobo: 1e6 }, userId: 'adv-2', maxImpressionsPerDay: 5 },
+    ];
+    const recentAdvertiserLastServedAt = new Map<string, number>([['adv-2', now - 1000]]);
+    const chosen = selectEligibleGroupCampaign({ campaigns, now, minAdvertisementCooldownMs: 5000, recentAdvertiserLastServedAt });
+    assert.strictEqual(chosen?.userId, 'adv-1');
+  });
+
+  it('Excludes exhausted campaigns from group ad rotation', () => {
+    const now = 1_000_000_000_000;
+    const campaigns = [
+      { placement: 'room', roomId: 'room-a', status: 'active', moderationStatus: 'approved', schedule: { startDate: 0, endDate: 2e12 }, budget: { spentKobo: 1000000, totalBudgetKobo: 1000000 }, userId: 'adv-1', impressionsCount: 5, maxImpressionsPerDay: 5 },
+      { placement: 'room', roomId: 'room-a', status: 'completed', moderationStatus: 'approved', schedule: { startDate: 0, endDate: 2e12 }, budget: { spentKobo: 0, totalBudgetKobo: 1000000 }, userId: 'adv-2', impressionsCount: 0, maxImpressionsPerDay: 5 },
+    ];
+    const chosen = selectEligibleGroupCampaign({ campaigns, now, minAdvertisementCooldownMs: 0 });
+    assert.strictEqual(chosen, null);
   });
 });

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { sanitizeMediaUrl } from '../../lib/mediaUrl';
 
 export interface PostImageProps {
   src: string;
@@ -17,7 +18,15 @@ export const PostImage: React.FC<PostImageProps> = ({
   maxHeight,
   onClick,
 }) => {
-  // Apply maxHeight if provided; otherwise rely on responsive max‑height classes.
+  const safeSrc = sanitizeMediaUrl(src);
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [safeSrc]);
+
+  if (!safeSrc || hasError) return null;
+
   const maxHeightStyle = maxHeight ? { maxHeight: `${maxHeight}px` } : {};
   return (
     <div
@@ -25,12 +34,13 @@ export const PostImage: React.FC<PostImageProps> = ({
       onClick={onClick}
     >
       <img
-        src={src}
+        src={safeSrc}
         alt={alt}
         referrerPolicy="no-referrer"
         loading="lazy"
         decoding="async"
         style={maxHeightStyle}
+        onError={() => setHasError(true)}
         className="block w-full h-full object-cover object-center"
       />
     </div>

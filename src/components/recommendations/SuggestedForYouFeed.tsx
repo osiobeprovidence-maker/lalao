@@ -1,15 +1,13 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from "convex/react";
-import { api } from "../../../convex/_generated/api";
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Avatar } from '../common/Avatar';
-import { VerificationBadge } from '../common/VerificationBadge';
-import { getPublicIdentityLabel } from '../common/UserIdentity';
+import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
 import { useLalao } from '../../context/LalaoContext';
 import { X, UserPlus, TrendingUp, Building2, Check } from 'lucide-react';
 
 export const SuggestedForYouFeed: React.FC = () => {
-  const recommendations = useQuery(api.recommendationEngine.getSuggestedForYou, { limit: 30 });
-  const trackInteraction = useMutation(api.recommendationEngine.trackInteraction);
+  const recommendations = useBackendQuery<any[]>(null, 'app-search', 'getSuggestedForYou', { limit: 30 });
+  const trackInteraction = useBackendMutation(null, 'app-search', 'trackInteraction');
   
   const { toggleFollowUser, setActiveUserProfile, setActiveTab } = useLalao();
 
@@ -110,9 +108,7 @@ export const SuggestedForYouFeed: React.FC = () => {
                         size="md" 
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-theme-primary truncate">
-                          {getPublicIdentityLabel(rec.data)} <VerificationBadge user={rec.data} size="xs" className="ml-0.5" asSpan />
-                        </p>
+                        <UserIdentity user={rec.data} className="text-sm font-bold text-theme-primary" badgeSize="xs" />
                         <p className="text-[10px] text-theme-tertiary mt-0.5 truncate">{rec.reason}</p>
                       </div>
                     </div>

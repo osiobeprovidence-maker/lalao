@@ -20,11 +20,12 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';
 import { Avatar } from '../common/Avatar';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { UserIdentity } from '../common/UserIdentity';
 import { PostItem } from '../feed/PostItem';
 import { PostComposer } from '../create/PostComposer';
 import { ManageGroupModal } from './ManageGroupModal';
@@ -47,28 +48,34 @@ export const GroupProfileView: React.FC = () => {
   const [isRulesExpanded, setIsRulesExpanded] = useState(false);
   const [isSubmittingJoin, setIsSubmittingJoin] = useState(false);
 
-  const group = useQuery(
+  const group = useBackendQuery<any>(
     api.groups.getGroup,
+    'app-social',
+    'getGroup',
     activeGroupId ? { groupId: activeGroupId } : 'skip'
   );
 
-  const groupPosts = useQuery(
+  const groupPosts = useBackendQuery<any[]>(
     api.groups.getGroupPosts,
+    'app-social',
+    'getGroupPosts',
     activeGroupId && group && !group.isRestrictedPreview && group.communityEnabled
       ? { groupId: activeGroupId }
       : 'skip'
   );
 
-  const groupRallies = useQuery(
+  const groupRallies = useBackendQuery<any[]>(
     api.groups.getGroupRallies,
+    'app-social',
+    'getGroupRallies',
     activeGroupId && group && !group.isRestrictedPreview && group.communityEnabled
       ? { groupId: activeGroupId }
       : 'skip'
   );
 
-  const requestToJoinMutation = useMutation(api.groups.requestToJoin);
-  const leaveGroupMutation = useMutation(api.groups.leaveGroup);
-  const toggleFollowMutation = useMutation(api.groups.toggleFollow);
+  const requestToJoinMutation = useBackendMutation(api.groups.requestToJoin, 'app-social', 'requestToJoin');
+  const leaveGroupMutation = useBackendMutation(api.groups.leaveGroup, 'app-social', 'leaveGroup');
+  const toggleFollowMutation = useBackendMutation(api.groups.toggleFollow, 'app-social', 'toggleFollowGroup');
 
   useEffect(() => {
     if (!group?.isChatroom || !group.isMember || !group.conversationId) return;
@@ -361,7 +368,7 @@ export const GroupProfileView: React.FC = () => {
                 <span className="text-[11px] text-theme-tertiary">Created by</span>
                 <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-theme-surface border border-theme-divider text-xs font-semibold text-theme-primary">
                   <Avatar src={group.creator.avatar} alt={group.creator.name} size="xs" />
-                  <span>{group.creator.name}</span>
+                  <UserIdentity user={group.creator} className="text-xs font-semibold text-theme-primary" badgeSize="xs" />
                   <span className="text-theme-tertiary font-mono text-[10px]">@{group.creator.username}</span>
                 </div>
               </div>

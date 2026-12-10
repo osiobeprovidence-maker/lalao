@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { OrgEvent } from '../../types';
 import { useLalao } from '../../context/LalaoContext';
+import { UserIdentity } from '../common/UserIdentity';
 
 interface EventAttendeesModalProps {
   event: OrgEvent;
@@ -197,7 +198,7 @@ export const EventAttendeesModal: React.FC<EventAttendeesModalProps> = ({
                 />
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-theme-primary">{att.name}</p>
+                    <UserIdentity user={att} className="text-sm font-bold text-theme-primary" badgeSize="xs" />
                     <span className="text-xs text-theme-tertiary">@{att.username}</span>
                   </div>
                   <div className="flex items-center gap-2 mt-0.5 text-xs text-theme-tertiary">

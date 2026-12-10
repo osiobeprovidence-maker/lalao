@@ -2,14 +2,11 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Loader2, CheckCircle2, Mail } from 'lucide-react';
 import { AppIcon } from '../../components/common/AppIcon';
-import { useAction } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
 import { sendPasswordResetEmail as firebaseSendPasswordReset } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
 
 export const ForgotPasswordPage: React.FC = () => {
   const navigate = useNavigate();
-  const sendResendResetEmail = useAction(api.emails.sendPasswordResetEmail);
   const [identifier, setIdentifier] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sent, setSent] = useState(false);
@@ -18,35 +15,18 @@ export const ForgotPasswordPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = identifier.trim();
-    if (!cleanId) { setError('Please enter your email or phone.'); return; }
+    if (!cleanId.includes('@')) { setError('Password reset is currently available for email accounts. Enter your account email.'); return; }
+    if (!auth) { setError('Firebase authentication is not configured in this environment.'); return; }
     setError('');
     setIsLoading(true);
     try {
-      const resetLink = `${window.location.origin}/reset-password?email=${encodeURIComponent(cleanId)}`;
-
-      if (cleanId.includes('@')) {
-        // Trigger Firebase auth reset if registered
-        try {
-          if (auth) {
-            await firebaseSendPasswordReset(auth, cleanId);
-          }
-        } catch (fbErr) {
-          console.warn('[Auth] Firebase password reset notice:', fbErr);
-        }
-
-        // Send branded password reset email via Resend
-        await sendResendResetEmail({
-          to: cleanId,
-          resetLink,
-        });
-      } else {
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-
+      await firebaseSendPasswordReset(auth, cleanId);
       setSent(true);
     } catch (err: any) {
-      console.error('[Auth] Password reset error:', err);
-      setSent(true);
+      console.warn('[Auth] Firebase password reset request failed:', err?.code ?? 'unknown');
+      // Keep the response generic so account existence is not disclosed.
+      if (err?.code === 'auth/invalid-email') setError('Enter a valid email address.');
+      else setSent(true);
     } finally {
       setIsLoading(false);
     }
@@ -73,7 +53,7 @@ export const ForgotPasswordPage: React.FC = () => {
             <div className="space-y-2">
               <h1 className="text-2xl sm:text-3xl font-black text-theme-primary tracking-tight">Reset password</h1>
               <p className="text-theme-tertiary text-sm leading-relaxed">
-                Enter the email or phone number linked to your account and we'll send you a reset link.
+                Enter the email linked to your account and we'll send you a secure password reset link.
               </p>
             </div>
 
@@ -85,7 +65,7 @@ export const ForgotPasswordPage: React.FC = () => {
               )}
               <div className="space-y-1.5">
                 <label htmlFor="forgot-identifier" className="text-xs font-bold text-theme-secondary tracking-wide uppercase">
-                  Email or Phone
+                  Email
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-theme-tertiary" />
@@ -94,7 +74,7 @@ export const ForgotPasswordPage: React.FC = () => {
                     type="text"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="you@example.com or 0801..."
+                    placeholder="you@example.com"
                     className="w-full pl-10 pr-4 py-3 rounded-xl border border-theme-divider bg-theme-base text-sm text-theme-primary placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#5E43F3]/30 focus:border-[#5E43F3] transition-all"
                   />
                 </div>

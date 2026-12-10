@@ -6,7 +6,8 @@ import { transform } from 'esbuild';
 
 const source = readFileSync(resolve('supabase/functions/app-social/index.ts'), 'utf8')
   .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__socialNotificationsTestAuth;')
-  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialNotificationsTestTopicMatch;');
+  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialNotificationsTestTopicMatch;')
+  .replace("import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl, sanitizeMediaUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
@@ -249,6 +250,7 @@ assert.equal(like?.targetId, 'post-a');
 assert.equal(like?.actor?.id, actorId);
 assert.equal(like?.actor?.isFollowing, true, 'actor relationship is resolved from the authenticated viewer');
 assert.equal(like?.actor?.isVerified, true);
+assert.equal('verificationExpiresAt' in (like?.actor ?? {}), false, 'notification actors never expose the verification expiry timestamp');
 assert.equal(listed.find((item) => item.id === 'notification-comment-like')?.text, 'liked your comment');
 assert.equal(listed.find((item) => item.id === 'notification-reply-like')?.text, 'liked your reply');
 for (const sensitiveField of ['email', 'phoneNumber', 'role', 'tokenIdentifier', 'suspended']) {

@@ -137,25 +137,50 @@ function getClient(): SupabaseClient {
   return client;
 }
 
+export const SESSION_RESET_REQUIRED_EVENT = 'lalao:session-reset-required';
+
+export function notifySessionResetRequired(detail?: { sessionGeneration?: string }) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(SESSION_RESET_REQUIRED_EVENT, { detail: detail ?? {} }));
+}
+
 /** Invoke an authenticated Edge Function. Never accepts or sends a service-role key. */
 export async function invokeSupabaseFunction<T>(
   functionName: string,
   body: Record<string, unknown>,
+  options?: { accessToken?: string | null },
 ): Promise<T> {
   if (!/^[a-z][a-z0-9-]*$/.test(functionName)) throw new Error('Invalid Supabase function name.');
-  const { data, error } = await getClient().functions.invoke<T>(functionName, { body });
+  const trimmedToken = typeof options?.accessToken === 'string' ? options.accessToken.trim() : '';
+  const invokeOptions: { body: Record<string, unknown>; headers?: Record<string, string> } = { body };
+  if (trimmedToken) {
+    invokeOptions.headers = { Authorization: `Bearer ${trimmedToken}` };
+  }
+  const { data, error } = await getClient().functions.invoke<T>(functionName, invokeOptions);
   if (error) {
     // Edge functions may return safe user-facing JSON errors. Do not log the SDK error or request headers.
     let message = 'Supabase request failed. Please try again.';
+    let status: number | undefined;
+    let code: string | undefined;
+    let sessionGeneration: string | undefined;
     if ('context' in error && error.context instanceof Response) {
+      status = error.context.status;
       try {
         const payload = await error.context.clone().json();
         if (typeof payload?.error === 'string') message = payload.error;
+        if (typeof payload?.code === 'string') code = payload.code;
+        if (typeof payload?.sessionGeneration === 'string') sessionGeneration = payload.sessionGeneration;
       } catch {
         // Keep the generic message when the server response is not safe JSON.
       }
     }
-    throw new Error(message);
+    if (status === 401 && code === 'SESSION_RESET_REQUIRED') {
+      notifySessionResetRequired({ sessionGeneration });
+    }
+    const err = new Error(message) as Error & { status?: number; code?: string };
+    if (typeof status === 'number') err.status = status;
+    if (code) err.code = code;
+    throw err;
   }
   return data as T;
 }
@@ -163,11 +188,12 @@ export async function invokeSupabaseFunction<T>(
 /** Provision the signed-in profile in the selected backend without allowing client-supplied identity claims. */
 export async function ensureCurrentUserRecord(
   profileHints: { email?: string; name?: string; avatarUrl?: string },
+  options?: { accessToken?: string | null },
 ): Promise<string> {
   // The Edge Function ignores profileHints and derives identity fields from
   // the verified provider JWT. Keep this argument for existing call-site compatibility.
   void profileHints;
-  const userId = await invokeSupabaseFunction<string>('app-user', { operation: 'createUserRecord' });
+  const userId = await invokeSupabaseFunction<string>('app-user', { operation: 'createUserRecord' }, options);
   notifyCurrentUserProfileUpdated();
   return userId;
 }

@@ -1,17 +1,13 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { useAction } from 'convex/react';
-import { ConvexHttpClient } from 'convex/browser';
-import { api } from '../../../convex/_generated/api';
 import { handlePlaysoleCallback, initiatePlaysoleLogin, PLAYSOLE_CONFIG, savePlaysoleSession } from '../../lib/playsoleAuth';
+import { createLalaoSupabaseClient, invokeSupabaseFunction, isSupabaseConfigured } from '../../lib/supabase';
 import { AppIcon } from '../../components/common/AppIcon';
 import { Loader2, AlertCircle, ArrowLeft, CheckCircle } from 'lucide-react';
 
 export const PlaysoleCallbackPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const exchangeAuthCode = useAction(api.playsole.exchangeAuthCode);
-
   const [statusMessage, setStatusMessage] = useState('Verifying credentials with Playsole One...');
   const [error, setError] = useState<string | null>(null);
   const [isComplete, setIsComplete] = useState(false);
@@ -53,10 +49,9 @@ export const PlaysoleCallbackPage: React.FC = () => {
       }
 
       try {
+        if (!isSupabaseConfigured()) throw new Error('Playsole sign-in is not configured for this application. Please try again later.');
         setStatusMessage('Exchanging authorization code...');
-        const exchangeFn = typeof exchangeAuthCode === 'function'
-          ? (args: any) => exchangeAuthCode(args)
-          : undefined;
+        const exchangeFn = (args: any) => invokeSupabaseFunction<any>('app-user', { operation: 'exchangeAuthCode', payload: args });
 
         const session = await handlePlaysoleCallback(code, state || '', exchangeFn, {
           persist: false,
@@ -70,17 +65,22 @@ export const PlaysoleCallbackPage: React.FC = () => {
           setError('Verify your email with Playsole One before using it to sign in to Lalao.');
           return;
         }
-        const convexUrl = import.meta.env.VITE_CONVEX_URL;
-        if (!convexUrl) throw new Error('Lalao authentication is temporarily unavailable. Please try again later.');
 
-        const client = new ConvexHttpClient(convexUrl);
-        client.setAuth(session.idToken);
+        const viteEnv: Record<string, string | undefined> =
+          ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {}) as Record<string, string | undefined>;
+        const client = createLalaoSupabaseClient(
+          { url: viteEnv.VITE_SUPABASE_URL!, publishableKey: viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY! },
+          async () => session.idToken,
+        );
 
         // The single-use challenge was created under the existing account's
         // authenticated session. This mutation separately validates Playsole.
         if (linkChallenge) {
           setStatusMessage('Verifying the additional sign-in method...');
-          await client.mutation(api.playsole.completeAuthLink, { challenge: linkChallenge });
+          const { error: linkErr } = await client.functions.invoke('app-user', {
+            body: { operation: 'completeAuthLink', payload: { challenge: linkChallenge } },
+          });
+          if (linkErr) throw new Error('Could not complete Playsole account linking.');
           sessionStorage.removeItem(PLAYSOLE_CONFIG.linkChallengeKey);
           linkChallengeRef.current = null;
           setStatusMessage('Sign-in method linked. Returning to Lalao...');
@@ -89,7 +89,10 @@ export const PlaysoleCallbackPage: React.FC = () => {
         }
 
         setStatusMessage('Checking your Lalao account...');
-        const result = await client.mutation(api.playsole.resolvePlaysoleLogin, {});
+        const { data: result, error: resolveErr } = await client.functions.invoke<any>('app-user', {
+          body: { operation: 'resolvePlaysoleLogin', payload: {} },
+        });
+        if (resolveErr || !result) throw new Error('Could not resolve Playsole login.');
         if (result.status === 'link_required') {
           setError('A Lalao account may already use this sign-in email. Sign in to that account first, then link Playsole from Security & Authentication.');
           return;

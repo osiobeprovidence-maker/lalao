@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { X, Crown, Check, AlertCircle, Loader2, CreditCard, Wallet, ShieldCheck, Clock, Calendar } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
-import { useMutation, useQuery, useAction } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 interface SubscriptionCheckoutModalProps {
   /**
@@ -25,13 +24,13 @@ export const SubscriptionCheckoutModal: React.FC<SubscriptionCheckoutModalProps>
     triggerShareToast
   } = useLalao();
 
-  const reserveSlot = useMutation(api.subscriptions.reserveSlot);
-  const joinViaWallet = useMutation(api.subscriptions.joinViaWallet);
-  const attachBachsCheckout = useMutation(api.subscriptions.attachBachsSubscriptionCheckout);
-  const initializeBachsPayment = useAction(api.bachs.initializeBachsPayment);
+  const reserveSlot = useBackendMutation(null, 'app-wallet', 'reserveSlot');
+  const joinViaWallet = useBackendMutation(null, 'app-wallet', 'joinViaWallet');
+  const attachBachsCheckout = useBackendMutation(null, 'app-wallet', 'attachBachsSubscriptionCheckout');
+  const initializeBachsPayment = useBackendMutation(null, 'app-wallet', 'initializeBachsPayment');
 
   // Authoritative Lalao wallet balance
-  const wallet = useQuery(api.wallet.getWallet);
+  const wallet = useBackendQuery<any>(null, 'app-wallet', 'getWallet');
   const userBalance = wallet?.balance ?? 0;
 
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'bachs'>('wallet');

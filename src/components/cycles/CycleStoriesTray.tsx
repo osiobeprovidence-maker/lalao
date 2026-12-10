@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
+import { UserIdentity } from '../common/UserIdentity';
 
 interface CycleStoriesTrayProps {
   className?: string;
@@ -125,9 +126,13 @@ export const CycleStoriesTray: React.FC<CycleStoriesTrayProps> = ({
                 )}
               </div>
 
-              <span className="text-[11px] font-semibold text-theme-primary mt-1.5 truncate max-w-[68px] text-center">
-                {firstName}
-              </span>
+              {user
+                ? <UserIdentity
+                    user={{ ...user, name: firstName }}
+                    className="mt-1.5 max-w-[68px] truncate text-center text-[11px] font-semibold text-theme-primary"
+                    badgeSize="xs"
+                  />
+                : <span className="mt-1.5 max-w-[68px] truncate text-center text-[11px] font-semibold text-theme-primary">{firstName}</span>}
             </div>
           );
         })}

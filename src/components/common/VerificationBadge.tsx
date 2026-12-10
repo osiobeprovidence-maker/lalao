@@ -48,9 +48,7 @@ export function getActiveSubscriptionTier(
   // 1. Trust server-confirmed active subscription entitlement (e.g. Tier 3/4/5 active subscription)
   const subTier = normalizeTier(user.subscription?.tier);
   const subStatus = user.subscription?.status;
-  if (subStatus === 'active' && subTier !== 'none') {
-    return subTier;
-  }
+  if (user.isVerified === false) return 'none';
 
   // 2. Check user-level verification fields
   const status = user.verificationStatus ?? subStatus;
@@ -58,28 +56,23 @@ export function getActiveSubscriptionTier(
     return 'none';
   }
 
-  const rawTier = normalizeTier(
-    user.verificationTier ?? user.tier ?? user.creatorTier
-  );
-  if (status === 'active' && rawTier !== 'none') {
-    return rawTier;
-  }
-
   const expiresAt = user.verificationExpiresAt ?? user.subscription?.nextBillingDate;
   if (typeof expiresAt === 'number' && expiresAt > 0 && expiresAt <= now) {
     return 'none';
   }
 
+  if (subStatus === 'active' && subTier !== 'none') {
+    return subTier;
+  }
+
+  const rawTier = normalizeTier(
+    user.verificationTier ?? user.tier ?? user.creatorTier
+  );
   if (rawTier !== 'none') {
-    if (user.isVerified === false || (user.isVerified !== true && status !== 'active')) {
+    if (user.isVerified !== true && status !== 'active') {
       return 'none';
     }
     return rawTier;
-  }
-
-  // 3. Fallback for verified accounts whose backend record sets isVerified=true without a tier string
-  if (user.isVerified === true) {
-    return 'verified';
   }
 
   return 'none';

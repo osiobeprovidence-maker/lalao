@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { X, MapPin, Calendar, Check, MessageSquare, AlertCircle, Flag } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../../hooks/useSupabaseBackend';
 import { useLalao } from '../../../context/LalaoContext';
 import { VerificationBadge } from '../../common/VerificationBadge';
 import { getPublicIdentityLabel } from '../../common/UserIdentity';
@@ -13,11 +12,11 @@ interface ListingDetailModalProps {
 
 export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({ listingId, onClose }) => {
   const { openChatWithUser, currentUser } = useLalao();
-  const listingData = useQuery(api.roomy.getListing, { listingId });
-  const isSaved = useQuery(api.roomy.isListingSaved, { listingId });
+  const listingData = useBackendQuery<any>(null, 'app-social', 'getListing', { listingId });
+  const isSaved = useBackendQuery<boolean>(null, 'app-social', 'isListingSaved', { listingId });
   
-  const toggleSave = useMutation(api.roomy.toggleSaveListing);
-  const requestInspection = useMutation(api.roomy.requestInspection);
+  const toggleSave = useBackendMutation(null, 'app-social', 'toggleSaveListing');
+  const requestInspection = useBackendMutation(null, 'app-social', 'requestInspection');
   
   const [isRequesting, setIsRequesting] = useState(false);
   const [proposedDate, setProposedDate] = useState('');

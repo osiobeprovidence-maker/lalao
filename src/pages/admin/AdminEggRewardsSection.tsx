@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQueryWithStatus, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 import {
   Sparkles,
   ShieldCheck,
@@ -19,9 +19,14 @@ import {
 } from 'lucide-react';
 
 export const AdminEggRewardsSection: React.FC = () => {
-  const eggAdmin = useQuery((api as any).egg.getEggAdminOverview);
-  const updateEggConfig = useMutation((api as any).egg.updateEggConfigAdmin);
-  const adjustEggPoints = useMutation((api as any).egg.adjustUserEggPointsAdmin);
+  const {
+    data: eggAdmin,
+    error: eggAdminError,
+    status: eggAdminStatus,
+    isLoading: eggAdminLoading,
+  } = useBackendQueryWithStatus<any>(null, 'app-wallet', 'getEggAdminOverview');
+  const updateEggConfig = useBackendMutation(null, 'app-wallet', 'updateEggConfigAdmin');
+  const adjustEggPoints = useBackendMutation(null, 'app-wallet', 'adjustUserEggPointsAdmin');
 
   const [searchUser, setSearchUser] = useState('');
   const [selectedConfigKey, setSelectedConfigKey] = useState<string | null>(null);
@@ -110,32 +115,68 @@ export const AdminEggRewardsSection: React.FC = () => {
         </div>
       )}
 
-      {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Egg Participants</span>
-          <div className="text-2xl font-black text-theme-primary">{overview?.totalUsers ?? 0}</div>
-          <p className="text-[11px] text-theme-tertiary">Active room earners</p>
+      {/* Metric Cards / Unavailable State */}
+      {eggAdminStatus === 501 ? (
+        <div
+          data-testid="egg-admin-unavailable"
+          className="p-6 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3"
+        >
+          <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-theme-primary">Egg Analytics Unavailable</h3>
+            <p className="text-xs text-theme-secondary">
+              LaLao Egg analytics are currently unavailable because the required Supabase tables
+              (<code className="font-mono">eggUserAccounts</code> and <code className="font-mono">eggTransactions</code>)
+              have not yet been migrated. Other Admin Rewards tabs remain fully usable.
+            </p>
+          </div>
         </div>
+      ) : eggAdminError ? (
+        <div
+          data-testid="egg-admin-error"
+          className="p-6 rounded-3xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-3"
+        >
+          <XCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-theme-primary">Unable to Load Egg Analytics</h3>
+            <p className="text-xs text-theme-secondary">
+              {eggAdminError.message || 'An unexpected error occurred while loading Egg analytics.'}
+            </p>
+          </div>
+        </div>
+      ) : eggAdminLoading || !overview ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="p-5 rounded-2xl bg-theme-surface border border-theme-divider h-28 animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Egg Participants</span>
+            <div className="text-2xl font-black text-theme-primary">{overview.totalUsers}</div>
+            <p className="text-[11px] text-theme-tertiary">Active room earners</p>
+          </div>
 
-        <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Points in Circulation</span>
-          <div className="text-2xl font-black text-cyan-600">{(overview?.totalPointsInCirculation ?? 0).toLocaleString()}</div>
-          <p className="text-[11px] text-theme-tertiary">≈ ₦{Math.floor((overview?.totalPointsInCirculation ?? 0) / 10).toLocaleString()}</p>
-        </div>
+          <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Points in Circulation</span>
+            <div className="text-2xl font-black text-cyan-600">{(overview.totalPointsInCirculation ?? 0).toLocaleString()}</div>
+            <p className="text-[11px] text-theme-tertiary">≈ ₦{Math.floor((overview.totalPointsInCirculation ?? 0) / 10).toLocaleString()}</p>
+          </div>
 
-        <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Total Redeemed</span>
-          <div className="text-2xl font-black text-emerald-600">₦{(overview?.totalNairaRedeemed ?? 0).toLocaleString()}</div>
-          <p className="text-[11px] text-theme-tertiary">Airtime & data rewards paid</p>
-        </div>
+          <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Total Redeemed</span>
+            <div className="text-2xl font-black text-emerald-600">₦{(overview.totalNairaRedeemed ?? 0).toLocaleString()}</div>
+            <p className="text-[11px] text-theme-tertiary">Airtime & data rewards paid</p>
+          </div>
 
-        <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Flagged Accounts</span>
-          <div className="text-2xl font-black text-rose-600">{overview?.flaggedCount ?? 0}</div>
-          <p className="text-[11px] text-theme-tertiary">Suspicious farming alerts</p>
+          <div className="p-5 rounded-2xl bg-theme-surface border border-theme-divider shadow-sm space-y-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-theme-tertiary">Flagged Accounts</span>
+            <div className="text-2xl font-black text-rose-600">{overview.flaggedCount}</div>
+            <p className="text-[11px] text-theme-tertiary">Suspicious farming alerts</p>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Reward Parameters Configuration Form */}
       <div className="p-6 rounded-3xl bg-theme-surface border border-theme-divider shadow-sm space-y-4">

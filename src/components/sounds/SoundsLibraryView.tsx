@@ -13,12 +13,12 @@ import {
   ShieldCheck,
   Volume2,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import { WaveformVisualizer } from './WaveformVisualizer';
 import { CreateSoundModal } from './CreateSoundModal';
 import { SoundDetailModal } from './SoundDetailModal';
+import { UserIdentity } from '../common/UserIdentity';
 import {
   PRESET_SOUNDS,
   getPresetAudioUrl,
@@ -70,14 +70,14 @@ export const SoundsLibraryView: React.FC = () => {
     };
   }, []);
 
-  const backendSounds = useQuery(api.sounds.listSounds, {
+  const backendSounds = useBackendQuery<any[]>(null, 'app-social', 'listSounds', {
     filter: activeFilter,
     searchQuery: searchQuery.trim() || undefined,
-    currentUserId: currentUser?.id as any,
+    currentUserId: currentUser?.id,
     limit: 60,
   });
 
-  const toggleFavoriteMutation = useMutation(api.sounds.toggleFavouriteSound);
+  const toggleFavoriteMutation = useBackendMutation(null, 'app-social', 'toggleFavouriteSound');
 
   // Presets mapping into sound items for instant zero-dependency experience
   const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
@@ -101,7 +101,6 @@ export const SoundsLibraryView: React.FC = () => {
         id: 'system',
         name: p.creatorName,
         username: 'lalao',
-        isVerified: true,
       },
       category: p.category,
       genre: p.genre,
@@ -322,7 +321,11 @@ export const SoundsLibraryView: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2 text-[11px] text-gray-400">
-                    <span className="truncate">{sound.creator?.name || 'Creator'}</span>
+                    <UserIdentity
+                      user={sound.creator}
+                      className="truncate text-[11px] text-gray-400"
+                      badgeSize="xs"
+                    />
                     <span>•</span>
                     <span>{sound.duration}s</span>
                     <span>•</span>

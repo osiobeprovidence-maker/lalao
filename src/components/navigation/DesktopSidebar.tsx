@@ -22,7 +22,6 @@ import {
   MessagesSquare,
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';

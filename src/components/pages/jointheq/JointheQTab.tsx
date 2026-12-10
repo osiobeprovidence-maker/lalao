@@ -5,8 +5,7 @@ import {
   ExternalLink, ChevronRight, Info, AlertCircle, Edit3, Settings, 
   Trash2, RefreshCw, Layers, DollarSign, ArrowUpRight
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../../hooks/useSupabaseBackend';
 import { useLalao } from '../../../context/LalaoContext';
 import { useAuth } from '../../../context/AuthContext';
 
@@ -26,22 +25,22 @@ export const JointheQTab: React.FC<JointheQTabProps> = ({ page }) => {
   // Admin capabilities check
   const isOwner = currentUser?.id === page.ownerId;
   const isSuperAdmin = (currentUser as any)?.role === 'super_admin' || (currentUser as any)?.role === 'admin';
-  const pageMembers = useQuery(api.pages.getPageMembers, { pageId: page.id as any }) || [];
+  const pageMembers = useBackendQuery<any[]>(null, 'app-social', 'getPageMembers', { pageId: page.id }) || [];
   const myMembership = pageMembers.find((m: any) => m.userId === currentUser?.id);
   const isPageManager = isOwner || isSuperAdmin || (myMembership && ['owner', 'admin', 'staff'].includes(myMembership.role));
 
   // Queries
-  const catalogue = useQuery(api.subscriptions.getJointheQCatalogue, {
+  const catalogue = useBackendQuery<any[]>(null, 'app-wallet', 'getJointheQCatalogue', {
     category: selectedCategory === 'All' ? undefined : selectedCategory,
   }) || [];
 
-  const mySubscriptions = useQuery(api.subscriptions.getMySubscriptions) || [];
-  const adminOverview = useQuery(api.subscriptions.getJointheQAdminOverview, isPageManager ? { pageId: page.id as any } : 'skip');
-  const adminMemberships = useQuery(api.subscriptions.getJointheQMembershipsList, isPageManager ? { pageId: page.id as any } : 'skip') || [];
+  const mySubscriptions = useBackendQuery<any[]>(null, 'app-wallet', 'getMySubscriptions') || [];
+  const adminOverview = useBackendQuery<any>(null, 'app-wallet', 'getJointheQAdminOverview', isPageManager ? { pageId: page.id } : 'skip');
+  const adminMemberships = useBackendQuery<any[]>(null, 'app-wallet', 'getJointheQMembershipsList', isPageManager ? { pageId: page.id } : 'skip') || [];
 
   // Mutations
-  const updateListing = useMutation(api.subscriptions.updateSubscriptionListing);
-  const cancelRenewal = useMutation(api.subscriptions.cancelSubscriptionRenewal);
+  const updateListing = useBackendMutation(null, 'app-wallet', 'updateSubscriptionListing');
+  const cancelRenewal = useBackendMutation(null, 'app-wallet', 'cancelSubscriptionRenewal');
 
   const categories = ['All', 'Music & Audio', 'Video & Streaming', 'Movies & TV', 'Productivity & Utilities'];
 

@@ -1,8 +1,8 @@
 import React from 'react';
 import { Bell, BellOff, CheckCircle2, Loader2, Smartphone, Zap, Send } from 'lucide-react';
-import { useAction } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { usePushNotifications } from '../../hooks/usePushNotifications';
+import { useBackendAction } from '../../hooks/useSupabaseBackend';
 
 /**
  * PushNotificationSettings
@@ -19,29 +19,28 @@ export const PushNotificationSettings: React.FC = () => {
     status,
     enableNotifications,
   } = usePushNotifications();
-  const sendTestNotification = useAction(api.pushActions.sendTestNotification);
+  const sendTestNotificationAction = useBackendAction(null, 'app-social', 'sendTestNotification');
+  const sendTestNotification = async (args: any = {}) => sendTestNotificationAction(args);
   const [isTesting, setIsTesting] = React.useState(false);
+  const [testResultMessage, setTestResultMessage] = React.useState<string | null>(null);
 
   const handleTestPush = async () => {
     try {
       setIsTesting(true);
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        try {
-          new Notification('Lalao Test Notification', {
-            body: 'Desktop notifications are appearing on this device.',
-            icon: '/icon-192.png',
-            tag: 'lalao-local-notification-test',
-            requireInteraction: true,
-          } as NotificationOptions);
-        } catch (notificationError) {
-          // Still run the server push test if the browser blocks page-created notifications.
-          console.warn('Could not show local browser notification:', notificationError);
-        }
+      setTestResultMessage(null);
+      const res: any = await sendTestNotification();
+      if (res?.pushDispatched) {
+        setTestResultMessage(`In-app notification created & remote push dispatched (${res.deliveredCount} device${res.deliveredCount === 1 ? '' : 's'}).`);
+      } else if (res?.pushStatus === 'no_eligible_token') {
+        setTestResultMessage('In-app notification created, but no registered push device token was found.');
+      } else if (res?.inAppCreated) {
+        setTestResultMessage(res?.message || 'In-app notification created, but remote push delivery failed.');
+      } else {
+        setTestResultMessage('Test notification request completed without push delivery.');
       }
-      await sendTestNotification();
     } catch (err) {
       console.error('Test push error:', err);
-      alert('Failed to send test push notification');
+      setTestResultMessage('Failed to send test notification.');
     } finally {
       setIsTesting(false);
     }

@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, MonitorPlay, Users, Wallet, FileText, BarChart3, AlertCircle } from 'lucide-react';
 import { Page, SubscriptionListing } from '../../types';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { subscriptionPlatforms } from '../../data/subscriptionPlatforms';
 
 interface CreateSubscriptionWizardProps {
@@ -17,7 +16,7 @@ type Step = 1 | 2 | 3 | 4 | 5;
 export const CreateSubscriptionWizard: React.FC<CreateSubscriptionWizardProps> = ({ page, isOpen, onClose, onSuccess }) => {
   const [step, setStep] = useState<Step>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const createListing = useMutation(api.subscriptions.createSubscriptionListing);
+  const createListing = useBackendMutation(null, 'app-wallet', 'createSubscriptionListing');
 
   // Form State
   const [platformId, setPlatformId] = useState<string>('');

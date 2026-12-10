@@ -6,7 +6,8 @@ import { transform } from 'esbuild';
 
 const source = readFileSync(resolve('supabase/functions/app-social/index.ts'), 'utf8')
   .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__socialConnectionsTestAuth;')
-  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialConnectionsTestTopicMatch;');
+  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialConnectionsTestTopicMatch;')
+  .replace("import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl, sanitizeMediaUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
@@ -179,6 +180,7 @@ assert.equal(followerProfiles[0].isFollowing, true, 'viewer relationship uses th
 assert.equal(followerProfiles[0].followedAt, 10);
 assert.equal(followerProfiles[0].location, 'Warri');
 assert.equal(followerProfiles[0].isVerified, true);
+assert.equal('verificationExpiresAt' in followerProfiles[0], false, 'connection profiles never expose the verification expiry timestamp');
 for (const sensitiveField of ['email', 'phone', 'phoneNumber', 'role', 'tokenIdentifier', 'suspended']) {
   assert.equal(sensitiveField in followerProfiles[0], false, `${sensitiveField} is excluded from connection profiles`);
 }
@@ -198,6 +200,7 @@ const following = await followingResponse.json() as {
 assert.equal(following.people.length, 2, 'suspended followed accounts are omitted');
 assert.ok(following.people.some((person) => person.id === followedId));
 assert.ok(following.people.every((person) => person.isFollowing === true));
+assert.ok(following.people.every((person) => !('verificationExpiresAt' in person)), 'following profiles never expose the verification expiry timestamp');
 assert.ok(!following.people.some((person) => person.id === suspendedId));
 assert.equal(following.pages.length, 1);
 assert.equal(following.pages[0].id, pageId);

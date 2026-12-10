@@ -1,7 +1,7 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useBackendQueryWithStatus } from '../../hooks/useSupabaseBackend';
 
 interface AdminRouteProps {
   children: React.ReactNode;
@@ -9,14 +9,24 @@ interface AdminRouteProps {
 
 /**
  * Server-backed admin route guard.
- * Calls api.admin.getMyRole — if not super_admin, redirects to /app.
- * Shows spinner while resolving (undefined = loading).
+ * Calls getMyRole via Supabase (or Convex fallback) — if not super_admin, redirects to /app.
  */
 export const AdminRoute: React.FC<AdminRouteProps> = ({ children }) => {
-  const role = useQuery(api.admin.getMyRole);
+  const { data: role, error, status, isLoading } = useBackendQueryWithStatus<string>(
+    api.admin.getMyRole,
+    'app-user',
+    'getMyRole',
+    {},
+    { unauthenticatedFallback: 'user' },
+  );
+
+  // Fail closed on HTTP 401 or any query error rather than hanging on "Verifying access…"
+  if (status === 401 || error) {
+    return <Navigate to="/app" replace />;
+  }
 
   // Loading
-  if (role === undefined) {
+  if (isLoading || role === undefined) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-theme-inverse">
         <div className="flex flex-col items-center gap-3">
