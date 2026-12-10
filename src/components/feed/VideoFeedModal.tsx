@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   X,
   Heart,
@@ -66,9 +66,12 @@ export const VideoFeedModal: React.FC = () => {
   const [isMuted, setIsMuted] = useState(true);
   const isOpen = Boolean(activeVideoFeedPostId);
 
-  const discoveryResult = useQuery(
+  const discoveryResult = useBackendQuery<any>(
     api.social.listVideoPosts,
+    'app-social',
+    'listVideoPosts',
     isOpen ? { limit: 200 } : 'skip',
+    { unauthenticatedFallback: { posts: [], nextCursor: null } },
   );
 
   const videoPosts = useMemo(() => {

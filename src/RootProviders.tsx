@@ -1,6 +1,5 @@
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
-import { ConvexReactClient } from 'convex/react';
 import { ThemeProvider } from './context/ThemeContext';
 import { PWAProvider } from './hooks/usePWA';
 import { CurrentUserQueryProvider } from './hooks/useCurrentUserQuery';
@@ -10,7 +9,7 @@ import { getApplicationBackendMode } from './lib/backendMode';
 type ApplicationProvidersProps = {
   children: React.ReactNode;
   convexUrl?: string;
-  convexClient?: InstanceType<typeof ConvexReactClient>;
+  convexClient?: unknown;
   supabaseConfigured: boolean;
   AuthenticationProvider: React.ComponentType<{ children: React.ReactNode }>;
   useAuthHook: (...args: any[]) => any;
@@ -44,7 +43,7 @@ export function ApplicationProviders({
   if (mode === 'unavailable') return <ConfigurationRequired />;
 
   const routedApp = (
-    <OptionalConvexClientProvider client={convexClient ?? null}>
+    <OptionalConvexClientProvider client={null}>
       <CurrentUserQueryProvider supabaseConfigured={supabaseConfigured}>
         <ThemeProvider>
           <Router {...routerProps}>

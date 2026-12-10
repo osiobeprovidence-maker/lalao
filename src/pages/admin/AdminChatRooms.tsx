@@ -1,24 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { useAction, useMutation, useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { uploadImageWithFallback } from '../../lib/cloudinary';
 import { Archive, ImagePlus, Pencil, Plus, Search, Users, X } from 'lucide-react';
+import { UserIdentity } from '../../components/common/UserIdentity';
 
 type Room = any;
 const emptyForm = { name: '', description: '', coverImage: '', category: 'General', visibility: 'public' as 'public'|'private_discoverable', chatroomStatus: 'active' as 'active'|'inactive', roomIcon: '', welcomeMessage: '', requiresJoinApproval: false };
 
 export const AdminChatRooms: React.FC = () => {
-  const generateCloudinarySignatureAction = useAction(api.cloudinary.generateSignature);
+  const generateCloudinarySignatureAction = useBackendMutation(null, 'app-social', 'generateCloudinarySignature');
   const generateCloudinarySignature = (folder?: string) => generateCloudinarySignatureAction({ folder });
-  const rooms = useQuery(api.groups.listChatroomsForAdmin, {}) as Room[] | undefined;
-  const createRoom = useMutation(api.groups.createChatroomForAdmin);
-  const updateRoom = useMutation(api.groups.updateChatroomForAdmin);
-  const archiveRoom = useMutation(api.groups.archiveChatroomForAdmin);
-  const ensureDefault = useMutation(api.groups.ensureDefaultChatroomForAdmin);
-  const removeMember = useMutation(api.groups.removeChatroomMemberForAdmin);
-  const setRole = useMutation(api.groups.setChatroomMemberRoleForAdmin);
-  const uploadUrl = useMutation(api.groups.generateChatroomBannerUploadUrl);
-  const resolveUrl = useMutation(api.groups.resolveChatroomBannerStorageUrl);
+  const rooms = useBackendQuery<Room[]>(null, 'app-social', 'listChatroomsForAdmin', {});
+  const createRoom = useBackendMutation(null, 'app-social', 'createChatroomForAdmin');
+  const updateRoom = useBackendMutation(null, 'app-social', 'updateChatroomForAdmin');
+  const archiveRoom = useBackendMutation(null, 'app-social', 'archiveChatroomForAdmin');
+  const ensureDefault = useBackendMutation(null, 'app-social', 'ensureDefaultChatroomForAdmin');
+  const removeMember = useBackendMutation(null, 'app-social', 'removeChatroomMemberForAdmin');
+  const setRole = useBackendMutation(null, 'app-social', 'setChatroomMemberRoleForAdmin');
+  const uploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveUrl = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<Room | null>(null);
   const [search, setSearch] = useState('');
@@ -27,7 +27,7 @@ export const AdminChatRooms: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [memberRoom, setMemberRoom] = useState<Room | null>(null);
-  const members = useQuery(api.groups.getChatroomMembersForAdmin, memberRoom ? { groupId: memberRoom._id } : 'skip') as any[] | undefined;
+  const members = useBackendQuery<any[]>(null, 'app-social', 'getChatroomMembersForAdmin', memberRoom ? { groupId: memberRoom._id } : 'skip');
 
   const filtered = useMemo(() => (rooms ?? []).filter((room) =>
     (room.name.toLowerCase().includes(search.toLowerCase()) || room.description?.toLowerCase().includes(search.toLowerCase())) &&
@@ -93,6 +93,6 @@ export const AdminChatRooms: React.FC = () => {
       <label className="flex items-center gap-2 text-sm text-theme-secondary"><input type="checkbox" checked={form.requiresJoinApproval} onChange={e=>setForm({...form,requiresJoinApproval:e.target.checked})}/>Require approval to join</label>
       <div className="flex justify-end gap-2"><button type="button" onClick={closeForm} className="px-4 py-2 rounded-xl border border-theme-divider text-theme-primary">Cancel</button><button disabled={busy||!form.coverImage} className="px-4 py-2 rounded-xl bg-[#5E43F3] text-white font-bold disabled:opacity-50">{busy?'Working…':editing?'Save changes':'Create room'}</button></div>
     </form></div>}
-    {memberRoom && <div className="fixed inset-0 z-[100] bg-black/70 flex items-center justify-center p-4"><div className="w-full max-w-lg max-h-[80vh] overflow-y-auto p-5 rounded-2xl bg-theme-surface border border-theme-divider"><div className="flex justify-between mb-4"><h2 className="font-black text-theme-primary">{memberRoom.name} members ({memberRoom.memberCount})</h2><button onClick={()=>setMemberRoom(null)}><X/></button></div><div className="space-y-2">{(members ?? []).map((member:any)=><div key={member.id} className="flex items-center gap-3 p-3 rounded-xl bg-theme-base"><img src={member.avatar||undefined} className="w-9 h-9 rounded-full object-cover bg-theme-surface"/><div className="flex-1 min-w-0"><div className="text-sm font-bold text-theme-primary truncate">{member.name}</div><div className="text-xs text-theme-tertiary">@{member.username} · {member.role}</div></div>{member.role!=='owner'&&<><select value={member.role} onChange={async e=>{await setRole({groupId:memberRoom._id,userId:member.id,role:e.target.value as any});}} className="text-xs p-1 rounded bg-theme-surface text-theme-primary"><option value="member">Member</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select><button onClick={async()=>{if(confirm(`Remove @${member.username} from this room?`)) await removeMember({groupId:memberRoom._id,userId:member.id});}} className="text-xs text-rose-400">Remove</button></>}</div>)}</div>{members?.length===0&&<p className="text-sm text-theme-tertiary">No members found.</p>}<button onClick={()=>setMemberRoom(null)} className="mt-4 px-4 py-2 rounded-xl bg-[#5E43F3] text-white">Done</button></div></div>}
+    {memberRoom && <div className="fixed inset-0 z-[100] bg-black/70 flex items-center justify-center p-4"><div className="w-full max-w-lg max-h-[80vh] overflow-y-auto p-5 rounded-2xl bg-theme-surface border border-theme-divider"><div className="flex justify-between mb-4"><h2 className="font-black text-theme-primary">{memberRoom.name} members ({memberRoom.memberCount})</h2><button onClick={()=>setMemberRoom(null)}><X/></button></div><div className="space-y-2">{(members ?? []).map((member:any)=><div key={member.id} className="flex items-center gap-3 p-3 rounded-xl bg-theme-base"><img src={member.avatar||undefined} className="w-9 h-9 rounded-full object-cover bg-theme-surface"/><div className="flex-1 min-w-0"><UserIdentity user={member} className="text-sm font-bold text-theme-primary" badgeSize="xs"/><div className="text-xs text-theme-tertiary">@{member.username} · {member.role}</div></div>{member.role!=='owner'&&<><select value={member.role} onChange={async e=>{await setRole({groupId:memberRoom._id,userId:member.id,role:e.target.value as any});}} className="text-xs p-1 rounded bg-theme-surface text-theme-primary"><option value="member">Member</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select><button onClick={async()=>{if(confirm(`Remove @${member.username} from this room?`)) await removeMember({groupId:memberRoom._id,userId:member.id});}} className="text-xs text-rose-400">Remove</button></>}</div>)}</div>{members?.length===0&&<p className="text-sm text-theme-tertiary">No members found.</p>}<button onClick={()=>setMemberRoom(null)} className="mt-4 px-4 py-2 rounded-xl bg-[#5E43F3] text-white">Done</button></div></div>}
   </div>;
 };

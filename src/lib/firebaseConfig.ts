@@ -31,7 +31,8 @@ const PROD_CONFIG: FirebaseClientConfig = {
 };
 
 function readEnv(key: string): string | undefined {
-  const value = import.meta.env[key as any] as string | undefined;
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const value = env?.[key];
   return value && value.trim().length > 0 ? value.trim() : undefined;
 }
 

@@ -164,10 +164,11 @@ async function runTests() {
       fn: async () => {
         await cleanup();
         await createUser('viewer_fields');
+        const verificationExpiresAt = Date.now() + 86400000;
         await createUser('friend_fields', {
           verificationTier: 'verified',
           verificationStatus: 'active',
-          verificationExpiresAt: Date.now() + 86400000,
+          verificationExpiresAt,
         });
         await follow('viewer_fields', 'friend_fields');
         await follow('friend_fields', 'viewer_fields');
@@ -188,6 +189,7 @@ async function runTests() {
         assert.equal(friend.relationship, 'friends');
         assert.equal(friend.isVerified, true);
         assert.equal(friend.verificationTier, 'verified');
+        assert.equal(friend.verificationExpiresAt, verificationExpiresAt);
         assert.ok(!Object.prototype.hasOwnProperty.call(friend, 'email'));
         assert.ok(!Object.prototype.hasOwnProperty.call(friend, 'password'));
         assert.ok(!Object.prototype.hasOwnProperty.call(friend, 'tokenIdentifier'));

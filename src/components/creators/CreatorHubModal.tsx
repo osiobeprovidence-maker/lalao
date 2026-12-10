@@ -13,11 +13,11 @@ import {
   ArrowRight,
   Edit3,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { VerificationBadge } from '../common/VerificationBadge';
 import { Avatar } from '../common/Avatar';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 export const CreatorHubView: React.FC = () => {
   const { currentUser, triggerShareToast, setIsWalletModalOpen, isCreatorPremiumActive } = useLalao();
@@ -25,8 +25,8 @@ export const CreatorHubView: React.FC = () => {
   const [isEditingCategory, setIsEditingCategory] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('');
 
-  const hubData = useQuery(api.creators.getCreatorHubData);
-  const updateCategory = useMutation(api.creators.updateCreatorCategory);
+  const hubData = useBackendQuery<any>(api.creators.getCreatorHubData, 'app-user', 'getCreatorHubData');
+  const updateCategory = useBackendMutation(api.creators.updateCreatorCategory, 'app-user', 'updateCreatorCategory');
 
   // Strictly protected: Creator Hub is only accessible if active Creator Premium subscriber
   if (!isCreatorPremiumActive) {
@@ -65,7 +65,7 @@ export const CreatorHubView: React.FC = () => {
   const monetizationEligible = hubData?.monetizationEligible === true;
 
   return (
-    <div className="w-full max-w-3xl mx-auto flex flex-col pb-20 animate-in fade-in duration-200">
+    <div className="w-full max-w-3xl mx-auto flex flex-col pb-24 md:pb-20 overflow-x-hidden animate-in fade-in duration-200">
       <div className="w-full flex flex-col">
         
         {/* Creator Hub Header */}
@@ -75,7 +75,7 @@ export const CreatorHubView: React.FC = () => {
               <Avatar src={currentUser?.avatar} alt={currentUser?.name || 'Creator'} size="lg" />
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-base sm:text-lg font-black text-theme-primary truncate">
+                  <h2 className="text-base sm:text-lg font-black text-theme-primary truncate max-w-full">
                     {currentUser?.name}
                   </h2>
                   <VerificationBadge user={currentUser} size="sm" />
@@ -83,10 +83,10 @@ export const CreatorHubView: React.FC = () => {
                     {hubData?.creatorLevelTitle || 'Creator'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-theme-tertiary mt-0.5">
-                  <span>@{currentUser?.username}</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-theme-tertiary mt-0.5 min-w-0">
+                  <span className="truncate max-w-[40vw]">@{currentUser?.username}</span>
                   <span>·</span>
-                  <span className="text-theme-secondary font-medium">
+                  <span className="text-theme-secondary font-medium break-words min-w-0">
                     {hubData?.creatorCategory || 'General Creator'}
                   </span>
                   <button
@@ -95,7 +95,7 @@ export const CreatorHubView: React.FC = () => {
                       setSelectedCategory(hubData?.creatorCategory || 'General Creator');
                       setIsEditingCategory(!isEditingCategory);
                     }}
-                    className="p-1 hover:text-theme-primary transition-colors text-theme-tertiary cursor-pointer"
+                    className="inline-flex h-8 w-8 items-center justify-center -m-1.5 hover:text-theme-primary transition-colors text-theme-tertiary cursor-pointer"
                     title="Edit category"
                   >
                     <Edit3 className="w-3 h-3" />
@@ -107,11 +107,11 @@ export const CreatorHubView: React.FC = () => {
 
           {/* Inline Category Editor */}
           {isEditingCategory && (
-            <div className="mt-3 p-3 rounded-xl bg-theme-base border border-theme-divider-light flex items-center gap-2 animate-in fade-in">
+            <div className="mt-3 p-3 rounded-xl bg-theme-base border border-theme-divider-light flex flex-wrap items-center gap-2 animate-in fade-in">
               <select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="flex-1 bg-theme-surface text-xs font-semibold text-theme-primary px-3 py-1.5 rounded-lg border border-theme-divider-light focus:outline-none focus:border-[#5E43F3]"
+                className="flex-1 min-w-0 basis-full sm:basis-0 min-h-[40px] bg-theme-surface text-xs font-semibold text-theme-primary px-3 py-1.5 rounded-lg border border-theme-divider-light focus:outline-none focus:border-[#5E43F3]"
               >
                 {CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>{cat}</option>
@@ -120,14 +120,14 @@ export const CreatorHubView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSaveCategory}
-                className="px-3 py-1.5 bg-[#5E43F3] hover:bg-[#4E34E0] text-white text-xs font-bold rounded-lg cursor-pointer transition-colors"
+                className="px-4 py-2 min-h-[40px] bg-[#5E43F3] hover:bg-[#4E34E0] text-white text-xs font-bold rounded-lg cursor-pointer transition-colors"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={() => setIsEditingCategory(false)}
-                className="px-2 py-1.5 text-xs text-theme-tertiary hover:text-theme-primary cursor-pointer"
+                className="px-3 py-2 min-h-[40px] text-xs text-theme-tertiary hover:text-theme-primary cursor-pointer"
               >
                 Cancel
               </button>
@@ -135,7 +135,7 @@ export const CreatorHubView: React.FC = () => {
           )}
 
           {/* Hub Navigation Tabs */}
-          <div className="flex items-center gap-2 mt-4 overflow-x-auto no-scrollbar pt-2 px-4 sm:px-5">
+          <div className="flex items-center gap-2 mt-4 overflow-x-auto no-scrollbar pt-2 -mx-4 px-4 sm:-mx-5 sm:px-5">
             {[
               { id: 'overview', label: 'Overview' },
               { id: 'monetization', label: 'Monetization', icon: DollarSign },
@@ -148,7 +148,7 @@ export const CreatorHubView: React.FC = () => {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as any)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] shrink-0 rounded-full text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
                     isActive
                       ? 'bg-theme-primary text-theme-base shadow-sm'
                       : 'bg-transparent text-theme-secondary hover:text-theme-primary hover:bg-theme-surface-hover'
@@ -173,7 +173,7 @@ export const CreatorHubView: React.FC = () => {
 
               {/* Weekly Ranking Highlight Card */}
               <div className="p-4 sm:p-5 rounded-2xl bg-theme-surface border border-theme-divider-light flex items-center justify-between flex-wrap gap-4">
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <span className="text-[10px] font-black uppercase tracking-wider text-[#5E43F3]">
                     Leaderboard Standing · This Week
                   </span>
@@ -206,7 +206,7 @@ export const CreatorHubView: React.FC = () => {
                     <span className="text-[10px] font-black uppercase tracking-wider">Followers</span>
                     <Users className="w-3.5 h-3.5" />
                   </div>
-                  <p className="text-lg sm:text-xl font-black text-theme-primary">
+                  <p className="text-base sm:text-xl font-black text-theme-primary break-words">
                     {overview?.followersCount.toLocaleString()}
                   </p>
                   <p className="text-[10px] text-emerald-600 font-bold">
@@ -219,7 +219,7 @@ export const CreatorHubView: React.FC = () => {
                     <span className="text-[10px] font-black uppercase tracking-wider">Total Likes</span>
                     <Heart className="w-3.5 h-3.5" />
                   </div>
-                  <p className="text-lg sm:text-xl font-black text-theme-primary">
+                  <p className="text-base sm:text-xl font-black text-theme-primary break-words">
                     {overview?.totalLikesReceived.toLocaleString()}
                   </p>
                   <p className="text-[10px] text-emerald-600 font-bold">
@@ -232,7 +232,7 @@ export const CreatorHubView: React.FC = () => {
                     <span className="text-[10px] font-black uppercase tracking-wider">Est. Views</span>
                     <Eye className="w-3.5 h-3.5" />
                   </div>
-                  <p className="text-lg sm:text-xl font-black text-theme-primary">
+                  <p className="text-base sm:text-xl font-black text-theme-primary break-words">
                     {overview?.estimatedTotalViews.toLocaleString()}
                   </p>
                   <p className="text-[10px] text-theme-tertiary font-bold">
@@ -245,7 +245,7 @@ export const CreatorHubView: React.FC = () => {
                     <span className="text-[10px] font-black uppercase tracking-wider">Earnings</span>
                     <DollarSign className="w-3.5 h-3.5" />
                   </div>
-                  <p className="text-lg sm:text-xl font-black text-emerald-600">
+                  <p className="text-base sm:text-xl font-black text-emerald-600 break-words">
                     ₦{(monetizationEligible ? overview?.totalEarnings ?? 0 : 0).toLocaleString()}
                   </p>
                   <p className="text-[10px] text-theme-tertiary font-medium">
@@ -299,7 +299,7 @@ export const CreatorHubView: React.FC = () => {
                   <span className="text-[10px] font-black uppercase tracking-wider text-theme-tertiary">
                     Total Lifetime Earnings
                   </span>
-                  <p className="text-2xl font-black text-emerald-700 dark:text-emerald-300">
+                  <p className="text-xl sm:text-2xl font-black text-emerald-700 dark:text-emerald-300 break-words">
                     ₦{(monetizationEligible ? monetization?.totalEarnings ?? 0 : 0).toLocaleString()}
                   </p>
                   <p className="text-[10px] text-emerald-600/80">From tips & paid subscriptions</p>
@@ -309,7 +309,7 @@ export const CreatorHubView: React.FC = () => {
                   <span className="text-[10px] font-black uppercase tracking-wider text-theme-tertiary">
                     Pending Earnings
                   </span>
-                  <p className="text-2xl font-black text-theme-primary">
+                  <p className="text-xl sm:text-2xl font-black text-theme-primary break-words">
                     ₦{(monetizationEligible ? monetization?.pendingEarnings ?? 0 : 0).toLocaleString()}
                   </p>
                   <p className="text-[10px] text-theme-tertiary">Settles every Monday</p>
@@ -320,7 +320,7 @@ export const CreatorHubView: React.FC = () => {
                     <span className="text-[10px] font-black uppercase tracking-wider text-theme-tertiary">
                       Available in Wallet
                     </span>
-                    <p className="text-2xl font-black text-[#5E43F3]">
+                    <p className="text-xl sm:text-2xl font-black text-[#5E43F3] break-words">
                       ₦{(monetizationEligible ? monetization?.availableWalletBalance ?? 0 : 0).toLocaleString()}
                     </p>
                   </div>
@@ -329,7 +329,7 @@ export const CreatorHubView: React.FC = () => {
                     onClick={() => {
                       setIsWalletModalOpen(true);
                     }}
-                    className="mt-2 text-xs font-bold text-[#5E43F3] hover:underline flex items-center gap-1 cursor-pointer"
+                    className="mt-2 min-h-[40px] text-xs font-bold text-[#5E43F3] hover:underline flex items-center gap-1 cursor-pointer text-left"
                   >
                     <span>Manage Wallet & Bank Payout</span>
                     <ArrowRight className="w-3 h-3" />
@@ -349,8 +349,8 @@ export const CreatorHubView: React.FC = () => {
                       key={feat.id}
                       className="p-3.5 rounded-xl bg-theme-base border border-theme-divider-light flex items-center justify-between gap-4"
                     >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
                           <h4 className="text-xs font-black text-theme-primary">{feat.title}</h4>
                           <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
                             Active
@@ -434,7 +434,7 @@ export const CreatorHubView: React.FC = () => {
                             />
                           )}
                           <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold text-theme-primary line-clamp-2">
+                            <p className="text-xs font-bold text-theme-primary line-clamp-2 break-words">
                               {post.text || 'Media post'}
                             </p>
                             <div className="flex items-center gap-3 mt-2">
@@ -474,7 +474,7 @@ export const CreatorHubView: React.FC = () => {
                   Creator Career Ladder
                 </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                <div className="grid grid-cols-2 min-[480px]:grid-cols-3 md:grid-cols-5 gap-2.5">
                   {[
                     { lvl: 1, title: 'Emerging', min: '0 XP' },
                     { lvl: 2, title: 'Active', min: '150 XP' },
@@ -517,7 +517,7 @@ export const CreatorHubView: React.FC = () => {
                       key={idx}
                       className="p-3 rounded-xl bg-theme-base border border-theme-divider-light flex items-center justify-between gap-3"
                     >
-                      <span className="text-xs font-medium text-theme-primary">{g.goal}</span>
+                      <span className="text-xs font-medium text-theme-primary min-w-0 break-words">{g.goal}</span>
                       {g.completed ? (
                         <span className="text-[10px] font-black text-emerald-600 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Done

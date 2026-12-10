@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { X, Save, Key, Copy, Check } from 'lucide-react';
-import { useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendMutation } from '../../../hooks/useSupabaseBackend';
+
 
 export const AddApiPartnerModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const createPartner = useMutation(api.apiPartners.createPartner);
-  const generateCredentials = useMutation(api.apiPartners.generateCredentials);
+  const createPartner = useBackendMutation(null, 'app-user', 'createPartner');
+  const generateCredentials = useBackendMutation(null, 'app-user', 'generatePartnerCredentials');
 
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);

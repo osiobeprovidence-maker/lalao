@@ -9,8 +9,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { useAction, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { uploadImageWithFallback } from '../../lib/cloudinary';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB limit
@@ -40,10 +39,10 @@ export const CampaignImageUploader: React.FC<CampaignImageUploaderProps> = ({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const localBlobUrlRef = useRef<string | null>(null);
 
-  // Cloudinary / Convex storage mutation hooks
-  const generateCloudinarySignature = useAction(api.cloudinary.generateSignature);
-  const generateConvexUploadUrl = useMutation(api.social.generateUploadUrl);
-  const resolveConvexStorageUrl = useMutation(api.social.resolveStorageUrl);
+  // Cloudinary / Supabase storage mutation hooks
+  const generateCloudinarySignature = useBackendMutation(null, 'app-social', 'generateCloudinarySignature');
+  const generateConvexUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveConvexStorageUrl = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
 
   // Synchronize local preview when mediaUrl changes externally (e.g., when selecting a promoted post)
   useEffect(() => {

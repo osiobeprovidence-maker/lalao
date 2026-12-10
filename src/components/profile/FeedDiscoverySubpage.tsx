@@ -1,8 +1,9 @@
 import React from 'react';
 import { ArrowLeft, Check, SlidersHorizontal, ChevronRight } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
-import { useMutation, useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useUserBackendMutation } from '../../hooks/useUserBackendMutation';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 interface FeedDiscoverySubpageProps {
   onBack: () => void;
@@ -21,11 +22,11 @@ export const FeedDiscoverySubpage: React.FC<FeedDiscoverySubpageProps> = ({
   onOpenManageTopics,
 }) => {
   const { currentUser, setCurrentUser, triggerShareToast } = useLalao();
-  const updateInterestsMutation = useMutation(api.users.updateInterests);
+  const updateInterestsMutation = useUserBackendMutation(api.users.updateInterests, 'updateInterests');
 
   const selectedFeeds = currentUser?.interests || [];
 
-  const userTopicPreferences = useQuery(api.topics.getMyContentPreferences);
+  const userTopicPreferences = useBackendQuery<any>(api.topics.getMyContentPreferences, 'app-social', 'getMyContentPreferences');
   const activeTopicsCount = userTopicPreferences?.interestedSlugs?.length || 0;
 
   const handleToggleFeed = async (feedId: string) => {

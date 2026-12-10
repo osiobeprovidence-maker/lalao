@@ -1,4 +1,5 @@
 import type { VerifiedLalaoPrincipal } from './verifyLalaoJwt.ts';
+import { sanitizeAvatarUrl } from './mediaUrl.ts';
 
 export const FIREBASE_ISSUER = 'https://securetoken.google.com/uselalaoapp';
 export const PLAYSOLE_ISSUER = 'https://one.playsole.xyz';
@@ -29,19 +30,26 @@ function error(errorMessage: string, status: number): CurrentUserResult {
 export function resolveLalaoUserVerification(
   user: Record<string, unknown>,
   now = Date.now(),
-): { isVerified: boolean; verificationTier: 'none' | 'verified' | 'priority' | 'creator' } {
-  const tier = user.verificationTier;
+): {
+  isVerified: boolean;
+  verificationTier: 'none' | 'verified' | 'priority' | 'creator';
+  verificationExpiresAt?: number;
+} {
+  const rawTier = user.verificationTier;
+  const tier = rawTier === 'creator_premium' ? 'creator' : rawTier;
   const status = user.verificationStatus;
-  const expiresAt = user.verificationExpiresAt as number | undefined;
+  const expiresAt = typeof user.verificationExpiresAt === 'number' ? user.verificationExpiresAt : undefined;
   const isVerified = Boolean(
-    tier &&
-    tier !== 'none' &&
+    (tier === 'verified' || tier === 'priority' || tier === 'creator') &&
     (!status || status === 'active') &&
-    (!expiresAt || expiresAt > now)
+    (expiresAt === undefined || expiresAt === 0 || expiresAt > now)
   );
   return {
     isVerified,
     verificationTier: isVerified ? tier as 'verified' | 'priority' | 'creator' : 'none',
+    ...(isVerified && expiresAt !== undefined && expiresAt > 0
+      ? { verificationExpiresAt: expiresAt }
+      : {}),
   };
 }
 
@@ -82,10 +90,9 @@ export async function resolveCurrentUser(
 
   const user = await repository.findUserById(userId);
   if (!user) return { status: 200, body: null };
-  const avatar = (typeof user.avatarUrl === 'string' && user.avatarUrl)
-    || (principal.picture || '')
-    || (typeof user.avatar === 'string' && user.avatar)
-    || '';
+  const avatar = sanitizeAvatarUrl(user.avatarUrl)
+    || sanitizeAvatarUrl(principal.picture)
+    || sanitizeAvatarUrl(user.avatar);
   return {
     status: 200,
     body: { ...user, avatarUrl: avatar, avatar, ...resolveLalaoUserVerification(user) },

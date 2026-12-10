@@ -17,9 +17,9 @@ import {
   MoreVertical,
   CheckCircle,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
+import { VerificationBadge } from '../common/VerificationBadge';
 import { getDatingGoalOption } from './datingGoals';
 
 interface PlumMemberProfilePageProps {
@@ -44,12 +44,12 @@ export const PlumMemberProfilePage: React.FC<PlumMemberProfilePageProps> = ({
   const { openChatWithUser, triggerShareToast } = useLalao();
 
   // Queries & Mutations
-  const member = useQuery(api.plum.getPlumMemberDetails, { userId: userId as any });
-  const toggleFavoriteMutation = useMutation(api.plum.togglePlumFavorite);
-  const expressInterestMutation = useMutation(api.plum.expressPlumInterest);
-  const sendFlashMutation = useMutation(api.plum.sendPlumFlash);
-  const sendGiftMutation = useMutation(api.plum.sendPlumGift);
-  const reportMemberMutation = useMutation(api.plum.reportPlumMember);
+  const member = useBackendQuery<any>(null, 'app-social', 'getPlumMemberDetails', { userId });
+  const toggleFavoriteMutation = useBackendMutation(null, 'app-social', 'togglePlumFavorite');
+  const expressInterestMutation = useBackendMutation(null, 'app-social', 'expressPlumInterest');
+  const sendFlashMutation = useBackendMutation(null, 'app-social', 'sendPlumFlash');
+  const sendGiftMutation = useBackendMutation(null, 'app-social', 'sendPlumGift');
+  const reportMemberMutation = useBackendMutation(null, 'app-social', 'reportPlumMember');
 
   // Active Photo Gallery index
   const [photoIndex, setPhotoIndex] = useState(0);
@@ -125,6 +125,10 @@ export const PlumMemberProfilePage: React.FC<PlumMemberProfilePageProps> = ({
         name: member.displayName,
         username: member.displayName.toLowerCase().replace(/\s+/g, '_'),
         avatar: member.mainPhoto || member.publicPhotos[0] || '',
+        isVerified: member.isVerified,
+        verificationTier: member.verificationTier,
+        verificationStatus: member.verificationStatus,
+        verificationExpiresAt: member.verificationExpiresAt,
       } as any,
       `Hi ${member.displayName}, saw your profile on Plum!`
     );
@@ -420,6 +424,7 @@ export const PlumMemberProfilePage: React.FC<PlumMemberProfilePageProps> = ({
                 <h2 className="text-2xl sm:text-3xl font-black tracking-tight drop-shadow-sm">
                   {member.displayName}
                 </h2>
+                <VerificationBadge user={member} size="sm" />
                 <span className="text-xl font-bold opacity-90 drop-shadow-sm">{member.age}</span>
               </div>
               <div className="flex items-center gap-2 mt-1">
@@ -474,6 +479,7 @@ export const PlumMemberProfilePage: React.FC<PlumMemberProfilePageProps> = ({
                   <h3 className="text-xl sm:text-2xl font-black text-theme-primary tracking-tight">
                     {member.displayName}
                   </h3>
+                  <VerificationBadge user={member} size="sm" />
                   <span className="text-base font-bold text-pink-500">{member.age}</span>
                   {member.isSelf && (
                     <span className="px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-600 dark:text-pink-400 text-[10px] font-black uppercase">

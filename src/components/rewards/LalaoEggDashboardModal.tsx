@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import {
   ArrowLeft,
   X,
   Smartphone,
   Wifi,
-  Sparkles,
   Clock,
   MessageSquare,
   Users,
@@ -20,8 +19,8 @@ import {
   ChevronRight,
   RefreshCw,
 } from 'lucide-react';
-import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
+import { useTheme } from '../../context/ThemeContext';
 import { EggJarVisual } from './EggJarVisual';
 
 interface LalaoEggDashboardModalProps {
@@ -59,12 +58,13 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
   roomName,
 }) => {
   const { currentUser, triggerShareToast } = useLalao();
+  const { resolvedTheme } = useTheme();
 
-  const eggStatus = useQuery((api as any).egg.getMyEggStatus);
-  const eggTransactions = useQuery((api as any).egg.getMyEggTransactions, { limit: 25 });
-  const eggRedemptions = useQuery((api as any).egg.getMyEggRedemptions, { limit: 15 });
-  const redeemEggReward = useMutation((api as any).egg.redeemEggReward);
-  const ensureEggAccount = useMutation((api as any).egg.ensureEggAccount);
+  const eggStatus = useBackendQuery<any>(null, 'app-wallet', 'getMyEggStatus');
+  const eggTransactions = useBackendQuery<any>(null, 'app-wallet', 'getMyEggTransactions', { limit: 25 });
+  const eggRedemptions = useBackendQuery<any>(null, 'app-wallet', 'getMyEggRedemptions', { limit: 15 });
+  const redeemEggReward = useBackendMutation(null, 'app-wallet', 'redeemEggReward');
+  const ensureEggAccount = useBackendMutation(null, 'app-wallet', 'ensureEggAccount');
 
   // Create the egg account the first time the user opens this modal
   useEffect(() => {
@@ -74,7 +74,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
   }, [isOpen, ensureEggAccount]);
 
   // Referral code query
-  const myReferralCode = useQuery(api.rewards.getMyReferralCode);
+  const myReferralCode = useBackendQuery<any>(null, 'app-wallet', 'getMyReferralCode');
 
   // Tabs: 'overview' | 'redeem' | 'history'
   const [activeTab, setActiveTab] = useState<'overview' | 'redeem' | 'history'>('overview');
@@ -164,37 +164,38 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
   return (
     <div
       id="lalao-egg-dashboard-overlay"
+      data-theme={resolvedTheme}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
         id="lalao-egg-dashboard-container"
-        className="bg-[#0B0F19] text-white w-full sm:max-w-md md:max-w-lg h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 relative z-10 overflow-hidden border-l border-white/10"
+        className="bg-theme-base text-theme-primary w-full sm:max-w-md md:max-w-lg h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 relative z-10 overflow-hidden border-l border-theme-divider"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header - Consistent with Lalao SidePanel Pattern */}
-        <header className="px-5 py-4 border-b border-white/10 bg-[#0B0F19]/95 backdrop-blur-md sticky top-0 z-20 shrink-0">
+        <header className="px-5 py-4 border-b border-theme-divider bg-theme-base/95 backdrop-blur-md sticky top-0 z-20 shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 -ml-1 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+                className="p-1.5 -ml-1 rounded-full text-theme-secondary hover:text-theme-primary hover:bg-theme-surface-hover transition-all cursor-pointer"
                 title="Back"
                 aria-label="Back"
               >
                 <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
               </button>
               <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2 leading-tight">
-                  <span className="bg-gradient-to-r from-cyan-400 via-[#818CF8] to-[#5E43F3] bg-clip-text text-transparent">
+                <h2 className="text-base font-bold text-theme-primary flex items-center gap-2 leading-tight">
+                  <span className="text-[#5E43F3]">
                     LaLao Egg
                   </span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#5E43F3]/25 text-cyan-300 border border-cyan-400/30">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#5E43F3]/10 text-[#5E43F3] border border-[#5E43F3]/25">
                     Room Rewards
                   </span>
                 </h2>
-                <p className="text-[11px] text-neutral-400">
+                <p className="text-[11px] text-theme-tertiary">
                   Participate, chat & earn airtime and data
                 </p>
               </div>
@@ -204,7 +205,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="p-1.5 rounded-full text-theme-secondary hover:text-theme-primary hover:bg-theme-surface-hover transition-colors cursor-pointer"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -213,14 +214,14 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
           </div>
 
           {/* Navigation Sub-Tabs */}
-          <div className="flex items-center gap-2 mt-3 text-xs border-t border-white/5 pt-3">
+          <div className="flex items-center gap-2 mt-3 text-xs border-t border-theme-divider-light pt-3">
             <button
               type="button"
               onClick={() => setActiveTab('overview')}
               className={`flex-1 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-center ${
                 activeTab === 'overview'
                   ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/30'
-                  : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-white'
+                  : 'bg-theme-surface-hover text-theme-secondary hover:bg-theme-surface-active hover:text-theme-primary'
               }`}
             >
               Egg Jar
@@ -231,7 +232,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
               className={`flex-1 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-center ${
                 activeTab === 'redeem'
                   ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/30'
-                  : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-white'
+                  : 'bg-theme-surface-hover text-theme-secondary hover:bg-theme-surface-active hover:text-theme-primary'
               }`}
             >
               Redeem Rewards
@@ -242,7 +243,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
               className={`flex-1 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-center ${
                 activeTab === 'history'
                   ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/30'
-                  : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-white'
+                  : 'bg-theme-surface-hover text-theme-secondary hover:bg-theme-surface-active hover:text-theme-primary'
               }`}
             >
               Ledger History
@@ -273,9 +274,9 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
           {activeTab === 'overview' && (
             <div className="space-y-4">
               {/* Egg Hero Card */}
-              <div className="p-5 rounded-3xl bg-gradient-to-b from-[#161B26] to-[#0E131F] border border-white/10 flex flex-col items-center relative overflow-hidden shadow-xl">
-                <div className="absolute top-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] text-neutral-300">
-                  <ShieldCheck className="w-3 h-3 text-cyan-400" />
+              <div className="p-5 rounded-3xl bg-theme-surface border border-theme-divider flex flex-col items-center relative overflow-hidden shadow-xl">
+                <div className="absolute top-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-theme-surface-hover border border-theme-divider text-[10px] text-theme-secondary">
+                  <ShieldCheck className="w-3 h-3 text-[#5E43F3]" />
                   <span>Max ₦1,000 / day</span>
                 </div>
 
@@ -291,14 +292,14 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                 />
 
                 {/* Daily Ceiling Tracker */}
-                <div className="w-full mt-4 pt-4 border-t border-white/10 space-y-2">
+                <div className="w-full mt-4 pt-4 border-t border-theme-divider space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-neutral-400 font-medium">Daily Reward Progress</span>
-                    <span className="text-cyan-300 font-bold">₦{eggStatus?.todayNairaEarned ?? 0} / ₦{eggStatus?.dailyMaxNaira ?? 1000}</span>
+                    <span className="text-theme-secondary font-medium">Daily Reward Progress</span>
+                    <span className="text-[#5E43F3] font-bold">₦{eggStatus?.todayNairaEarned ?? 0} / ₦{eggStatus?.dailyMaxNaira ?? 1000}</span>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-theme-divider-strong overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-[#5E43F3] via-indigo-500 to-cyan-400 transition-all duration-700"
+                      className="h-full bg-[#5E43F3] transition-all duration-700"
                       style={{ width: `${progressPercent}%` }}
                     />
                   </div>
@@ -310,7 +311,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                     type="button"
                     onClick={() => setActiveTab('redeem')}
                     disabled={nairaValue < 100}
-                    className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#5E43F3] to-indigo-600 hover:from-indigo-600 hover:to-[#5E43F3] active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-[#5E43F3]/25 transition-all cursor-pointer"
+                    className="py-2.5 px-3 rounded-xl bg-[#5E43F3] hover:bg-[#4E34E0] active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-[#5E43F3]/25 transition-all cursor-pointer"
                   >
                     <Smartphone className="w-4 h-4" />
                     <span>Redeem ₦{nairaValue}</span>
@@ -319,7 +320,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                   <button
                     type="button"
                     onClick={handleShareInvite}
-                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 active:scale-95 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1.5 border border-cyan-400/30 transition-all cursor-pointer"
+                    className="py-2.5 px-3 rounded-xl bg-theme-surface-hover hover:bg-theme-surface-active active:scale-95 text-[#5E43F3] text-xs font-bold flex items-center justify-center gap-1.5 border border-theme-divider transition-all cursor-pointer"
                   >
                     <Share2 className="w-4 h-4" />
                     <span>Invite Room Friends</span>
@@ -329,56 +330,53 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
 
               {/* Daily Qualifying Activity Grid */}
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2.5 px-1">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-theme-secondary mb-2.5 px-1">
                   Today's Qualifying Activity
                 </h3>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="p-3.5 rounded-2xl bg-[#161B26] border border-white/10 space-y-1">
-                    <div className="flex items-center gap-2 text-cyan-400">
+                  <div className="p-3.5 rounded-2xl bg-theme-surface border border-theme-divider space-y-1">
+                    <div className="flex items-center gap-2 text-[#5E43F3]">
                       <Clock className="w-4 h-4" />
                       <span className="text-xs font-bold">Room Time</span>
                     </div>
-                    <div className="text-lg font-black text-white">{qualifyingHours} hrs</div>
-                    <p className="text-[10px] text-neutral-400">Target: 4.0 hrs active</p>
+                    <div className="text-lg font-black text-theme-primary">{qualifyingHours} hrs</div>
+                    <p className="text-[10px] text-theme-tertiary">Target: 4.0 hrs active</p>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-[#161B26] border border-white/10 space-y-1">
-                    <div className="flex items-center gap-2 text-[#818CF8]">
+                  <div className="p-3.5 rounded-2xl bg-theme-surface border border-theme-divider space-y-1">
+                    <div className="flex items-center gap-2 text-[#5E43F3]">
                       <MessageSquare className="w-4 h-4" />
                       <span className="text-xs font-bold">Messages</span>
                     </div>
-                    <div className="text-lg font-black text-white">{eggStatus?.metrics?.messagesCount ?? 0}</div>
-                    <p className="text-[10px] text-neutral-400">5 pts per room message</p>
+                    <div className="text-lg font-black text-theme-primary">{eggStatus?.metrics?.messagesCount ?? 0}</div>
+                    <p className="text-[10px] text-theme-tertiary">5 pts per room message</p>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-[#161B26] border border-white/10 space-y-1">
+                  <div className="p-3.5 rounded-2xl bg-theme-surface border border-theme-divider space-y-1">
                     <div className="flex items-center gap-2 text-emerald-400">
                       <Users className="w-4 h-4" />
                       <span className="text-xs font-bold">Conversations</span>
                     </div>
-                    <div className="text-lg font-black text-white">{eggStatus?.metrics?.conversationsCount ?? 0}</div>
-                    <p className="text-[10px] text-neutral-400">25 pts per new member</p>
+                    <div className="text-lg font-black text-theme-primary">{eggStatus?.metrics?.conversationsCount ?? 0}</div>
+                    <p className="text-[10px] text-theme-tertiary">25 pts per new member</p>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-[#161B26] border border-white/10 space-y-1">
+                  <div className="p-3.5 rounded-2xl bg-theme-surface border border-theme-divider space-y-1">
                     <div className="flex items-center gap-2 text-amber-400">
                       <UserPlus className="w-4 h-4" />
                       <span className="text-xs font-bold">Room Invites</span>
                     </div>
-                    <div className="text-lg font-black text-white">{eggStatus?.metrics?.referralsCount ?? 0}</div>
-                    <p className="text-[10px] text-neutral-400">250 pts per invite</p>
+                    <div className="text-lg font-black text-theme-primary">{eggStatus?.metrics?.referralsCount ?? 0}</div>
+                    <p className="text-[10px] text-theme-tertiary">250 pts per invite</p>
                   </div>
                 </div>
               </div>
 
               {/* Rules & Transparency Notice */}
-              <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-neutral-300 space-y-1.5 leading-relaxed">
-                <div className="font-bold text-white flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>How LaLao Egg works</span>
-                </div>
-                <p className="text-[11px] text-neutral-400">
+              <div className="p-3.5 rounded-2xl bg-theme-surface-hover border border-theme-divider text-xs text-theme-secondary space-y-1.5 leading-relaxed">
+                <div className="font-bold text-theme-primary">How LaLao Egg works</div>
+                <p className="text-[11px] text-theme-tertiary">
                   Your Egg accumulates points across all eligible rooms (Global, Gaming, Tech, Music). Private messages and spam do not qualify. Reaching active participation thresholds unlocks full daily redemption eligibility up to ₦1,000/day.
                 </p>
               </div>
@@ -389,7 +387,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
           {activeTab === 'redeem' && (
             <form onSubmit={handleRedeem} className="space-y-4">
               {/* Category Selector: Airtime vs Data */}
-              <div className="grid grid-cols-2 gap-2 bg-[#161B26] p-1 rounded-2xl border border-white/10">
+              <div className="grid grid-cols-2 gap-2 bg-theme-surface p-1 rounded-2xl border border-theme-divider">
                 <button
                   type="button"
                   onClick={() => {
@@ -399,7 +397,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                   className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                     redemptionCategory === 'airtime'
                       ? 'bg-[#5E43F3] text-white shadow-md'
-                      : 'text-neutral-400 hover:text-white'
+                      : 'text-theme-secondary hover:text-theme-primary'
                   }`}
                 >
                   <Smartphone className="w-4 h-4" />
@@ -415,7 +413,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                   className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                     redemptionCategory === 'data'
                       ? 'bg-[#5E43F3] text-white shadow-md'
-                      : 'text-neutral-400 hover:text-white'
+                      : 'text-theme-secondary hover:text-theme-primary'
                   }`}
                 >
                   <Wifi className="w-4 h-4" />
@@ -425,7 +423,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
 
               {/* Network Selector */}
               <div>
-                <label className="block text-xs font-bold text-neutral-300 mb-2">
+                <label className="block text-xs font-bold text-theme-secondary mb-2">
                   Select Mobile Network
                 </label>
                 <div className="grid grid-cols-4 gap-2">
@@ -436,8 +434,8 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                       onClick={() => setSelectedNetwork(net.id)}
                       className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                         selectedNetwork === net.id
-                          ? 'bg-[#5E43F3]/20 border-cyan-400 text-white font-bold ring-1 ring-cyan-400/50'
-                          : 'bg-[#161B26] border-white/10 text-neutral-400 hover:border-white/20 hover:text-white'
+                          ? 'bg-[#5E43F3]/10 border-[#5E43F3] text-theme-primary font-bold ring-1 ring-[#5E43F3]/30'
+                          : 'bg-theme-surface border-theme-divider text-theme-secondary hover:border-[#5E43F3]/50 hover:text-theme-primary'
                       }`}
                     >
                       <span className="text-xs">{net.name}</span>
@@ -448,7 +446,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
 
               {/* Phone Number Input */}
               <div>
-                <label className="block text-xs font-bold text-neutral-300 mb-2">
+                <label className="block text-xs font-bold text-theme-secondary mb-2">
                   Recipient Phone Number
                 </label>
                 <input
@@ -456,14 +454,14 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
                   placeholder="e.g. 08012345678"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#161B26] border border-white/10 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all font-mono"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-theme-surface border border-theme-divider text-sm text-theme-primary placeholder:text-theme-tertiary focus:outline-none focus:border-[#5E43F3] focus:ring-1 focus:ring-[#5E43F3] transition-all font-mono"
                   required
                 />
               </div>
 
               {/* Plan Selection */}
               <div>
-                <label className="block text-xs font-bold text-neutral-300 mb-2">
+                <label className="block text-xs font-bold text-theme-secondary mb-2">
                   Choose {redemptionCategory === 'airtime' ? 'Airtime Amount' : 'Data Bundle'}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -479,19 +477,19 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                         disabled={!canAfford}
                         className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-[#5E43F3]/25 border-cyan-400 ring-1 ring-cyan-400/50'
+                            ? 'bg-[#5E43F3]/10 border-[#5E43F3] ring-1 ring-[#5E43F3]/30'
                             : canAfford
-                              ? 'bg-[#161B26] border-white/10 hover:border-white/25'
-                              : 'bg-[#161B26]/50 border-white/5 opacity-40 cursor-not-allowed'
+                              ? 'bg-theme-surface border-theme-divider hover:border-[#5E43F3]/50'
+                              : 'bg-theme-surface/50 border-theme-divider opacity-40 cursor-not-allowed'
                         }`}
                       >
-                        <div className="text-xs font-bold text-white">{p.label}</div>
+                        <div className="text-xs font-bold text-theme-primary">{p.label}</div>
                         <div className="flex items-center justify-between mt-1 text-[11px]">
-                          <span className="text-cyan-300 font-mono">
+                          <span className="text-[#5E43F3] font-mono">
                             {p.pointsCost.toLocaleString()} pts
                           </span>
                           {!canAfford && (
-                            <span className="text-[9px] text-neutral-500">Need more pts</span>
+                            <span className="text-[9px] text-theme-tertiary">Need more pts</span>
                           )}
                         </div>
                       </button>
@@ -501,17 +499,17 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
               </div>
 
               {/* Balance Summary Box */}
-              <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between text-xs">
+              <div className="p-3.5 rounded-2xl bg-theme-surface-hover border border-theme-divider flex items-center justify-between text-xs">
                 <div>
-                  <span className="text-neutral-400 block text-[10px]">Your Redeemable Balance</span>
-                  <span className="text-white font-bold text-sm">
+                  <span className="text-theme-secondary block text-[10px]">Your Redeemable Balance</span>
+                  <span className="text-theme-primary font-bold text-sm">
                     {points.toLocaleString()} pts (₦{nairaValue})
                   </span>
                 </div>
                 {currentPlan && (
                   <div className="text-right">
-                    <span className="text-neutral-400 block text-[10px]">Points After Redemption</span>
-                    <span className="text-cyan-300 font-bold font-mono">
+                    <span className="text-theme-secondary block text-[10px]">Points After Redemption</span>
+                    <span className="text-[#5E43F3] font-bold font-mono">
                       {Math.max(0, points - currentPlan.pointsCost).toLocaleString()} pts
                     </span>
                   </div>
@@ -522,7 +520,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
               <button
                 type="submit"
                 disabled={isSubmitting || !currentPlan || points < (currentPlan?.pointsCost ?? 0)}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#5E43F3] to-indigo-600 hover:from-indigo-600 hover:to-[#5E43F3] active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#5E43F3]/30 transition-all cursor-pointer"
+                className="w-full py-3 px-4 rounded-xl bg-[#5E43F3] hover:bg-[#4E34E0] active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#5E43F3]/30 transition-all cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
@@ -545,17 +543,17 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
               {/* Recent Redemptions */}
               {eggRedemptions && eggRedemptions.length > 0 && (
                 <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2 px-1">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-theme-secondary mb-2 px-1">
                     Redemption Requests
                   </h3>
                   <div className="space-y-2">
                     {eggRedemptions.map((red: any) => (
                       <div
                         key={red._id}
-                        className="p-3 rounded-2xl bg-[#161B26] border border-white/10 flex items-center justify-between"
+                        className="p-3 rounded-2xl bg-theme-surface border border-theme-divider flex items-center justify-between"
                       >
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-[#5E43F3]/20 flex items-center justify-center text-cyan-400">
+                          <div className="w-8 h-8 rounded-full bg-[#5E43F3]/10 flex items-center justify-center text-[#5E43F3]">
                             {red.category === 'airtime' ? (
                               <Smartphone className="w-4 h-4" />
                             ) : (
@@ -563,10 +561,10 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                             )}
                           </div>
                           <div>
-                            <h4 className="text-xs font-bold text-white">
+                            <h4 className="text-xs font-bold text-theme-primary">
                               {red.packagePlan || `₦${red.amountNaira} ${red.category}`}
                             </h4>
-                            <p className="text-[10px] text-neutral-400 font-mono">
+                            <p className="text-[10px] text-theme-tertiary font-mono">
                               {red.network} · {red.phoneNumber}
                             </p>
                           </div>
@@ -584,7 +582,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                           >
                             {red.status}
                           </span>
-                          <p className="text-[9px] text-neutral-500 mt-0.5">
+                          <p className="text-[9px] text-theme-tertiary mt-0.5">
                             {new Date(red.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </p>
                         </div>
@@ -596,14 +594,13 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
 
               {/* Points Ledger Transactions */}
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2 px-1">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-theme-secondary mb-2 px-1">
                   Points Activity History
                 </h3>
                 {(!eggTransactions || eggTransactions.length === 0) ? (
-                  <div className="p-8 text-center bg-[#161B26] rounded-2xl border border-white/10 space-y-2">
-                    <Sparkles className="w-8 h-8 text-neutral-500 mx-auto" />
-                    <p className="text-xs text-neutral-400">No egg transactions recorded yet.</p>
-                    <p className="text-[11px] text-neutral-500">
+                  <div className="p-8 text-center bg-theme-surface rounded-2xl border border-theme-divider space-y-2">
+                    <p className="text-xs text-theme-secondary">No egg transactions recorded yet.</p>
+                    <p className="text-[11px] text-theme-tertiary">
                       Send a message in any room or invite a friend to start earning!
                     </p>
                   </div>
@@ -614,7 +611,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                       return (
                         <div
                           key={tx._id}
-                          className="p-3 rounded-2xl bg-[#161B26] border border-white/10 flex items-center justify-between"
+                          className="p-3 rounded-2xl bg-theme-surface border border-theme-divider flex items-center justify-between"
                         >
                           <div className="flex items-center gap-2.5 min-w-0 pr-2">
                             <div
@@ -629,10 +626,10 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                               />
                             </div>
                             <div className="min-w-0">
-                              <h5 className="text-xs font-bold text-white truncate">
+                              <h5 className="text-xs font-bold text-theme-primary truncate">
                                 {tx.description}
                               </h5>
-                              <p className="text-[10px] text-neutral-400 font-mono">
+                              <p className="text-[10px] text-theme-tertiary font-mono">
                                 {new Date(tx.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}{' '}
                                 · {new Date(tx.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                               </p>
@@ -647,7 +644,7 @@ export const LalaoEggDashboardModal: React.FC<LalaoEggDashboardModalProps> = ({
                             >
                               {isCredit ? `+${tx.points}` : tx.points} pts
                             </span>
-                            <span className="block text-[9px] text-neutral-400">
+                            <span className="block text-[9px] text-theme-tertiary">
                               Bal: {tx.pointsAfter?.toLocaleString()}
                             </span>
                           </div>

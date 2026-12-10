@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { X, Calendar, MapPin, Check, MessageSquare, Clock } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../../hooks/useSupabaseBackend';
 import { useAuth } from '../../../context/AuthContext';
 import { useLalao } from '../../../context/LalaoContext';
+import { UserIdentity } from '../../common/UserIdentity';
 
 interface InspectionsDashboardProps {
   onClose: () => void;
@@ -12,8 +12,8 @@ interface InspectionsDashboardProps {
 export const InspectionsDashboard: React.FC<InspectionsDashboardProps> = ({ onClose }) => {
   const { user: currentUser } = useAuth();
   const { openChatWithUser } = useLalao();
-  const inspectionsData = useQuery(api.roomy.getMyInspections);
-  const updateStatus = useMutation(api.roomy.updateInspectionStatus);
+  const inspectionsData = useBackendQuery<any>(null, 'app-social', 'getMyInspections');
+  const updateStatus = useBackendMutation(null, 'app-social', 'updateInspectionStatus');
 
   const [activeTab, setActiveTab] = useState<'requested' | 'received'>('received');
 
@@ -47,7 +47,7 @@ export const InspectionsDashboard: React.FC<InspectionsDashboardProps> = ({ onCl
               <p className="text-xs text-theme-tertiary font-medium">
                 {isReceived ? 'Request from' : 'Request to'}
               </p>
-              <h5 className="font-bold text-theme-primary">{inspection.otherUser?.name}</h5>
+              <UserIdentity user={inspection.otherUser} className="font-bold text-theme-primary" badgeSize="xs" />
               <div className="flex items-center gap-1.5 text-xs text-theme-tertiary mt-1">
                 <Calendar className="w-3.5 h-3.5 text-[#5E43F3]" />
                 {new Date(inspection.proposedDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { transform } from 'esbuild';
 
-const chatSql = readFileSync(resolve('supabase/migrations/20261118000000_social_chat_conversations_rpc.sql'), 'utf8');
+const chatSql = readFileSync(resolve('supabase/migrations/20261118000000_social_chat_conversations_rpc.sql'), 'utf8').replace(/\r\n/g, '\n');
 assert.equal(chatSql.includes("current_setting('request.jwt.claims.sub'"), false, 'chat RPCs do not depend on the service client JWT claim');
 for (const signature of [
   'create_lalao_conversation(\n  p_caller_id text,',
@@ -21,7 +21,8 @@ for (const signature of [
 
 const source = readFileSync(resolve('supabase/functions/app-social/index.ts'), 'utf8')
   .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__socialChatTestAuth;')
-  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialChatTestTopicMatch;');
+  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialChatTestTopicMatch;')
+  .replace("import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl, sanitizeMediaUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };

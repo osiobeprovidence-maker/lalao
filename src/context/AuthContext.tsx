@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { User, onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import {
@@ -7,6 +7,13 @@ import {
   logoutPlaysole,
   PlaysoleSession,
 } from '../lib/playsoleAuth';
+import {
+  invokeSupabaseFunction,
+  isSupabaseNotificationsBackendEnabled,
+  SESSION_RESET_REQUIRED_EVENT,
+  setSupabaseAccessTokenProvider,
+} from '../lib/supabase';
+import { getTokenForSelectedIdentity } from '../lib/selectedIdentityToken';
 
 export interface UnifiedAuthUser {
   uid: string;
@@ -26,6 +33,8 @@ interface AuthContextType {
   isPlaysoleAuth: boolean;
   authError: string | null;
   fetchAccessToken: (args: { forceRefreshToken: boolean }) => Promise<string | null>;
+  selectFirebaseIdentity: () => Promise<void>;
+  clearRejectedSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -36,18 +45,23 @@ const AuthContext = createContext<AuthContextType>({
   isPlaysoleAuth: false,
   authError: null,
   fetchAccessToken: async () => null,
+  selectFirebaseIdentity: async () => {},
+  clearRejectedSession: async () => {},
   logout: async () => {},
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [playsoleSession, setPlaysoleSession] = useState<PlaysoleSession | null>(() => getPlaysoleSession());
+  const [playsoleAuthError, setPlaysoleAuthError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Sync Playsole session state on local storage / custom events
   useEffect(() => {
     const handlePlaysoleChange = () => {
-      setPlaysoleSession(getPlaysoleSession());
+      const nextSession = getPlaysoleSession();
+      setPlaysoleSession(nextSession);
+      if (nextSession) setPlaysoleAuthError(null);
     };
 
     window.addEventListener('playsole_auth_changed', handlePlaysoleChange);
@@ -73,59 +87,159 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, []);
 
-  // Determine active user (Playsole prioritized if active, otherwise Firebase)
-  const isPlaysole = !!playsoleSession;
-  const unifiedUser: User | UnifiedAuthUser | null = playsoleSession
-    ? {
+  // Once Playsole is selected, refresh failure keeps that identity selected
+  // until Playsole reauthentication or an explicit logout.
+  const playsoleSelected = !!playsoleSession || !!playsoleAuthError;
+  const unifiedUser: User | UnifiedAuthUser | null = playsoleSelected
+    ? (playsoleSession && !playsoleAuthError ? {
         uid: playsoleSession.user.sub,
         email: playsoleSession.user.email ?? null,
         displayName: playsoleSession.user.name ?? null,
         photoURL: playsoleSession.user.picture ?? null,
         provider: 'playsole',
         lastSignInProvider: 'playsole',
-        getIdToken: async () => refreshPlaysoleTokenIfNeeded(),
-      }
+        getIdToken: async () => {
+          try {
+            const token = await refreshPlaysoleTokenIfNeeded();
+            if (!token) setPlaysoleAuthError('Your Playsole session expired or could not be refreshed. Sign in with Playsole again.');
+            return token;
+          } catch {
+            setPlaysoleAuthError('Your Playsole session could not be refreshed. Sign in with Playsole again.');
+            return null;
+          }
+        },
+      } : null)
     : firebaseUser;
 
   const fetchAccessToken = useCallback(async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
-    // 1. If Playsole One session is active, prioritize Playsole OIDC token
-    if (playsoleSession) {
+    return getTokenForSelectedIdentity({
+      playsoleSelected,
+      getPlaysoleToken: async () => {
+        if (playsoleAuthError) return null;
+        try {
+          const token = await refreshPlaysoleTokenIfNeeded();
+          if (token) return token;
+          setPlaysoleAuthError('Your Playsole session expired or could not be refreshed. Sign in with Playsole again.');
+          return null;
+        } catch {
+          console.warn('Error fetching Playsole token. Reauthentication is required.');
+          setPlaysoleAuthError('Your Playsole session could not be refreshed. Sign in with Playsole again.');
+          return null;
+        }
+      },
+      getFirebaseToken: async () => {
+        if (!(firebaseUser ?? auth?.currentUser)) return null;
+        try {
+          const u = firebaseUser ?? auth?.currentUser;
+          return await u!.getIdToken(forceRefreshToken);
+        } catch (error) {
+          console.warn('Error fetching Firebase token:', error);
+          return null;
+        }
+      },
+    });
+  }, [playsoleSelected, playsoleAuthError, playsoleSession, firebaseUser]);
+
+  const fetchAccessTokenRef = useRef(fetchAccessToken);
+  fetchAccessTokenRef.current = fetchAccessToken;
+  const sessionResetInFlightRef = useRef(false);
+
+  // Register once on mount and read latest fetchAccessToken via ref so child useEffects
+  // (e.g. useCurrentUserQuery on fresh Google/Firebase sign-in) never observe a null provider.
+  useEffect(() => {
+    setSupabaseAccessTokenProvider(() => fetchAccessTokenRef.current({ forceRefreshToken: false }));
+    return () => setSupabaseAccessTokenProvider(null);
+  }, []);
+
+  // Handle server-initiated global session resets (HTTP 401 SESSION_RESET_REQUIRED).
+  // Clears persisted Firebase and Playsole sessions across desktop/mobile/PWA and
+  // redirects once to /login without causing redirect or refresh loops.
+  useEffect(() => {
+    const handleSessionReset = async () => {
+      if (sessionResetInFlightRef.current) return;
+      sessionResetInFlightRef.current = true;
       try {
-        const token = await refreshPlaysoleTokenIfNeeded();
-        if (token) return token;
-      } catch (error) {
-        console.warn('Error fetching Playsole token:', error);
+        try {
+          await logoutPlaysole();
+        } catch {
+          // Best-effort Playsole cleanup.
+        }
+        setPlaysoleSession(null);
+        setPlaysoleAuthError(null);
+
+        if (auth?.currentUser) {
+          try {
+            await signOut(auth);
+          } catch {
+            // Best-effort Firebase sign-out.
+          }
+          setFirebaseUser(null);
+        }
+
+        try {
+          sessionStorage.setItem('lalao_session_reset_notice', '1');
+        } catch {
+          // Ignore storage unavailability.
+        }
+
+        if (typeof window !== 'undefined') {
+          const path = window.location.pathname;
+          if (path !== '/login' && !path.startsWith('/auth/playsole/callback')) {
+            window.location.replace('/login');
+          }
+        }
+      } finally {
+        window.setTimeout(() => {
+          sessionResetInFlightRef.current = false;
+        }, 1000);
       }
+    };
+
+    window.addEventListener(SESSION_RESET_REQUIRED_EVENT, handleSessionReset);
+    return () => window.removeEventListener(SESSION_RESET_REQUIRED_EVENT, handleSessionReset);
+  }, []);
+
+  const selectFirebaseIdentity = useCallback(async () => {
+    if (playsoleSession || playsoleAuthError) await logoutPlaysole();
+    setPlaysoleSession(null);
+    setPlaysoleAuthError(null);
+  }, [playsoleSession, playsoleAuthError]);
+
+  /**
+   * Reconcile only the currently selected client session when the backend
+   * definitively rejects it with HTTP 401 (stale/expired/invalid token).
+   */
+  const clearRejectedSession = useCallback(async () => {
+    if (playsoleSelected) {
+      try {
+        await logoutPlaysole();
+      } catch (e) {
+        console.warn('[AuthContext] Failed to clear rejected Playsole session:', e);
+      }
+      setPlaysoleSession(null);
+      setPlaysoleAuthError(null);
+      return;
     }
 
-    // 2. Fallback to Firebase user if active
-    if (firebaseUser ?? auth?.currentUser) {
+    if (firebaseUser && auth) {
       try {
-        const u = firebaseUser ?? auth?.currentUser;
-        return await u!.getIdToken(forceRefreshToken);
-      } catch (error) {
-        console.warn('Error fetching Firebase token:', error);
+        await signOut(auth);
+      } catch (e) {
+        console.warn('[AuthContext] Failed to sign out rejected Firebase session:', e);
       }
+      setFirebaseUser(null);
     }
-
-    return null;
-  }, [playsoleSession, firebaseUser]);
+  }, [playsoleSelected, firebaseUser]);
 
   const logout = useCallback(async () => {
     try {
       const { getCurrentWebPushSubscription } = await import('../lib/push');
       const sub = await getCurrentWebPushSubscription();
-      if (sub) {
-        const convexUrl = import.meta.env.VITE_CONVEX_URL;
-        if (convexUrl) {
-          // Direct fetch to Convex HTTP mutation or client action
-          const { ConvexHttpClient } = await import('convex/browser');
-          const { api } = await import('../../convex/_generated/api');
-          const client = new ConvexHttpClient(convexUrl);
-          await client.mutation(api.push.deactivateWebPushSubscription, {
-            endpoint: sub.endpoint,
-          });
-        }
+      if (sub && isSupabaseNotificationsBackendEnabled() && (firebaseUser || playsoleSession)) {
+        await invokeSupabaseFunction<boolean>('app-social', {
+          operation: 'deactivateWebPushSubscription',
+          payload: { endpoint: sub.endpoint },
+        });
       }
     } catch (e) {
       console.warn('[AuthContext] Failed to deactivate push subscription on logout:', e);
@@ -142,6 +256,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await logoutPlaysole();
       setPlaysoleSession(null);
+      setPlaysoleAuthError(null);
     } catch (e) {
       console.warn('Playsole logout error:', e);
     }
@@ -152,17 +267,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (e) {
       console.warn('[AuthContext] OneSignal logout error:', e);
     }
-  }, [firebaseUser]);
+  }, [firebaseUser, playsoleSession]);
 
   const contextValue = useMemo(() => ({
     user: unifiedUser,
     isLoading,
     isAuthenticated: !!unifiedUser,
-    isPlaysoleAuth: isPlaysole,
-    authError: null,
+    isPlaysoleAuth: playsoleSelected,
+    authError: playsoleAuthError,
     fetchAccessToken,
+    selectFirebaseIdentity,
+    clearRejectedSession,
     logout,
-  }), [unifiedUser, isLoading, isPlaysole, fetchAccessToken, logout]);
+  }), [unifiedUser, isLoading, playsoleSelected, playsoleAuthError, fetchAccessToken, selectFirebaseIdentity, clearRejectedSession, logout]);
 
   return (
     <AuthContext.Provider value={contextValue}>

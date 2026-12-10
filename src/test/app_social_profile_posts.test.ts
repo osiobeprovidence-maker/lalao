@@ -6,7 +6,8 @@ import { transform } from 'esbuild';
 
 const source = readFileSync(resolve('supabase/functions/app-social/index.ts'), 'utf8')
   .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__profilePostsTestAuth;')
-  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__profilePostsTestTopicMatch;');
+  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__profilePostsTestTopicMatch;')
+  .replace("import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl, sanitizeMediaUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
@@ -91,6 +92,8 @@ const admin = {
         let rows: Record<string, any>[] = table === 'posts' ? (posts as Record<string, any>[]).filter((post) =>
           [...equals.entries()].every(([key, value]) => post[key] === value)
           && [...notEquals.entries()].every(([key, value]) => post[key] !== value),
+        ) : table === 'users' ? (users as Record<string, any>[]).filter((user) =>
+          [...equals.entries()].every(([key, value]) => user[key] === value),
         ) : [];
         for (const expression of ors) {
           if (expression.startsWith('audience.')) {

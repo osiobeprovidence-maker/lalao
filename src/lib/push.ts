@@ -1,5 +1,5 @@
 const VAPID_KEY =
-  (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined) ||
+  ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_VAPID_PUBLIC_KEY) ||
   undefined;
 
 export const WEB_PUSH_ENABLED = Boolean(VAPID_KEY);

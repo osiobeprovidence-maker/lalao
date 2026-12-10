@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { 
   Search, 
   UserCheck, 
@@ -15,6 +14,7 @@ import {
   X,
   ShieldAlert
 } from 'lucide-react';
+import { UserIdentity } from '../../components/common/UserIdentity';
 
 const ROLE_COLORS: Record<string, string> = {
   super_admin: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800',
@@ -38,18 +38,18 @@ export const AdminUsers: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmationInput, setConfirmationInput] = useState('');
 
-  const users = useQuery(api.admin.listUsers, {
+  const users = useBackendQuery<any[]>(null, 'app-user', 'listUsers', {
     search: search || undefined,
     role: roleFilter || undefined,
     isTestAccount: testAccountFilter === 'test_only' ? true : testAccountFilter === 'genuine_only' ? false : undefined,
     limit: 200,
   });
 
-  const changeRole = useMutation(api.admin.changeUserRole);
-  const suspend = useMutation(api.admin.suspendUser);
-  const restore = useMutation(api.admin.restoreUser);
-  const setTestAccountStatus = useMutation(api.admin.setTestAccountStatus);
-  const deleteTestAccounts = useMutation(api.admin.deleteTestAccounts);
+  const changeRole = useBackendMutation(null, 'app-user', 'changeUserRole');
+  const suspend = useBackendMutation(null, 'app-user', 'suspendUser');
+  const restore = useBackendMutation(null, 'app-user', 'restoreUser');
+  const setTestAccountStatus = useBackendMutation(null, 'app-user', 'setTestAccountStatus');
+  const deleteTestAccounts = useBackendMutation(null, 'app-user', 'deleteTestAccounts');
 
   // Queries impact of selected accounts when modal opens
   const isModalOpen = modalMode === 'single_delete' || modalMode === 'bulk_delete' || modalMode === 'dry_run';
@@ -57,9 +57,11 @@ export const AdminUsers: React.FC = () => {
     ? (modalMode === 'single_delete' && targetUserForDelete ? [targetUserForDelete._id] : selectedUserIds)
     : [];
 
-  const impactData = useQuery(
-    api.admin.getTestAccountImpact,
-    isModalOpen && targetIdsForImpact.length > 0 ? { userIds: targetIdsForImpact as any } : 'skip'
+  const impactData = useBackendQuery<any>(
+    null,
+    'app-user',
+    'getTestAccountImpact',
+    isModalOpen && targetIdsForImpact.length > 0 ? { userIds: targetIdsForImpact } : 'skip'
   );
 
   const handleToggleSelectAll = () => {
@@ -587,7 +589,12 @@ export const AdminUsers: React.FC = () => {
                       {impactData.map((summary: any) => (
                         <div key={summary.userId} className="p-3 rounded-xl border border-theme-divider bg-theme-base/60 text-xs space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-theme-primary">{summary.name} (@{summary.username})</span>
+                            <UserIdentity
+                              user={summary}
+                              className="font-bold text-theme-primary"
+                              badgeSize="xs"
+                            />
+                            <span className="text-theme-tertiary">@{summary.username}</span>
                             <span className="font-mono text-[10px] text-theme-tertiary">{summary.userId}</span>
                           </div>
                           <div className="grid grid-cols-3 gap-2 text-[11px] text-theme-secondary pt-1 border-t border-theme-divider/50">

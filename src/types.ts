@@ -184,6 +184,9 @@ export interface SoundCreator {
   username: string;
   avatar?: string;
   isVerified?: boolean;
+  verificationTier?: VerificationTier;
+  verificationStatus?: SubscriptionStatus;
+  verificationExpiresAt?: number;
 }
 
 export interface SoundItem {
@@ -594,6 +597,10 @@ export interface CycleViewer {
   name: string;
   avatar: string;
   viewedAt: string;
+  isVerified?: boolean;
+  verificationTier?: VerificationTier;
+  verificationStatus?: SubscriptionStatus;
+  verificationExpiresAt?: number;
 }
 
 export interface CycleStoryReply {
@@ -639,6 +646,10 @@ export interface CycleMessage {
   senderId: string;
   senderName: string;
   senderAvatar: string;
+  senderIsVerified?: boolean;
+  senderVerificationTier?: VerificationTier;
+  senderVerificationStatus?: SubscriptionStatus;
+  senderVerificationExpiresAt?: number;
   text: string;
   timestamp: string;
   isMine: boolean;
@@ -674,9 +685,11 @@ export interface DirectMessage {
   senderUsername?: string;
   senderIsVerified?: boolean;
   senderVerificationTier?: VerificationTier;
+  senderVerificationExpiresAt?: number;
   text: string;
   timestamp: string;
   createdAt?: number;
+  expiresAt?: number;
   isMine: boolean;
   isSticker?: boolean;
   stickerId?: string;

@@ -13,10 +13,12 @@ import {
   Flame,
   History,
   MessagesSquare,
+  Briefcase,
 } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { usePWA } from '../../hooks/usePWA';
 import { AppIcon } from '../common/AppIcon';
+import { api } from '../../../convex/_generated/api';
 
 interface MobileDrawerProps {
   isOpen: boolean;
@@ -30,6 +32,8 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
     setIsWalletModalOpen,
     setIsShoppingHistoryOpen,
     setActiveTab,
+    activeTab,
+    isCreatorPremiumActive,
   } = useLalao();
   const { isInstalled, setIsInstallModalOpen } = usePWA();
 
@@ -50,7 +54,6 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
     { id: 'following', label: 'Following', icon: Users },
     { id: 'saved', label: 'Saved', icon: Bookmark },
     { id: 'liked', label: 'Liked', icon: Heart },
-    { id: 'rooms', label: 'Live Rooms', icon: MessagesSquare },
     { id: 'recent-searches', label: 'Recent Searches', icon: History },
   ] as const;
 
@@ -133,6 +136,33 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
               ))}
             </div>
           </div>
+
+          {isCreatorPremiumActive && (
+            <div>
+              <div className="px-2 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-theme-tertiary">
+                Creators
+              </div>
+              <div className="rounded-2xl border border-theme-divider/80 bg-theme-surface/80 p-2 shadow-sm">
+                <button
+                  type="button"
+                  id="btn-mobile-creators-hub"
+                  onClick={() => {
+                    setActiveTab('creator-hub');
+                    onClose();
+                  }}
+                  aria-current={activeTab === 'creator-hub' ? 'page' : undefined}
+                  className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+                    activeTab === 'creator-hub'
+                      ? 'bg-theme-surface-active font-semibold text-theme-primary'
+                      : 'text-theme-secondary hover:bg-theme-base'
+                  }`}
+                >
+                  <Briefcase className="h-4 w-4 shrink-0" />
+                  <span className="text-sm font-medium">Creators Hub</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           <div>
             <div className="px-2 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-theme-tertiary">

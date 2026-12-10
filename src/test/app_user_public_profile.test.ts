@@ -121,6 +121,8 @@ const admin = {
         query.value = value;
         return query;
       },
+      order() { return query; },
+      limit() { return query; },
       async maybeSingle() {
         queryCalls.push({
           table,
@@ -134,8 +136,18 @@ const admin = {
         };
       },
       update() { return query; },
-      then(resolve: (result: { error: null }) => unknown, reject: (reason: unknown) => unknown) {
-        return Promise.resolve({ error: null }).then(resolve, reject);
+      then(resolve: (result: { data: unknown[]; error: { message: string } | null }) => unknown, reject: (reason: unknown) => unknown) {
+        if (table === 'users' && query.selected) {
+          queryCalls.push({
+            table,
+            selected: query.selected,
+            column: query.column,
+            value: query.value,
+          });
+          const rows = profileRow?.username === query.value ? [profileRow] : [];
+          return Promise.resolve({ data: rows, error: profileQueryError }).then(resolve, reject);
+        }
+        return Promise.resolve({ data: [], error: null }).then(resolve, reject);
       },
     };
     return query;

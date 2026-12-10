@@ -1,5 +1,12 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { resolveCurrentUser, type CurrentUserRepository } from './currentUser.ts';
+import { isUnmappedProvisioningAllowed } from './playsoleLoginResolution.ts';
+import {
+  getRuntimeSessionResetPolicy,
+  isPrincipalSessionResetRequired,
+  SESSION_RESET_ERROR_CODE,
+  SESSION_RESET_ERROR_MESSAGE,
+} from './sessionResetPolicy.ts';
 import { verifyLalaoJwt, type VerifiedLalaoPrincipal } from './verifyLalaoJwt.ts';
 
 type AdminClient = ReturnType<typeof createClient>;
@@ -64,6 +71,20 @@ export function withLalaoAuth(
     try { principal = await verifyLalaoJwt(token); }
     catch { return unauthorized(); }
 
+    const sessionPolicy = getRuntimeSessionResetPolicy();
+    if (isPrincipalSessionResetRequired(principal, sessionPolicy)) {
+      return responseWithCors(
+        Response.json(
+          {
+            error: SESSION_RESET_ERROR_MESSAGE,
+            code: SESSION_RESET_ERROR_CODE,
+            sessionGeneration: sessionPolicy.sessionGeneration,
+          },
+          { status: 401 },
+        ),
+      );
+    }
+
     // Privileged database capability is created only after cryptographic verification.
     let admin: AdminClient;
     try { admin = createServiceClient(); }
@@ -94,10 +115,10 @@ export function withLalaoAuth(
         ? identity.body : null;
       if (!currentUser) {
         const operation = await requestedOperation(request);
-        const mayProvisionVerifiedIdentity = options.allowUnmappedProvisioning === true
-          && operation === 'createUserRecord' && (
-          principal.provider === 'firebase'
-          || (principal.provider === 'playsole' && (!principal.email || principal.emailVerified))
+        const mayProvisionVerifiedIdentity = isUnmappedProvisioningAllowed(
+          options.allowUnmappedProvisioning,
+          operation,
+          principal,
         );
         if (!mayProvisionVerifiedIdentity) {
           return responseWithCors(Response.json({ error: 'Lalao profile not found.' }, { status: 404 }));

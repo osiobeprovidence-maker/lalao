@@ -26,14 +26,17 @@ import {
   UserPlus,
   TrendingUp,
   Calendar,
+  Gift,
 } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
 import { Badge } from '../common/Badge';
-import { VerificationBadge } from '../common/VerificationBadge';
-import { getPublicIdentityLabel } from '../common/UserIdentity';
+import { UserIdentity } from '../common/UserIdentity';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { useUserByUsernameQuery } from '../../hooks/useUserByUsernameQuery';
+import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
+import { isSupabaseProfileReadsBackendEnabled } from '../../lib/supabase';
 import { PostItem } from '../feed/PostItem';
 import { Post, Rally } from '../../types';
 
@@ -69,19 +72,35 @@ export const UserProfileModal: React.FC = () => {
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [lightboxMedia, setLightboxMedia] = useState<{ url: string; alt?: string } | null>(null);
   const [isMuted, setIsMuted] = useState(false);
+  const [isGiftingPremium, setIsGiftingPremium] = useState(false);
   const profileScrollRef = useRef<HTMLDivElement>(null);
+  const appScrollPositionRef = useRef<{ top: number; windowTop: number } | null>(null);
   const isProfileOpen = Boolean(activeUserProfile);
+  const giftQuota = useBackendQuery<any>(null, 'app-user', 'getMyCreatorGiftQuota', isProfileOpen ? {} : 'skip');
+  const giftCreatorPremiumMonth = useBackendMutation(null, 'app-user', 'giftCreatorPremiumMonth');
 
-  // Only query relationship if the ID looks like a real Convex ID (no hyphens, usually ~32 chars)
-  const isValidConvexId = activeUserProfile?.id && !activeUserProfile.id.includes('-');
+  // Support both legacy Convex IDs and Supabase UUID-prefixed IDs
+  const isValidConvexId = Boolean(activeUserProfile?.id && !activeUserProfile.id.startsWith('mock_'));
 
-  const liveRelationship = useQuery(
+  const { data: liveRelationship, error: relationshipError } = useSocialBackendQuery<{
+    isFollowing: boolean;
+    followsMe: boolean;
+    isFriend: boolean;
+    relationship: 'none' | 'following' | 'follower' | 'friends';
+  }>(
     api.social.getRelationship,
-    activeUserProfile && isValidConvexId ? { targetUserId: activeUserProfile.id as any } : "skip"
+    'getRelationship',
+    activeUserProfile && isValidConvexId ? { targetUserId: activeUserProfile.id } : 'skip',
+    0,
+    isSupabaseProfileReadsBackendEnabled(),
   );
 
   const displayedRelationship = liveRelationship?.relationship || activeUserProfile?.relationship || 'none';
   const isFollowing = liveRelationship?.isFollowing ?? activeUserProfile?.isFollowing ?? false;
+
+  useEffect(() => {
+    if (relationshipError) triggerShareToast('Could not refresh this relationship');
+  }, [relationshipError, triggerShareToast]);
 
   useEffect(() => {
     if (!isProfileOpen) return;
@@ -90,6 +109,7 @@ export const UserProfileModal: React.FC = () => {
     const root = document.documentElement;
     const body = document.body;
     const previousScrollY = window.scrollY;
+    const previousAppScrollTop = appScroller?.scrollTop ?? 0;
     const previousAppOverflowY = appScroller?.style.overflowY;
     const previousRootOverflow = root.style.overflow;
     const previousBodyOverflow = body.style.overflow;
@@ -100,6 +120,7 @@ export const UserProfileModal: React.FC = () => {
     const previousBodyWidth = body.style.width;
 
     if (appScroller) appScroller.style.overflowY = 'hidden';
+    appScrollPositionRef.current = { top: previousAppScrollTop, windowTop: previousScrollY };
     root.style.overflow = 'hidden';
     body.style.overflow = 'hidden';
     body.style.position = 'fixed';
@@ -117,7 +138,12 @@ export const UserProfileModal: React.FC = () => {
       body.style.left = previousBodyLeft;
       body.style.right = previousBodyRight;
       body.style.width = previousBodyWidth;
-      window.scrollTo({ top: previousScrollY, behavior: 'instant' });
+      if (appScroller) {
+        appScroller.scrollTo({ top: appScrollPositionRef.current?.top ?? previousAppScrollTop, behavior: 'instant' });
+      } else {
+        window.scrollTo({ top: appScrollPositionRef.current?.windowTop ?? previousScrollY, behavior: 'instant' });
+      }
+      appScrollPositionRef.current = null;
     };
   }, [isProfileOpen]);
 
@@ -128,18 +154,27 @@ export const UserProfileModal: React.FC = () => {
   const isOwnProfile = activeUserProfile?.id === currentUser.id;
 
   // Live query for the latest target user profile to resolve verification status in real-time
-  const liveUser = useQuery(
-    api.users.getUserByUsername,
-    activeUserProfile?.username ? { username: activeUserProfile.username } : "skip"
-  );
+  const normalizedLookupUsername = activeUserProfile?.username
+    ? activeUserProfile.username.replace(/^@/, '').trim()
+    : undefined;
+  const { data: liveUser, error: liveUserError } = useUserByUsernameQuery(normalizedLookupUsername);
 
   const effectiveProfile = useMemo(() => {
     if (!activeUserProfile) return null;
     if (isOwnProfile) return currentUser;
-    if (!liveUser) return activeUserProfile;
+    if (!liveUser || liveUserError) {
+      return {
+        ...activeUserProfile,
+        isVerified: Boolean(activeUserProfile.isVerified),
+        verificationTier: (activeUserProfile.verificationTier ?? 'none') as any,
+        verificationStatus: 'inactive' as const,
+        verificationExpiresAt: undefined,
+      };
+    }
     return {
       ...activeUserProfile,
       ...liveUser,
+      dateOfBirth: liveUser.birthDateVisibility === 'public' ? liveUser.dateOfBirth : undefined,
       id: activeUserProfile.id || (liveUser as any)._id,
       isVerified: (liveUser as any).isVerified ?? activeUserProfile.isVerified,
       verificationTier: (liveUser as any).verificationTier ?? activeUserProfile.verificationTier,
@@ -157,14 +192,23 @@ export const UserProfileModal: React.FC = () => {
   const hasActiveCycle = Boolean(userCycle && userCycle.items && userCycle.items.length > 0);
 
   // User's posts — fetched directly by author id & username, not from the feed window
-  const userPostsQuery = useQuery(
-    api.social.listUserPosts,
-    activeUserProfile && isValidConvexId
+  const profileQueryArgs = useMemo(
+    () => activeUserProfile && isValidConvexId
       ? { userId: activeUserProfile.id, username: activeUserProfile.username }
-      : "skip"
+      : 'skip',
+    [activeUserProfile?.id, activeUserProfile?.username, isValidConvexId],
   );
-  const backendUserPosts = (userPostsQuery as Post[]) ?? [];
-  const isPostsLoading = userPostsQuery === undefined;
+  const backendPostsData = useBackendQuery<Post[]>(
+    api.social.listUserPostsPage,
+    'app-social',
+    'listProfilePosts',
+    profileQueryArgs === 'skip' ? 'skip' : { userId: activeUserProfile?.id },
+  );
+  const backendUserPosts = backendPostsData ?? [];
+  const isPostsLoading = profileQueryArgs !== 'skip' && backendPostsData === undefined;
+  const canLoadMorePosts = false;
+  const isLoadingMorePosts = false;
+  const userPostsQuery = { loadMore: (_n?: number) => {} };
 
   // Merge backend posts with any local posts authored by activeUserProfile
   const userPosts: Post[] = useMemo(() => {
@@ -179,10 +223,12 @@ export const UserProfileModal: React.FC = () => {
     return [...localPosts, ...backendUserPosts];
   }, [backendUserPosts, posts, activeUserProfile]);
 
-  // User's total cumulative likes across all posts & comments (live real-time subscription)
-  const userLikesQuery = useQuery(
+  // User's total cumulative likes across all posts & comments
+  const userLikesQuery = useBackendQuery<{ totalLikes: number }>(
     (api.users as any).getUserTotalLikes,
-    activeUserProfile && isValidConvexId ? { userId: activeUserProfile.id, username: activeUserProfile.username } : "skip"
+    'app-user',
+    'getUserTotalLikes',
+    activeUserProfile && isValidConvexId ? { userId: activeUserProfile.id } : 'skip'
   );
   const totalLikes = userLikesQuery?.totalLikes ?? 0;
 
@@ -192,12 +238,26 @@ export const UserProfileModal: React.FC = () => {
     return userPosts.filter((p) => Boolean(p.mediaUrl));
   }, [userPosts]);
 
-  // User's replies across posts
-  const userReplies = useMemo(() => {
+  const backendRepliesData = useBackendQuery<any[]>(
+    api.social.listUserRepliesPage,
+    'app-social',
+    'listUserReplies',
+    profileQueryArgs === 'skip' ? 'skip' : { userId: activeUserProfile?.id },
+  );
+  const userRepliesQuery = { status: 'Exhausted' as string, loadMore: (_n?: number) => {} };
+  const backendUserReplies = (backendRepliesData ?? []) as Array<{
+    id: string;
+    post: Pick<Post, 'id' | 'text' | 'author'>;
+    text: string;
+    createdAt: string;
+    likesCount: number;
+    isLiked?: boolean;
+  }>;
+  const localUserReplies = useMemo(() => {
     if (!activeUserProfile) return [];
     const repliesList: Array<{
       id: string;
-      post: Post;
+      post: Pick<Post, 'id' | 'text' | 'author'>;
       text: string;
       createdAt: string;
       likesCount: number;
@@ -234,8 +294,22 @@ export const UserProfileModal: React.FC = () => {
     return repliesList;
   }, [posts, activeUserProfile]);
 
-  // User's rallies (created or joined)
-  const userRallies = useMemo(() => {
+  const userReplies = useMemo(() => {
+    const replies = new Map<string, (typeof localUserReplies)[number]>();
+    for (const reply of localUserReplies) replies.set(reply.id, reply);
+    for (const reply of backendUserReplies) replies.set(reply.id, reply);
+    return [...replies.values()];
+  }, [backendUserReplies, localUserReplies]);
+
+  const backendRalliesData = useBackendQuery<Rally[]>(
+    api.social.listUserCreatedRalliesPage,
+    'app-social',
+    'listUserRallies',
+    profileQueryArgs === 'skip' ? 'skip' : { userId: activeUserProfile?.id },
+  );
+  const createdRalliesQuery = { results: backendRalliesData ?? [], status: 'Exhausted' as string, loadMore: (_n?: number) => {} };
+  const joinedRalliesQuery = { results: [] as Rally[], status: 'Exhausted' as string, loadMore: (_n?: number) => {} };
+  const localUserRallies = useMemo(() => {
     if (!activeUserProfile) return [];
     return rallies.filter(
       (r) =>
@@ -244,6 +318,13 @@ export const UserProfileModal: React.FC = () => {
         r.interestedUsers?.some((u) => u.id === activeUserProfile.id || u.username === activeUserProfile.username)
     );
   }, [rallies, activeUserProfile]);
+  const userRallies = useMemo(() => {
+    const byId = new Map<string, Rally>();
+    for (const rally of localUserRallies) byId.set(rally.id, rally);
+    for (const rally of createdRalliesQuery.results as Rally[]) byId.set(rally.id, rally);
+    for (const rally of joinedRalliesQuery.results as Rally[]) byId.set(rally.id, rally);
+    return [...byId.values()];
+  }, [createdRalliesQuery.results, joinedRalliesQuery.results, localUserRallies]);
 
   // Filtered lists if search is active
   const filteredPosts = useMemo(() => {
@@ -474,15 +555,10 @@ export const UserProfileModal: React.FC = () => {
                 {/* 1. Public identity label (Name OR Username) and verification badge */}
                 <div>
                   <h2 className="text-xl font-bold text-theme-primary leading-tight flex items-center gap-2 flex-wrap">
-                    {getPublicIdentityLabel(effectiveProfile || activeUserProfile)}
-                    <VerificationBadge
+                    <UserIdentity
                       user={effectiveProfile || activeUserProfile}
-                      tier={
-                        isOwnProfile && subscription.status === 'active' && subscription.tier !== 'none'
-                          ? subscription.tier
-                          : (effectiveProfile?.verificationTier || activeUserProfile?.verificationTier)
-                      }
-                      size="sm"
+                      className="text-xl font-bold leading-tight"
+                      badgeSize="sm"
                     />
                     {(effectiveProfile?.badge || activeUserProfile.badge) && (
                       <Badge type={(effectiveProfile?.badge || activeUserProfile.badge)!} />
@@ -514,22 +590,22 @@ export const UserProfileModal: React.FC = () => {
                 })()}
 
                 {/* Birthday / Age if visible */}
-                {activeUserProfile.dateOfBirth && activeUserProfile.birthDateVisibility && activeUserProfile.birthDateVisibility !== 'private' && (() => {
+                {effectiveProfile?.birthDateVisibility === 'age_only' && typeof (effectiveProfile as any).age === 'number' ? (
+                  <div className="flex items-center gap-1.5 text-xs text-theme-secondary font-medium">
+                    <Calendar className="w-3.5 h-3.5 text-[#5E43F3] shrink-0" />
+                    <span>{(effectiveProfile as any).age} years old</span>
+                  </div>
+                ) : effectiveProfile?.dateOfBirth && effectiveProfile.birthDateVisibility === 'public' ? (() => {
                   try {
-                    const birth = new Date(activeUserProfile.dateOfBirth);
+                    const birth = new Date(effectiveProfile.dateOfBirth);
                     const now = new Date();
                     let age = now.getFullYear() - birth.getFullYear();
                     const m = now.getMonth() - birth.getMonth();
                     if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
 
-                    let label = '';
-                    if (activeUserProfile.birthDateVisibility === 'public') {
-                      const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-                      label = `Born ${months[birth.getMonth()]} ${birth.getDate()}`;
-                      if (!isNaN(age) && age >= 0) label += ` (${age} yrs)`;
-                    } else if (activeUserProfile.birthDateVisibility === 'age_only') {
-                      label = !isNaN(age) && age >= 0 ? `${age} years old` : '';
-                    }
+                    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+                    let label = `Born ${months[birth.getMonth()]} ${birth.getDate()}`;
+                    if (!isNaN(age) && age >= 0) label += ` (${age} yrs)`;
 
                     return label ? (
                       <div className="flex items-center gap-1.5 text-xs text-theme-secondary font-medium">
@@ -540,7 +616,7 @@ export const UserProfileModal: React.FC = () => {
                   } catch {
                     return null;
                   }
-                })()}
+                })() : null}
 
                 {/* 5. Connected community information (On one line with graceful mobile wrap/truncation) */}
                 <div className="flex items-center gap-1.5 text-xs text-theme-tertiary min-w-0">
@@ -709,6 +785,59 @@ export const UserProfileModal: React.FC = () => {
                 </>
               )}
             </div>
+
+            {!isOwnProfile && isValidConvexId && giftQuota && (
+              (() => {
+                const alreadyGifted = giftQuota.giftedUserIds?.includes(String(activeUserProfile.id));
+                const alreadyCreator =
+                  activeUserProfile.verificationTier === 'creator' &&
+                  activeUserProfile.verificationStatus === 'active';
+                if (alreadyCreator && !alreadyGifted) return null;
+                const remaining = Number(giftQuota.remainingGifts ?? 0);
+                const maxGifts = Number(giftQuota.maxGifts ?? 3);
+                return (
+                  <button
+                    id="btn-gift-creator-premium"
+                    type="button"
+                    disabled={alreadyGifted || remaining <= 0 || isGiftingPremium}
+                    onClick={async () => {
+                      if (isGiftingPremium) return;
+                      setIsGiftingPremium(true);
+                      try {
+                        const res = await giftCreatorPremiumMonth({
+                          recipientUserId: activeUserProfile.id as any,
+                        });
+                        triggerShareToast(
+                          `Gifted 1 free month of Creator Premium! (${res?.remainingGifts ?? Math.max(0, remaining - 1)}/${maxGifts} left)`
+                        );
+                      } catch (err: any) {
+                        triggerShareToast(err?.message || 'Could not send Creator Premium gift');
+                      } finally {
+                        setIsGiftingPremium(false);
+                      }
+                    }}
+                    className={`w-full py-2 px-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                      alreadyGifted
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 cursor-default'
+                        : remaining > 0
+                          ? 'border-[#5E43F3]/35 bg-[#5E43F3]/10 text-[#5E43F3] hover:bg-[#5E43F3] hover:text-white cursor-pointer'
+                          : 'border-theme-divider bg-theme-surface text-theme-tertiary cursor-not-allowed'
+                    }`}
+                  >
+                    <Gift className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {alreadyGifted
+                        ? '1 Month Creator Premium Gifted ✓'
+                        : isGiftingPremium
+                          ? 'Sending free gift...'
+                          : remaining > 0
+                            ? `Gift 1 Month Creator Premium · Free (${remaining}/${maxGifts} left)`
+                            : `All ${maxGifts} Free Creator Premium Gifts Used`}
+                    </span>
+                  </button>
+                );
+              })()
+            )}
           </div>
 
           {/* Navigation Tabs (Posts, Replies, Media, Rallies & Cycles) */}
@@ -782,13 +911,27 @@ export const UserProfileModal: React.FC = () => {
                     </p>
                   </div>
                 )}
+                {canLoadMorePosts && (
+                  <button
+                    type="button"
+                    onClick={() => userPostsQuery.loadMore(20)}
+                    className="w-full border-t border-theme-divider-light py-3 text-xs font-bold text-[#5E43F3]"
+                  >
+                    Load older posts
+                  </button>
+                )}
+                {isLoadingMorePosts && <p className="py-3 text-center text-xs text-theme-tertiary">Loading posts…</p>}
               </div>
             )}
 
             {/* 2. REPLIES TAB */}
             {activeTab === 'replies' && (
               <div>
-                {filteredReplies.length > 0 ? (
+                {userRepliesQuery.status === 'LoadingFirstPage' ? (
+                  <div className="flex justify-center p-10">
+                    <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-[#5E43F3]" />
+                  </div>
+                ) : filteredReplies.length > 0 ? (
                   <div className="divide-y divide-neutral-100">
                     {filteredReplies.map((reply) => (
                       <div
@@ -854,6 +997,16 @@ export const UserProfileModal: React.FC = () => {
                     </p>
                   </div>
                 )}
+                {userRepliesQuery.status === 'CanLoadMore' && (
+                  <button
+                    type="button"
+                    onClick={() => userRepliesQuery.loadMore(20)}
+                    className="w-full border-t border-theme-divider-light py-3 text-xs font-bold text-[#5E43F3]"
+                  >
+                    Load more replies
+                  </button>
+                )}
+                {userRepliesQuery.status === 'LoadingMore' && <p className="py-3 text-center text-xs text-theme-tertiary">Loading replies…</p>}
               </div>
             )}
 
@@ -900,6 +1053,16 @@ export const UserProfileModal: React.FC = () => {
                     </p>
                   </div>
                 )}
+                {canLoadMorePosts && (
+                  <button
+                    type="button"
+                    onClick={() => userPostsQuery.loadMore(20)}
+                    className="w-full border-t border-theme-divider-light py-3 text-xs font-bold text-[#5E43F3]"
+                  >
+                    Load more media
+                  </button>
+                )}
+                {isLoadingMorePosts && <p className="py-3 text-center text-xs text-theme-tertiary">Loading media…</p>}
               </div>
             )}
 
@@ -1012,6 +1175,21 @@ export const UserProfileModal: React.FC = () => {
                         Local meetups, sports rallies, and causes will be listed here.
                       </p>
                     </div>
+                  )}
+                  {(createdRalliesQuery.status === 'CanLoadMore' || joinedRalliesQuery.status === 'CanLoadMore') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (createdRalliesQuery.status === 'CanLoadMore') createdRalliesQuery.loadMore(20);
+                        if (joinedRalliesQuery.status === 'CanLoadMore') joinedRalliesQuery.loadMore(20);
+                      }}
+                      className="w-full rounded-xl border border-theme-divider-light py-2.5 text-xs font-bold text-[#5E43F3]"
+                    >
+                      Load more rallies
+                    </button>
+                  )}
+                  {(createdRalliesQuery.status === 'LoadingMore' || joinedRalliesQuery.status === 'LoadingMore') && (
+                    <p className="py-2 text-center text-xs text-theme-tertiary">Loading rallies…</p>
                   )}
                 </div>
               </div>

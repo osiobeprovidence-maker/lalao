@@ -3,6 +3,12 @@ import { useAuth } from '../context/AuthContext';
 import { invokeSupabaseFunction, isSupabaseDataBackendEnabled } from '../lib/supabase';
 import { useOptionalConvexMutation } from '../context/OptionalConvexClientContext';
 
+export const SOCIAL_DATA_UPDATED_EVENT = 'lalao:social-data-updated';
+
+export function notifySocialDataUpdated(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SOCIAL_DATA_UPDATED_EVENT));
+}
+
 /** Route supported authenticated social mutations through configured Supabase. */
 export function useSocialBackendMutation(
   mutationReference: any,
@@ -17,6 +23,8 @@ export function useSocialBackendMutation(
       if (!convexMutation) throw new Error('This operation requires the Convex backend.');
       return convexMutation(args);
     }
-    return invokeSupabaseFunction<any>(functionName, { operation, payload: args });
+    const result = await invokeSupabaseFunction<any>(functionName, { operation, payload: args });
+    notifySocialDataUpdated();
+    return result;
   }, [backendEnabled, convexMutation, functionName, isAuthenticated, operation]);
 }

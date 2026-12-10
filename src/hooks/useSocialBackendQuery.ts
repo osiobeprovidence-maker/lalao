@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from 'convex/react';
 import { useAuth } from '../context/AuthContext';
 import { invokeSupabaseFunction, isSupabaseDataBackendEnabled } from '../lib/supabase';
+import { useOptionalConvexQuery } from '../context/OptionalConvexClientContext';
+import { SOCIAL_DATA_UPDATED_EVENT } from './useSocialBackendMutation';
 
 type QueryState<T> = { key: string; data: T | undefined; error: Error | null };
 
@@ -17,9 +18,9 @@ export function useSocialBackendQuery<T>(
   const useSupabase = backendEnabled && isAuthenticated;
   const payloadKey = JSON.stringify(args === 'skip' ? null : args);
   const requestKey = `${user?.uid ?? ''}:${operation}:${payloadKey}`;
-  const convexData = useQuery(
+  const convexData = useOptionalConvexQuery<T>(
     queryReference,
-    useSupabase || args === 'skip' ? 'skip' : args,
+    backendEnabled || useSupabase || args === 'skip' ? 'skip' : args,
   );
   const [state, setState] = useState<QueryState<T>>({
     key: '',
@@ -37,7 +38,7 @@ export function useSocialBackendQuery<T>(
     let pending = false;
     let loaded = false;
     const payload = JSON.parse(payloadKey) as Record<string, unknown> | null;
-    setState({ key: requestKey, data: undefined, error: null });
+    setState((prev) => (prev.key === requestKey ? prev : { key: requestKey, data: undefined, error: null }));
     const load = async () => {
       if (pending) return;
       pending = true;
@@ -63,14 +64,22 @@ export function useSocialBackendQuery<T>(
     };
     void load();
     const interval = refreshIntervalMs > 0 ? setInterval(() => { void load(); }, refreshIntervalMs) : null;
+    const onRefresh = () => { void load(); };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(SOCIAL_DATA_UPDATED_EVENT, onRefresh);
+    }
 
     return () => {
       active = false;
       if (interval !== null) clearInterval(interval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(SOCIAL_DATA_UPDATED_EVENT, onRefresh);
+      }
     };
   }, [useSupabase, args === 'skip', authLoading, isAuthenticated, user?.uid, operation, payloadKey, requestKey, refreshIntervalMs]);
 
-  if (!useSupabase) return { data: args === 'skip' ? undefined : convexData, error: null };
+  if (!backendEnabled) return { data: args === 'skip' ? undefined : convexData, error: null };
+  if (!useSupabase) return { data: undefined, error: null };
   return state.key === requestKey
     ? { data: state.data, error: state.error }
     : { data: undefined, error: null };

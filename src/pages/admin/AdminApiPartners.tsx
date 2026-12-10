@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
+
 import { Key, Activity, RefreshCw, Plus, CheckCircle2, Copy, Users, DollarSign, Database, Calendar } from 'lucide-react';
 import { AddApiPartnerModal } from '../../components/admin/apiPartners/AddApiPartnerModal';
 import { ApiPartnerDetailsModal } from '../../components/admin/apiPartners/ApiPartnerDetailsModal';
 
 export const AdminApiPartners: React.FC = () => {
-  const partners = useQuery(api.apiPartners.listPartners) || [];
-  const stats = useQuery(api.apiPartners.getDashboardStats);
+  const partners = useBackendQuery<any[]>(null, 'app-user', 'listPartners') || [];
+  const stats = useBackendQuery<any>(null, 'app-user', 'getPartnerDashboardStats');
   
   const [showAddPartner, setShowAddPartner] = useState(false);
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);

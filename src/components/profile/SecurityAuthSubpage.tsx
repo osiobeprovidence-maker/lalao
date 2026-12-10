@@ -2,10 +2,9 @@ import React, { useState } from 'react';
 import { ArrowLeft, Phone, Check, Loader2 } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { ChangePhoneModal } from './ChangePhoneModal';
-import { useMutation, useQuery } from 'convex/react';
-import { ConvexHttpClient } from 'convex/browser';
-import { api } from '../../../convex/_generated/api';
+import { createLalaoSupabaseClient } from '../../lib/supabase';
 import { auth } from '../../lib/firebase';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
@@ -29,10 +28,10 @@ export const SecurityAuthSubpage: React.FC<SecurityAuthSubpageProps> = ({ onBack
   const [linkError, setLinkError] = useState('');
   const [isLinking, setIsLinking] = useState(false);
   const [linkConfirmation, setLinkConfirmation] = useState('');
-  const linkedMethodsQuery = useQuery(api.playsole.getMyAuthMethods);
+  const linkedMethodsQuery = useBackendQuery<any[]>(null, 'app-user', 'getMyAuthMethods');
   const linkedMethodsLoading = linkedMethodsQuery === undefined;
   const linkedMethods = linkedMethodsQuery ?? [];
-  const beginAuthLink = useMutation(api.playsole.beginAuthLink);
+  const beginAuthLink = useBackendMutation(null, 'app-user', 'beginAuthLink');
 
   const currentPhone = currentUser.phone || currentUser.phoneNumber;
   const firebaseProviders = auth?.currentUser?.providerData.map((provider) => provider.providerId) || [];
@@ -42,11 +41,16 @@ export const SecurityAuthSubpage: React.FC<SecurityAuthSubpageProps> = ({ onBack
   const hasPassword = hasFirebaseMapping && (firebaseProviders.includes('password') || linkedMethods.some((method) => method.provider === 'firebase' && method.methods?.includes('password')));
 
   const completeFirebaseLink = async (challenge: string, secondaryToken: string) => {
-    const convexUrl = import.meta.env.VITE_CONVEX_URL;
-    if (!convexUrl) throw new Error('Authentication is temporarily unavailable. Please try again later.');
-    const client = new ConvexHttpClient(convexUrl);
-    client.setAuth(secondaryToken);
-    await client.mutation(api.playsole.completeAuthLink, { challenge });
+    const viteEnv: Record<string, string | undefined> =
+      ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {}) as Record<string, string | undefined>;
+    const url = viteEnv.VITE_SUPABASE_URL;
+    const publishableKey = viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY;
+    if (!url || !publishableKey) throw new Error('Authentication is temporarily unavailable. Please try again later.');
+    const client = createLalaoSupabaseClient({ url, publishableKey }, async () => secondaryToken);
+    const { error } = await client.functions.invoke('app-user', {
+      body: { operation: 'completeAuthLink', payload: { challenge } },
+    });
+    if (error) throw new Error('Could not complete account linking. Please try again.');
   };
 
   const restoreFirebaseSession = async (original: typeof auth.currentUser) => {

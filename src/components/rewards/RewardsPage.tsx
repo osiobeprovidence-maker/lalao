@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';
@@ -23,15 +22,15 @@ export const RewardsPage: React.FC<RewardsPageProps> = ({ embedded = false, onBa
   const { triggerShareToast } = useLalao();
   const { isAuthenticated } = useAuth();
 
-  const rewardBalance = useQuery(api.rewards.getUserRewardBalance);
-  const rewardCatalogue = useQuery(api.rewards.getRewardCatalogue);
-  const rewardRedemptions = useQuery(api.rewards.getUserRewardRedemptions, { limit: 50 });
-  const referralCode = useQuery(api.rewards.getUserReferralCode);
-  const referralRelationships = useQuery(api.rewards.getReferralRelationships);
+  const rewardBalance = useBackendQuery<any>(null, 'app-wallet', 'getUserRewardBalance');
+  const rewardCatalogue = useBackendQuery<any>(null, 'app-wallet', 'getRewardCatalogue');
+  const rewardRedemptions = useBackendQuery<any>(null, 'app-wallet', 'getUserRewardRedemptions', { limit: 50 });
+  const referralCode = useBackendQuery<any>(null, 'app-wallet', 'getUserReferralCode');
+  const referralRelationships = useBackendQuery<any>(null, 'app-wallet', 'getReferralRelationships');
 
-  const claimReward = useMutation(api.rewards.claimReward);
-  const ensureRewardsReady = useMutation(api.rewards.ensureRewardsReady);
-  const ensureMyReferralCode = useMutation(api.rewards.ensureMyReferralCode);
+  const claimReward = useBackendMutation(null, 'app-wallet', 'claimReward');
+  const ensureRewardsReady = useBackendMutation(null, 'app-wallet', 'ensureRewardsReady');
+  const ensureMyReferralCode = useBackendMutation(null, 'app-wallet', 'ensureMyReferralCode');
 
   // Queries resolve asynchronously; history rendering must tolerate `undefined`.
   const redemptions: any[] = rewardRedemptions ?? [];
@@ -282,7 +281,7 @@ export const RewardsPage: React.FC<RewardsPageProps> = ({ embedded = false, onBa
 
             <div className="flex items-baseline gap-2 mb-2">
               <span className="text-5xl font-black text-white tracking-tighter">
-                {rewardBalance.availablePoints.toLocaleString()}
+                {Number(rewardBalance?.availablePoints ?? rewardBalance?.balance ?? 0).toLocaleString()}
               </span>
               <span className="text-white/80 text-sm font-bold">points</span>
             </div>
@@ -290,22 +289,22 @@ export const RewardsPage: React.FC<RewardsPageProps> = ({ embedded = false, onBa
             <div className="grid grid-cols-2 gap-4 text-white/80 text-xs font-bold mt-4">
               <div className="flex items-center gap-1">
                 <span className="text-emerald-400">+</span>
-                <span>{rewardBalance.totalEarned.toLocaleString()} earned</span>
+                <span>{Number(rewardBalance?.totalEarned ?? 0).toLocaleString()} earned</span>
               </div>
               <div className="flex items-center gap-1 text-rose-400">
                 <span>-</span>
-                <span>{rewardBalance.totalRedeemed.toLocaleString()} redeemed</span>
+                <span>{Number(rewardBalance?.totalRedeemed ?? 0).toLocaleString()} redeemed</span>
               </div>
             </div>
 
             <div className="mt-4 p-3 bg-white/10 rounded-xl border border-white/20">
               <div className="flex items-center justify-between text-xs text-white/70 mb-1">
                 <span>Available points</span>
-                <span className="text-white font-bold">{rewardBalance.availablePoints.toLocaleString()}</span>
+                <span className="text-white font-bold">{Number(rewardBalance?.availablePoints ?? rewardBalance?.balance ?? 0).toLocaleString()}</span>
               </div>
               <div className="flex items-center justify-between text-xs text-white/70">
                 <span>Pending points</span>
-                <span className="text-white font-bold">{rewardBalance.pendingPoints.toLocaleString()}</span>
+                <span className="text-white font-bold">{Number(rewardBalance?.pendingPoints ?? 0).toLocaleString()}</span>
               </div>
             </div>
           </div>
@@ -352,15 +351,15 @@ export const RewardsPage: React.FC<RewardsPageProps> = ({ embedded = false, onBa
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-theme-tertiary text-sm">Available Points</span>
-                  <span className="text-xl font-black text-theme-primary">{rewardBalance.availablePoints.toLocaleString()}</span>
+                  <span className="text-xl font-black text-theme-primary">{Number(rewardBalance?.availablePoints ?? rewardBalance?.balance ?? 0).toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-theme-tertiary text-sm">Pending Points</span>
-                  <span className="text-xl font-black text-theme-secondary">{rewardBalance.pendingPoints.toLocaleString()}</span>
+                  <span className="text-xl font-black text-theme-secondary">{Number(rewardBalance?.pendingPoints ?? 0).toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-theme-divider-light">
                   <span className="text-theme-tertiary text-sm">Lifetime Points</span>
-                  <span className="text-xl font-black text-theme-primary">{rewardBalance.lifetimePoints.toLocaleString()}</span>
+                  <span className="text-xl font-black text-theme-primary">{Number(rewardBalance?.lifetimePoints ?? 0).toLocaleString()}</span>
                 </div>
                 <div className="pt-2 text-xs text-theme-secondary">
                   Earn 1 reward point for every eligible $1 spent. Points are credited to your balance after successful purchases.
@@ -611,12 +610,12 @@ export const RewardsPage: React.FC<RewardsPageProps> = ({ embedded = false, onBa
             <div className="bg-[#5E43F3]/10 border border-[#5E43F3]/20 rounded-xl p-4 mb-6">
               <div className="flex items-center justify-between">
                 <span className="text-theme-tertiary text-sm">Points Cost</span>
-                <span className="text-xl font-black text-[#5E43F3]">{claimModal.pointsCost.toLocaleString()} pts</span>
+                <span className="text-xl font-black text-[#5E43F3]">{Number(claimModal.pointsCost ?? 0).toLocaleString()} pts</span>
               </div>
               <div className="flex items-center justify-between mt-2">
                 <span className="text-theme-tertiary text-sm">Remaining Balance</span>
                 <span className="text-xl font-bold text-theme-primary">
-                  {(rewardBalance.availablePoints - claimModal.pointsCost).toLocaleString()} pts
+                  {(Number(rewardBalance?.availablePoints ?? rewardBalance?.balance ?? 0) - Number(claimModal.pointsCost ?? 0)).toLocaleString()} pts
                 </span>
               </div>
             </div>

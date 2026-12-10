@@ -1,21 +1,19 @@
 import React, { useState } from 'react';
-import { useAction, useMutation } from 'convex/react';
 import { X, Megaphone, ShieldCheck, Loader2 } from 'lucide-react';
-import { api } from '../../../convex/_generated/api';
-import { Id } from '../../../convex/_generated/dataModel';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { CampaignImageUploader } from './CampaignImageUploader';
 
 const DURATION_OPTIONS = [1, 3, 7, 14, 30] as const;
 
 interface RoomAdPurchaseModalProps {
-  roomId: Id<'groupChats'>;
+  roomId: string;
   roomName: string;
   onClose: () => void;
 }
 
 export const RoomAdPurchaseModal: React.FC<RoomAdPurchaseModalProps> = ({ roomId, roomName, onClose }) => {
-  const createCampaign = useMutation(api.ads.createCampaign);
-  const initializePayment = useAction(api.adActions.initializeCampaignPayment);
+  const createCampaign = useBackendMutation(null, 'app-wallet', 'createCampaign');
+  const initializePayment = useBackendMutation(null, 'app-wallet', 'initializeCampaignPayment');
   const [headline, setHeadline] = useState('');
   const [description, setDescription] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
@@ -23,7 +21,7 @@ export const RoomAdPurchaseModal: React.FC<RoomAdPurchaseModalProps> = ({ roomId
   const [destinationUrl, setDestinationUrl] = useState('https://');
   const [durationDays, setDurationDays] = useState<number>(7);
   const [budgetNgn, setBudgetNgn] = useState(5000);
-  const [campaignId, setCampaignId] = useState<Id<'adCampaigns'> | null>(null);
+  const [campaignId, setCampaignId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 

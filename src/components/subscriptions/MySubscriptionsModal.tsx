@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { X, Crown, Check, AlertCircle, Clock, Ban, RefreshCw, CreditCard, Wallet, Calendar, ShieldCheck } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 type SubFilter = 'all' | 'active' | 'renewals' | 'cancelled';
 
@@ -20,8 +19,8 @@ export const MySubscriptionsModal: React.FC<MySubscriptionsModalProps> = ({ inli
     triggerShareToast
   } = useLalao();
 
-  const mySubscriptions = useQuery(api.subscriptions.getMySubscriptions) || [];
-  const cancelRenewal = useMutation(api.subscriptions.cancelSubscriptionRenewal);
+  const mySubscriptions = useBackendQuery<any[]>(null, 'app-wallet', 'getMySubscriptions') || [];
+  const cancelRenewal = useBackendMutation(null, 'app-wallet', 'cancelSubscriptionRenewal');
 
   const [activeFilter, setActiveFilter] = useState<SubFilter>('all');
   const [cancellingId, setCancellingId] = useState<string | null>(null);

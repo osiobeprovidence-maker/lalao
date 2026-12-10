@@ -3,14 +3,20 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { brand } from '../../config/brand';
 import { X } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 export const AuthPromptModal: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthPromptOpen, authPromptMessage, authPromptRedirect, closeAuthPrompt } = useLalao();
-  const settings = useQuery((api as any).platformSettings.getBrandingSettings);
+  const settings = useBackendQuery<any>(
+    (api as any).platformSettings.getBrandingSettings,
+    'app-user',
+    'getBrandingSettings',
+    {},
+    { unauthenticatedFallback: null },
+  );
 
   if (!isAuthPromptOpen) return null;
 

@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Shield, ExternalLink, UserCheck, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 interface AccountModeSubpageProps {
   onBack: () => void;
@@ -18,7 +18,7 @@ export const AccountModeSubpage: React.FC<AccountModeSubpageProps> = ({
 }) => {
   const navigate = useNavigate();
   const { triggerShareToast } = useLalao();
-  const createAdminSession = useMutation(api.admin.createAdminSession);
+  const createAdminSession = useBackendMutation(api.admin.createAdminSession, 'app-user', 'createAdminSession');
   const [isCreatingAdminSession, setIsCreatingAdminSession] = useState(false);
 
   const isStaff = role === 'super_admin' || role === 'admin' || role === 'editor';

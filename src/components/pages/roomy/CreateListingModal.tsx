@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { X, Check, Image as ImageIcon } from 'lucide-react';
-import { useMutation } from 'convex/react';
-import { api } from '../../../../convex/_generated/api';
+import { useBackendMutation } from '../../../hooks/useSupabaseBackend';
 
 interface CreateListingModalProps {
   defaultType?: 'room_offered' | 'room_wanted' | 'roommate_wanted';
@@ -16,7 +15,7 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({ defaultT
   const [location, setLocation] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const createListing = useMutation(api.roomy.createListing);
+  const createListing = useBackendMutation(null, 'app-social', 'createListing');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

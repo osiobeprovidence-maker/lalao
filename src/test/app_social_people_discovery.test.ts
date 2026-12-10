@@ -6,7 +6,8 @@ import { transform } from 'esbuild';
 
 const source = readFileSync(resolve('supabase/functions/app-social/index.ts'), 'utf8')
   .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__peopleDiscoveryTestAuth;')
-  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__peopleDiscoveryTestTopicMatch;');
+  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__peopleDiscoveryTestTopicMatch;')
+  .replace("import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl, sanitizeMediaUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };

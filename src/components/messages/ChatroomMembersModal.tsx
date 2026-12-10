@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { useMutation, useQuery } from 'convex/react';
 import { ArrowLeft, Check, UserPlus, Users, X } from 'lucide-react';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { api } from '../../../convex/_generated/api';
 import type { VerificationTier } from '../../types';
-import { VerificationBadge } from '../common/VerificationBadge';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { UserIdentity } from '../common/UserIdentity';
 
 export interface ChatroomMember {
   id: Id<'users'>;
@@ -35,8 +35,8 @@ export const ChatroomMembersModal: React.FC<ChatroomMembersModalProps> = ({
   onClose,
   onOpenProfile,
 }) => {
-  const members = useQuery(api.groups.listChatroomMembers, { groupId, onlineOnly }) as ChatroomMember[] | null | undefined;
-  const toggleFollow = useMutation(api.social.toggleFollowUser);
+  const members = useBackendQuery<ChatroomMember[] | null>(api.groups.listChatroomMembers, 'app-social', 'listChatroomMembers', { groupId, onlineOnly });
+  const toggleFollow = useBackendMutation(api.social.toggleFollowUser, 'app-social', 'toggleFollowUser');
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -218,15 +218,11 @@ export const ChatroomMembersModal: React.FC<ChatroomMembersModalProps> = ({
                       onClick={() => onOpenProfile(member)}
                       className="flex max-w-full items-center gap-1.5 text-left cursor-pointer"
                     >
-                      <span className="truncate text-sm font-semibold text-theme-primary group-hover:text-[#5E43F3] transition-colors">
-                        {member.name}
-                      </span>
-                      {member.isVerified && (
-                        <VerificationBadge
-                          user={{ isVerified: true, verificationTier: member.verificationTier }}
-                          size="xs"
-                        />
-                      )}
+                      <UserIdentity
+                        user={member}
+                        className="text-sm font-semibold text-theme-primary group-hover:text-[#5E43F3] transition-colors"
+                        badgeSize="xs"
+                      />
                     </button>
                     <p className="truncate text-xs text-theme-tertiary">
                       @{member.username} · {member.isOnline ? 'Online' : 'Offline'}

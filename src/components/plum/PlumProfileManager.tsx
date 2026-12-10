@@ -19,8 +19,7 @@ import {
   Loader2,
   HelpCircle,
 } from 'lucide-react';
-import { useMutation, useAction } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import { uploadImageWithFallback } from '../../lib/cloudinary';
 import {
@@ -53,13 +52,13 @@ interface PlumProfileManagerProps {
 export const PlumProfileManager: React.FC<PlumProfileManagerProps> = ({ myProfile }) => {
   const { triggerShareToast } = useLalao();
 
-  const savePlumProfileMutation = useMutation(api.plum.savePlumProfile);
-  const updatePlumStatusMutation = useMutation(api.plum.updatePlumStatus);
+  const savePlumProfileMutation = useBackendMutation(null, 'app-social', 'savePlumProfile');
+  const updatePlumStatusMutation = useBackendMutation(null, 'app-social', 'updatePlumStatus');
 
   // Storage / Upload mutations & actions
-  const generateCloudinarySignature = useAction((api as any).cloudinary?.generateSignature);
-  const generateConvexUploadUrl = useMutation((api as any).social?.generateUploadUrl);
-  const resolveStorageUrl = useMutation((api as any).social?.resolveStorageUrl);
+  const generateCloudinarySignature = useBackendMutation(null, 'app-social', 'generateCloudinarySignature');
+  const generateConvexUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveStorageUrl = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 

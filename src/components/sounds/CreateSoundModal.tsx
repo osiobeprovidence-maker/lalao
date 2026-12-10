@@ -14,8 +14,7 @@ import {
   Radio,
   FileAudio,
 } from 'lucide-react';
-import { useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import { WaveformVisualizer } from './WaveformVisualizer';
 import {
@@ -41,8 +40,8 @@ export const CreateSoundModal: React.FC<CreateSoundModalProps> = ({
   onSoundCreated,
 }) => {
   const { currentUser, requireAuth } = useLalao();
-  const generateUploadUrl = useMutation(api.sounds.generateAudioUploadUrl);
-  const createSoundMutation = useMutation(api.sounds.createSound);
+  const generateUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const createSoundMutation = useBackendMutation(null, 'app-social', 'createSound');
 
   const [activeMode, setActiveMode] = useState<'record' | 'upload' | 'presets'>('record');
   

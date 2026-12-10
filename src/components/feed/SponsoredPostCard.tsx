@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, AlertCircle } from 'lucide-react';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
-import { VerificationBadge } from '../common/VerificationBadge';
+import { UserIdentity } from '../common/UserIdentity';
 import { PostImage } from '../common/PostImage';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { AppIcon } from '../common/AppIcon';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -26,7 +26,11 @@ interface SponsoredPostCardProps {
       username?: string;
       avatarUrl?: string;
       isVerified?: boolean;
+      verificationTier?: 'none' | 'verified' | 'priority' | 'creator' | 'creator_premium';
+      verificationStatus?: 'active' | 'cancelled' | 'expired' | 'inactive' | 'pending_payment';
+      verificationExpiresAt?: number;
     };
+    impressionsCount?: number;
     originalPost?: any;
   };
   onSelectAdvertiser?: () => void;
@@ -38,57 +42,64 @@ export const SponsoredPostCard: React.FC<SponsoredPostCardProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const [hasImpressed, setHasImpressed] = useState(false);
-  const recordImpression = useMutation(api.ads.recordAdImpression);
-  const recordClick = useMutation(api.ads.recordAdClick);
+  const recordImpression = useBackendMutation(api.ads.recordAdImpression, 'app-social', 'recordAdImpression', { invalidateSocial: false });
+  const recordClick = useBackendMutation(api.ads.recordAdClick, 'app-social', 'recordAdClick', { invalidateSocial: false });
 
-  // Generate or get persistent anonymous session ID for impression deduplication
-  const getSessionId = () => {
-    let sid = sessionStorage.getItem('lalao_ad_session_id');
-    if (!sid) {
-      sid = 'sid_' + Math.random().toString(36).substring(2, 12) + '_' + Date.now();
-      sessionStorage.setItem('lalao_ad_session_id', sid);
-    }
-    return sid;
-  };
-
-  // Viewability / IntersectionObserver for Impression Recording
+  // Count an impression only after continuous, 50%-visible viewability.
   useEffect(() => {
     if (!placement || hasImpressed) return;
 
+    let dwellTimer: number | undefined;
+    const stopDwell = () => {
+      if (dwellTimer !== undefined) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = undefined;
+      }
+    };
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
-            setHasImpressed(true);
-            const sessionId = getSessionId();
-            recordImpression({
-              campaignId: placement.campaignId,
-              sessionId,
-            }).catch((err) => {
-              console.warn('Impression logging failed:', err);
-            });
-            observer.disconnect();
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5 && document.visibilityState === 'visible') {
+            if (dwellTimer === undefined) {
+              dwellTimer = window.setTimeout(() => {
+                dwellTimer = undefined;
+                setHasImpressed(true);
+                recordImpression({ campaignId: placement.campaignId }).catch((err) => {
+                  console.warn('Impression logging failed:', err);
+                  setHasImpressed(false);
+                });
+                observer.disconnect();
+              }, 1000);
+            }
+          } else {
+            stopDwell();
           }
         });
       },
       { threshold: 0.5 }
     );
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') stopDwell();
+    };
 
     if (cardRef.current) {
       observer.observe(cardRef.current);
     }
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
-    return () => observer.disconnect();
-  }, [placement, hasImpressed]);
+    return () => {
+      stopDwell();
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [placement, hasImpressed, recordImpression]);
 
   // Click tracking and safe destination redirection
   const handleCtaClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const sessionId = getSessionId();
       const res = await recordClick({
         campaignId: placement.campaignId,
-        sessionId,
       });
 
       const target = res?.destinationUrl || placement.destinationUrl;
@@ -125,13 +136,13 @@ export const SponsoredPostCard: React.FC<SponsoredPostCardProps> = ({
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span
+              <UserIdentity
+                user={placement.advertiser}
+                as="span"
                 onClick={onSelectAdvertiser}
                 className="font-bold text-sm text-theme-primary truncate hover:underline cursor-pointer"
-              >
-                {placement.advertiser.name}
-              </span>
-              <VerificationBadge user={{ isVerified: true, verificationTier: 'verified' }} size="sm" />
+                badgeSize="sm"
+              />
             </div>
             {placement.advertiser.username && (
               <p className="text-xs text-theme-tertiary truncate">
@@ -189,9 +200,14 @@ export const SponsoredPostCard: React.FC<SponsoredPostCardProps> = ({
 
       {/* Call to Action Bar */}
       <div className="flex items-center justify-between pt-2 border-t border-theme-divider/50">
-        <div className="flex items-center gap-1.5 text-xs text-theme-tertiary truncate max-w-[200px] sm:max-w-xs">
-          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{placement.destinationUrl.replace(/^https?:\/\//, '')}</span>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-xs text-theme-tertiary truncate max-w-[200px] sm:max-w-xs">
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{placement.destinationUrl.replace(/^https?:\/\//, '')}</span>
+          </div>
+          {typeof placement.impressionsCount === 'number' && (
+            <p className="mt-1 text-[10px] text-theme-tertiary">{placement.impressionsCount.toLocaleString()} views</p>
+          )}
         </div>
 
         <button

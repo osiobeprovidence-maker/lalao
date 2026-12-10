@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   MapPin,
   Calendar,
@@ -18,16 +18,18 @@ import {
   Compass,
   TrendingUp,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { Badge } from '../common/Badge';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { VerificationBadge } from '../common/VerificationBadge';
-import { getPublicIdentityLabel } from '../common/UserIdentity';
+import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
 import { PostItem } from '../feed/PostItem';
 import { User } from '../../types';
 import { SuggestCommunityModal } from './SuggestCommunityModal';
+import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
+import { isSupabaseProfileReadsBackendEnabled } from '../../lib/supabase';
 
 type ProfileTab = 'posts' | 'replies' | 'media' | 'reposts';
 type ConnectionTab = 'followers' | 'following' | 'suggested';
@@ -57,37 +59,65 @@ export const ProfileView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [dismissedRecommendedIds, setDismissedRecommendedIds] = useState<Set<string>>(new Set());
 
-  const dismissRecMutation = useMutation(api.recommendations.dismissRecommendation);
+  const dismissRecMutation = useBackendMutation(api.recommendations.dismissRecommendation, 'app-search', 'dismissRecommendation');
 
   // Fetch this user's posts directly — querying strictly posts authored by this profile
-  const myPostsQuery = useQuery(
+  const myPostsQuery = useBackendQuery<any[]>(
     api.social.listUserPosts,
+    'app-social',
+    'listProfilePosts',
     currentUser?.id
-      ? { userId: currentUser.id, username: currentUser.username }
+      ? { userId: currentUser.id }
+      : {}
+  );
+  const myRepliesQuery = useBackendQuery<any[]>(
+    api.social.listUserPosts,
+    'app-social',
+    'listUserReplies',
+    currentUser?.id
+      ? { userId: currentUser.id }
       : {}
   );
   const backendPosts = (myPostsQuery as any[]) ?? [];
+  const myReplies = (myRepliesQuery as any[]) ?? [];
   const isPostsLoading = myPostsQuery === undefined;
 
   // Merge backend posts with any locally created posts authored by currentUser
   const userPosts = useMemo(() => {
-    const backendIds = new Set(backendPosts.map((p) => p.id));
+    const normalizedBackendPosts = backendPosts.map((p) => {
+      const isOwnPost = Boolean(currentUser?.id && (!p.author?.id || p.author.id === currentUser.id));
+      if (!isOwnPost) return p;
+      const missingName = !p.author?.name || p.author.name === 'User';
+      return {
+        ...p,
+        author: {
+          ...p.author,
+          id: p.author?.id || currentUser.id,
+          name: missingName ? (currentUser.name || p.author?.name || 'User') : p.author.name,
+          username: p.author?.username || currentUser.username || '',
+          avatar: p.author?.avatar || currentUser.avatar || '',
+        },
+      };
+    });
+    const backendIds = new Set(normalizedBackendPosts.map((p) => p.id));
     const localPosts = (posts || []).filter(
       (p) =>
         (p.author?.id === currentUser?.id ||
          p.author?.username === currentUser?.username) &&
         !backendIds.has(p.id)
     );
-    return [...localPosts, ...backendPosts];
-  }, [backendPosts, posts, currentUser?.id, currentUser?.username]);
+    return [...localPosts, ...normalizedBackendPosts];
+  }, [backendPosts, posts, currentUser?.id, currentUser?.name, currentUser?.username, currentUser?.avatar]);
 
   const userMediaPosts = userPosts.filter((p: any) => Boolean(p.mediaUrl));
   const userReposts = userPosts.filter((p: any) => p.isReposted);
 
   // User's total cumulative likes across all authored posts & comments
-  const myLikesQuery = useQuery(
+  const myLikesQuery = useBackendQuery<{ totalLikes: number }>(
     (api.users as any).getUserTotalLikes,
-    currentUser?.id ? { userId: currentUser.id, username: currentUser.username } : {}
+    'app-user',
+    'getUserTotalLikes',
+    currentUser?.id ? { userId: currentUser.id } : {}
   );
   const myTotalLikes = myLikesQuery?.totalLikes ?? 0;
 
@@ -105,15 +135,30 @@ export const ProfileView: React.FC = () => {
 
   const [isSuggestOpen, setIsSuggestOpen] = useState(false);
 
-  // Real connection data from Convex
-  const myFollowersQuery = useQuery(api.social.getMyFollowers);
+  // Connection reads use Supabase only under the staged backend flag.
+  const { data: myFollowersQuery, error: followersError } = useSocialBackendQuery<any[]>(
+    api.social.getMyFollowers,
+    'getMyFollowers',
+    {},
+    0,
+    isSupabaseProfileReadsBackendEnabled(),
+  );
   const myFollowers = myFollowersQuery ?? [];
-  const myFollowing = useQuery(api.social.getMyFollowing);
+  const { data: myFollowing, error: followingError } = useSocialBackendQuery<{
+    people: any[];
+    pages: any[];
+    peopleCt: number;
+    pagesCt: number;
+  }>(api.social.getMyFollowing, 'getMyFollowing', {}, 0, isSupabaseProfileReadsBackendEnabled());
   const followingData = myFollowing ?? { people: [], pages: [], peopleCt: 0, pagesCt: 0 };
   const totalFollowingCount = followingData.peopleCt + followingData.pagesCt;
 
+  useEffect(() => {
+    if (followersError || followingError) triggerShareToast('Could not load your connections');
+  }, [followersError, followingError, triggerShareToast]);
+
   // Real recommendations for suggested tab
-  const communityRecsQuery = useQuery(api.social.getCommunityRecommendations, { limit: 25 });
+  const communityRecsQuery = useBackendQuery<any[]>(api.social.getCommunityRecommendations, 'app-search', 'getCommunityRecommendations', { limit: 25 }, { unauthenticatedFallback: [] });
   const rawRecommendations = communityRecsQuery ?? [];
   const recommendedPeople = rawRecommendations.filter((r: any) => !dismissedRecommendedIds.has(r.id));
 
@@ -208,17 +253,8 @@ export const ProfileView: React.FC = () => {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-xl font-bold text-theme-primary leading-tight">
-                  {getPublicIdentityLabel(currentUser)}
+                  <UserIdentity user={currentUser} className="text-xl font-bold" badgeSize="sm" />
                 </h2>
-                <VerificationBadge
-                  user={currentUser}
-                  tier={
-                    subscription.status === 'active' && subscription.tier !== 'none'
-                      ? subscription.tier
-                      : currentUser.verificationTier
-                  }
-                  size="sm"
-                />
                 {currentUser.badge && <Badge type={currentUser.badge} />}
               </div>
               {currentUser.username && (
@@ -463,16 +499,25 @@ export const ProfileView: React.FC = () => {
         )}
 
         {profileTab === 'replies' && (
-          <div className="p-4 space-y-3">
-            <div className="p-3.5 rounded-2xl bg-theme-base border border-theme-divider-light text-xs space-y-1">
-              <p className="font-bold text-theme-primary">
-                Replied to @subteenwear in Udu Express Junction:
-              </p>
-              <p className="text-theme-secondary italic">
-                &ldquo;The cut on the sage green version is top tier! Coming by after work.&rdquo;
-              </p>
+          myReplies.length > 0 ? (
+            <div className="p-4 space-y-3">
+              {myReplies.map((reply: any) => (
+                <div key={reply.id} className="p-3.5 rounded-2xl bg-theme-base border border-theme-divider-light text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-theme-primary">
+                      Replied to @{reply.parentPostAuthorUsername || 'user'}
+                    </p>
+                    <span className="text-[11px] text-theme-tertiary">{reply.createdAt}</span>
+                  </div>
+                  <p className="text-theme-secondary">{reply.text}</p>
+                </div>
+              ))}
             </div>
-          </div>
+          ) : (
+            <div className="p-8 text-center text-theme-tertiary text-xs">
+              No replies yet.
+            </div>
+          )
         )}
 
         {profileTab === 'media' && (
@@ -652,8 +697,11 @@ export const ProfileView: React.FC = () => {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="truncate text-xs sm:text-sm font-bold text-theme-primary">{user.name}</span>
-                            <VerificationBadge user={user} size="xs" />
+                            <UserIdentity
+                              user={user}
+                              className="truncate text-xs sm:text-sm font-bold text-theme-primary"
+                              badgeSize="xs"
+                            />
                             {user.badge && <Badge type={user.badge} />}
                           </div>
                           <span className="block truncate text-[11px] text-theme-tertiary">@{user.username}{user.location ? ` · ${user.location}` : ''}</span>
@@ -731,8 +779,11 @@ export const ProfileView: React.FC = () => {
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="truncate text-xs sm:text-sm font-bold text-theme-primary">{user.name}</span>
-                                    <VerificationBadge user={user} size="xs" />
+                                    <UserIdentity
+                                      user={user}
+                                      className="truncate text-xs sm:text-sm font-bold text-theme-primary"
+                                      badgeSize="xs"
+                                    />
                                     {user.badge && <Badge type={user.badge} />}
                                   </div>
                                   <span className="block truncate text-[11px] text-theme-tertiary">@{user.username}{user.location ? ` · ${user.location}` : ''}</span>
@@ -842,8 +893,11 @@ export const ProfileView: React.FC = () => {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="truncate text-xs sm:text-sm font-bold text-theme-primary">{user.name}</span>
-                            <VerificationBadge user={user} size="xs" />
+                            <UserIdentity
+                              user={user}
+                              className="truncate text-xs sm:text-sm font-bold text-theme-primary"
+                              badgeSize="xs"
+                            />
                             {user.badge && <Badge type={user.badge} />}
                           </div>
                           <span className="block truncate text-[11px] text-theme-tertiary">

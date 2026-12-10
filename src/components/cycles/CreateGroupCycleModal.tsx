@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';
 import { X, Users } from 'lucide-react';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 const INTERESTS = ['Football', 'Music', 'Art', 'Technology', 'Travel', 'Food', 'Wellness', 'Community'];
 
@@ -16,7 +16,7 @@ export const CreateGroupCycleModal: React.FC = () => {
     showAuthPrompt,
   } = useLalao();
   const { isAuthenticated } = useAuth();
-  const createGroupCycle = useMutation(api.social.createGroupCycle);
+  const createGroupCycle = useBackendMutation(api.social.createGroupCycle, 'app-social', 'createGroupCycle');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [selectedInterests, setSelectedInterests] = useState<string[]>(currentUser.interests || []);

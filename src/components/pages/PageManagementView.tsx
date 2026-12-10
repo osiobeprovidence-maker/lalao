@@ -18,8 +18,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 
 interface PageManagementViewProps {
@@ -83,9 +82,9 @@ export const PageManagementView: React.FC<PageManagementViewProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const deletePage = useMutation(api.pages.deletePage);
-  const leavePageManagement = useMutation(api.pages.leavePageManagement);
-  const members = useQuery(api.pages.getPageMembers, { pageId: page.id as any });
+  const deletePage = useBackendMutation(null, 'app-social', 'deletePage');
+  const leavePageManagement = useBackendMutation(null, 'app-social', 'leavePageManagement');
+  const members = useBackendQuery<any[]>(null, 'app-social', 'getPageMembers', { pageId: page.id });
 
   const roleInfo = ROLE_CONFIG[page.role] ?? ROLE_CONFIG['admin'];
   const isOwner = page.isOwner || page.role === 'owner';

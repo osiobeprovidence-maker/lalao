@@ -1,4 +1,7 @@
 import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';
+import { ADMIN_WALLET_OPERATIONS, handleAdminWalletOperation } from '../_shared/adminWalletHandlers.ts';
+import { JOINTHEQ_HEARTBEAT_OPERATIONS, handleJointheQHeartbeatOperation } from '../_shared/jointheqHeartbeatHandlers.ts';
+import { WALLET_RECOVERY_OPERATIONS, handleWalletRecoveryOperation } from '../_shared/walletRecoveryHandlers.ts';
 
 const BATCH_SANDBOX_URL = 'https://sandbox-api.bachs.io';
 const BATCH_LIVE_URL = 'https://api.bachs.io';
@@ -126,6 +129,9 @@ export default {
       'createWalletPin', 'changeWalletPin', 'verifyWalletPin',
       'requestPinResetOtp', 'resetPinWithOtp',
       'transferCredits', 'marketPurchase',
+      ...ADMIN_WALLET_OPERATIONS,
+      ...JOINTHEQ_HEARTBEAT_OPERATIONS,
+      ...WALLET_RECOVERY_OPERATIONS,
     ];
     if (!['getWallet', 'getTransactions'].includes(String(input.operation))
         && !supportedOperations.includes(String(input.operation))) {
@@ -141,6 +147,30 @@ export default {
         ? input.payload as Record<string, unknown> : {};
 
       const now = Date.now();
+
+      const adminWalletResult = await handleAdminWalletOperation({
+        operation: String(input.operation),
+        payload,
+        admin,
+        currentUser: user,
+      });
+      if (adminWalletResult) return adminWalletResult;
+
+      const jointheqHeartbeatResult = await handleJointheQHeartbeatOperation({
+        operation: String(input.operation),
+        payload,
+        admin,
+        currentUser: user,
+      });
+      if (jointheqHeartbeatResult) return jointheqHeartbeatResult;
+
+      const walletRecoveryResult = await handleWalletRecoveryOperation({
+        operation: String(input.operation),
+        payload,
+        admin,
+        currentUser: user,
+      });
+      if (walletRecoveryResult) return walletRecoveryResult;
 
       /* -------------------------- getWallet -------------------------- */
       if (input.operation === 'getWallet') {

@@ -19,9 +19,9 @@ import {
 import { CommunityDirectory } from './CommunityDirectory';
 import { useEventDistribution } from '../../services/events/EventDistributionContext';
 import { EventFeedCard } from '../events/EventFeedCard';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { SponsoredPostCard } from './SponsoredPostCard';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 
 export const HomeFeed: React.FC = () => {
@@ -81,11 +81,11 @@ const FeedSkeleton: React.FC = () => {
   const activeEvents = externalEvents.filter(e => e.status === 'active');
 
   // Fetch verified & targeted sponsored ad placement
-  const sponsoredPlacement = useQuery(api.ads.getSponsoredPlacement, {
+  const sponsoredPlacement = useBackendQuery<any>(api.ads.getSponsoredPlacement, 'app-social', 'getSponsoredPlacement', {
     latitude: typeof location.latitude === 'number' ? location.latitude : undefined,
     longitude: typeof location.longitude === 'number' ? location.longitude : undefined,
     locationName: location.name,
-  });
+  }, { unauthenticatedFallback: null });
 
   // Pull to refresh state
   const [followingSubTab, setFollowingSubTab] = useState<string>('All');

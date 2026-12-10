@@ -34,7 +34,8 @@ export const uploadFileToStorage = async (file: File, folder: string) => {
   return getDownloadURL(storageRef);
 };
 
-const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined;
+const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+const VAPID_KEY = viteEnv?.VITE_FIREBASE_VAPID_KEY;
 
 let _messaging: Messaging | null = null;
 

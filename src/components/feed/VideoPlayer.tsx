@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import MuxPlayer from '@mux/mux-player-react';
+import { sanitizeMediaUrl } from '../../lib/mediaUrl';
 import {
   Play,
   Pause,
@@ -26,7 +27,7 @@ import {
 export const VideoPlayer = React.memo(
   function VideoPlayer({
     muxPlaybackId,
-    mediaUrl,
+    mediaUrl: rawMediaUrl,
     poster,
     mediaStatus = 'ready',
     autoPlay = false,
@@ -57,6 +58,7 @@ export const VideoPlayer = React.memo(
     mediaWidth?: number;
     mediaHeight?: number;
   }) {
+    const mediaUrl = sanitizeMediaUrl(rawMediaUrl);
     const containerRef = useRef<HTMLDivElement>(null);
     const playerRef = useRef<any>(null);
 

@@ -17,13 +17,13 @@ import {
   Search,
   ExternalLink
 } from 'lucide-react';
-import { useQuery, useMutation, useAction } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 
 export const AdminBillPayments: React.FC = () => {
-  const settingsData = useQuery(api.clubkonnect.adminGetBillPaymentSettings);
-  const updateSettings = useMutation(api.clubkonnect.adminUpdateBillPaymentSettings);
-  const testConnection = useAction(api.clubkonnect.adminTestClubKonnectConnection);
+  const settingsData = useBackendQuery<any>(null, 'app-wallet', 'adminGetBillPaymentSettings');
+  const updateSettings = useBackendMutation(null, 'app-wallet', 'adminUpdateBillPaymentSettings');
+  const testConnection = useBackendMutation(null, 'app-wallet', 'adminTestClubKonnectConnection');
 
   const [activeTab, setActiveTab] = useState<'connection' | 'services' | 'pricing'>('connection');
   const [testingConn, setTestingConn] = useState(false);

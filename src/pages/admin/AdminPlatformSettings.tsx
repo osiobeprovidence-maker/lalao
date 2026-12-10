@@ -1,26 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { Save, Upload, Image as ImageIcon, CheckCircle2, RotateCcw, Building2, Camera, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { uploadImageToCloudinary, uploadImageWithFallback } from '../../lib/cloudinary';
 
 export const AdminPlatformSettings: React.FC = () => {
-  const brandingSettings = useQuery((api as any).platformSettings.getBrandingSettings);
-  const updateBrandingSettings = useMutation((api as any).platformSettings.updateBrandingSettings);
-  const featureFlagsData = useQuery((api as any).platformSettings.getFeatureFlags);
-  const updateFeatureFlags = useMutation((api as any).platformSettings.updateFeatureFlags);
+  const brandingSettings = useBackendQuery<any>(null, 'app-user', 'getBrandingSettings');
+  const updateBrandingSettings = useBackendMutation(null, 'app-user', 'updateBrandingSettings');
+  const featureFlagsData = useBackendQuery<any>(null, 'app-user', 'getFeatureFlags');
+  const updateFeatureFlags = useBackendMutation(null, 'app-user', 'updateFeatureFlags');
   
   // Super Admin System Pages Media Controls
-  const systemPagesMedia = useQuery(api.admin.getSystemPagesMedia);
-  const updateSystemPageMedia = useMutation(api.admin.updateSystemPageMedia);
+  const systemPagesMedia = useBackendQuery<any>(null, 'app-user', 'getSystemPagesMedia');
+  const updateSystemPageMedia = useBackendMutation(null, 'app-user', 'updateSystemPageMedia');
 
   // Creator Ecosystem & Verification Settings
-  const creatorSettingsData = useQuery((api as any).platformSettings.getCreatorSettings);
-  const updateCreatorSettings = useMutation((api as any).platformSettings.updateCreatorSettings);
+  const creatorSettingsData = useBackendQuery<any>(null, 'app-user', 'getCreatorSettings');
+  const updateCreatorSettings = useBackendMutation(null, 'app-user', 'updateCreatorSettings');
 
-  const generateConvexUploadUrl = useMutation(api.social.generateUploadUrl);
-  const resolveStorageUrl = useMutation(api.social.resolveStorageUrl);
+  const generateConvexUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveStorageUrl = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
 
   const [creatorForm, setCreatorForm] = useState({
     tier3Price: 800,
@@ -64,6 +63,17 @@ export const AdminPlatformSettings: React.FC = () => {
   const [isSavingFlags, setIsSavingFlags] = useState(false);
   const [saveFlagsSuccess, setSaveFlagsSuccess] = useState(false);
 
+  // Group Ad Placement Settings
+  const adPlacementSettings = useBackendQuery<any>(null, 'app-user', 'getAdPlacementSettings');
+  const updateAdPlacementSettings = useBackendMutation(null, 'app-user', 'updateAdPlacementSettings');
+
+  const [adPlacementForm, setAdPlacementForm] = useState({
+    messagesBetweenAds: 20,
+    minAdvertisementCooldownMs: 0,
+  });
+  const [isSavingAdPlacement, setIsSavingAdPlacement] = useState(false);
+  const [saveAdPlacementSuccess, setSaveAdPlacementSuccess] = useState(false);
+
   // System Pages Media state (Roomy & Lalao)
   const [roomyMedia, setRoomyMedia] = useState({
     coverImage: '',
@@ -99,6 +109,15 @@ export const AdminPlatformSettings: React.FC = () => {
       });
     }
   }, [featureFlagsData]);
+
+  useEffect(() => {
+    if (adPlacementSettings) {
+      setAdPlacementForm({
+        messagesBetweenAds: adPlacementSettings.messagesBetweenAds ?? 20,
+        minAdvertisementCooldownMs: adPlacementSettings.minAdvertisementCooldownMs ?? 0,
+      });
+    }
+  }, [adPlacementSettings]);
 
   useEffect(() => {
     if (systemPagesMedia) {
@@ -237,6 +256,25 @@ export const AdminPlatformSettings: React.FC = () => {
       alert(`Error saving feature flags: ${err.message}`);
     } finally {
       setIsSavingFlags(false);
+    }
+  };
+
+  const handleSaveAdPlacement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingAdPlacement(true);
+    setSaveAdPlacementSuccess(false);
+
+    try {
+      await updateAdPlacementSettings({
+        messagesBetweenAds: adPlacementForm.messagesBetweenAds,
+        minAdvertisementCooldownMs: adPlacementForm.minAdvertisementCooldownMs,
+      });
+      setSaveAdPlacementSuccess(true);
+      setTimeout(() => setSaveAdPlacementSuccess(false), 3000);
+    } catch (err: any) {
+      alert(`Error saving ad placement settings: ${err.message}`);
+    } finally {
+      setIsSavingAdPlacement(false);
     }
   };
 
@@ -619,6 +657,58 @@ export const AdminPlatformSettings: React.FC = () => {
           </div>
         </div>
       </form>
+
+      {/* Ad Placement Section (Group Chat Sponsored Placements) */}
+      <form onSubmit={handleSaveAdPlacement} className="rounded-2xl border border-theme-divider bg-theme-surface p-6 shadow-sm mt-8 space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-bold text-theme-primary uppercase tracking-wider">Group Ad Placement</h2>
+            <p className="text-xs text-theme-tertiary mt-1">Sponsored placements inside group conversations</p>
+          </div>
+          <div className="flex items-center gap-3">
+            {saveAdPlacementSuccess && (
+              <span className="text-emerald-600 text-xs font-bold">Saved!</span>
+            )}
+            <button
+              type="submit"
+              disabled={isSavingAdPlacement}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-theme-inverse hover:bg-theme-inverse disabled:opacity-50 text-theme-text-inverse text-xs font-bold transition-all"
+            >
+              {isSavingAdPlacement ? "Saving..." : "Save Ad Placement"}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          <div className="space-y-2">
+            <label htmlFor="ad-messages-between-ads" className="block text-sm font-bold text-theme-primary">Messages between placement opportunities</label>
+            <input
+              id="ad-messages-between-ads"
+              type="number"
+              min={1}
+              max={100}
+              value={adPlacementForm.messagesBetweenAds}
+              onChange={(e) => setAdPlacementForm(prev => ({ ...prev, messagesBetweenAds: Number(e.target.value) || 20 }))}
+              className="w-full rounded-xl border border-theme-divider bg-theme-base px-4 py-2 text-sm text-theme-primary outline-none focus:border-[#5E43F3]"
+            />
+            <p className="text-xs text-theme-tertiary">Combined group messages (all participants) that trigger the next sponsored placement. Default: 20.</p>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="ad-min-cooldown" className="block text-sm font-bold text-theme-primary">Minimum advertisement cooldown (ms)</label>
+            <input
+              id="ad-min-cooldown"
+              type="number"
+              min={0}
+              step={1000}
+              value={adPlacementForm.minAdvertisementCooldownMs}
+              onChange={(e) => setAdPlacementForm(prev => ({ ...prev, minAdvertisementCooldownMs: Number(e.target.value) || 0 }))}
+              className="w-full rounded-xl border border-theme-divider bg-theme-base px-4 py-2 text-sm text-theme-primary outline-none focus:border-[#5E43F3]"
+            />
+            <p className="text-xs text-theme-tertiary">Optional cooldown between placements after a served impression. Default: 0.</p>
+          </div>
+        </div>
+      </form>
+
 
       {/* System Pages Media Section (Roomy & Lalao) */}
       <div className="rounded-2xl border border-theme-divider bg-theme-surface p-6 shadow-sm mt-8 space-y-6">

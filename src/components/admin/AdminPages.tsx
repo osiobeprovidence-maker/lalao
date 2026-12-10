@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
+
 import { Search, Building2, Users, Repeat, ShoppingBag } from 'lucide-react';
 
 const TYPE_COLORS: Record<string, string> = {
@@ -20,7 +20,7 @@ export const AdminPages: React.FC = () => {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
 
-  const pages = useQuery(api.admin.listPages, {
+  const pages = useBackendQuery<any[]>(null, 'app-user', 'listPages', {
     search: search || undefined,
     type: typeFilter || undefined,
     limit: 100,

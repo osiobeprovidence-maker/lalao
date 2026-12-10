@@ -1,6 +1,5 @@
 import React from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { ArrowDownRight, ArrowUpRight, CheckCircle2, Clock, XCircle } from 'lucide-react';
 
 const STATUS_ICONS = {
@@ -16,7 +15,7 @@ const STATUS_COLORS = {
 };
 
 export const AdminTransactions: React.FC = () => {
-  const transactions = useQuery(api.admin.getTransactionsOverview, { limit: 100 });
+  const transactions = useBackendQuery<any[]>(null, 'app-user', 'getTransactionsOverview', { limit: 100 });
 
   return (
     <div className="space-y-6">

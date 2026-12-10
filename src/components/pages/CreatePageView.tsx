@@ -17,8 +17,8 @@ import { useLalao } from '../../context/LalaoContext';
 import { Page } from '../../types';
 import { Badge } from '../common/Badge';
 import { uploadImageToCloudinary, uploadImageWithFallback } from '../../lib/cloudinary';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 export const CreatePageView: React.FC = () => {
   const {
@@ -33,8 +33,10 @@ export const CreatePageView: React.FC = () => {
 
   const [stage, setStage] = useState<1 | 2 | 3>(1);
 
-  const generateConvexUploadUrl = useMutation(api.social.generateUploadUrl);
-  const resolveStorageUrl = useMutation(api.social.resolveStorageUrl);
+  const generateUploadUrlMutation = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveStorageUrlMutation = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
+  const generateConvexUploadUrl = async () => generateUploadUrlMutation({});
+  const resolveStorageUrl = async (args: any) => resolveStorageUrlMutation(args);
 
   // Stage 1: Core Info
   const [type, setType] = useState<Page['type']>('business');

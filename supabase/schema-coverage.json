@@ -1,11 +1,11 @@
 {
   "source": "convex/schema.ts",
-  "tables": 102,
-  "declaredFields": 1100,
-  "systemColumns": 204,
-  "regularIndexes": 260,
+  "tables": 116,
+  "declaredFields": 1249,
+  "systemColumns": 232,
+  "regularIndexes": 302,
   "searchIndexes": 10,
-  "scalarForeignKeys": 171,
+  "scalarForeignKeys": 206,
   "unresolvedStorageReferences": 7,
   "embeddedReferenceFields": 3,
   "unresolvedPolymorphicReferences": 1,
@@ -15,7 +15,7 @@
     "bachsWebhookEvents(eventId)"
   ],
   "rls": {
-    "enabledTables": 102,
+    "enabledTables": 116,
     "directClientPolicies": 0,
     "roleAccess": "service_role only; server-side authorization still required"
   },
@@ -121,7 +121,7 @@
       "table": "posts",
       "fields": 51,
       "optionalFields": 44,
-      "indexes": 5,
+      "indexes": 6,
       "searchIndexes": 1,
       "validatorKinds": {
         "id": 4,
@@ -137,7 +137,7 @@
       "table": "comments",
       "fields": 11,
       "optionalFields": 6,
-      "indexes": 3,
+      "indexes": 4,
       "searchIndexes": 0,
       "validatorKinds": {
         "id": 4,
@@ -258,16 +258,16 @@
     },
     {
       "table": "groupChats",
-      "fields": 19,
-      "optionalFields": 13,
-      "indexes": 4,
+      "fields": 22,
+      "optionalFields": 16,
+      "indexes": 5,
       "searchIndexes": 0,
       "validatorKinds": {
-        "string": 7,
+        "string": 8,
         "id": 1,
         "array": 3,
-        "union": 1,
-        "boolean": 3,
+        "union": 2,
+        "boolean": 4,
         "object": 2,
         "float64": 2
       },
@@ -282,6 +282,19 @@
       "validatorKinds": {
         "id": 2,
         "union": 1,
+        "float64": 1
+      },
+      "scalarRelationships": 2
+    },
+    {
+      "table": "groupPresence",
+      "fields": 4,
+      "optionalFields": 0,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 2,
+        "string": 1,
         "float64": 1
       },
       "scalarRelationships": 2
@@ -341,15 +354,15 @@
     },
     {
       "table": "messages",
-      "fields": 23,
-      "optionalFields": 19,
-      "indexes": 3,
+      "fields": 24,
+      "optionalFields": 20,
+      "indexes": 4,
       "searchIndexes": 0,
       "validatorKinds": {
         "id": 7,
         "string": 4,
         "boolean": 4,
-        "float64": 6,
+        "float64": 7,
         "union": 2
       },
       "scalarRelationships": 5
@@ -382,6 +395,61 @@
         "float64": 1
       },
       "scalarRelationships": 6
+    },
+    {
+      "table": "virtualGifts",
+      "fields": 11,
+      "optionalFields": 2,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "string": 5,
+        "float64": 3,
+        "boolean": 2,
+        "id": 1
+      },
+      "scalarRelationships": 1
+    },
+    {
+      "table": "giftTransactions",
+      "fields": 13,
+      "optionalFields": 0,
+      "indexes": 4,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "string": 2,
+        "id": 5,
+        "float64": 5,
+        "union": 1
+      },
+      "scalarRelationships": 5
+    },
+    {
+      "table": "giftEarnings",
+      "fields": 8,
+      "optionalFields": 2,
+      "indexes": 3,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 3,
+        "float64": 4,
+        "union": 1
+      },
+      "scalarRelationships": 3
+    },
+    {
+      "table": "roomGiftEvents",
+      "fields": 9,
+      "optionalFields": 1,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 4,
+        "string": 3,
+        "boolean": 1,
+        "float64": 1
+      },
+      "scalarRelationships": 4
     },
     {
       "table": "drafts",
@@ -638,6 +706,34 @@
       "scalarRelationships": 1
     },
     {
+      "table": "creatorFreeTrials",
+      "fields": 13,
+      "optionalFields": 6,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 1,
+        "literal": 1,
+        "union": 3,
+        "float64": 8
+      },
+      "scalarRelationships": 1
+    },
+    {
+      "table": "creatorTrialEmails",
+      "fields": 12,
+      "optionalFields": 4,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 2,
+        "union": 2,
+        "float64": 5,
+        "string": 3
+      },
+      "scalarRelationships": 2
+    },
+    {
       "table": "creatorApplications",
       "fields": 12,
       "optionalFields": 4,
@@ -888,7 +984,7 @@
       "table": "rallyParticipants",
       "fields": 3,
       "optionalFields": 0,
-      "indexes": 2,
+      "indexes": 3,
       "searchIndexes": 0,
       "validatorKinds": {
         "id": 2,
@@ -1257,16 +1353,29 @@
     },
     {
       "table": "adCampaigns",
-      "fields": 20,
-      "optionalFields": 6,
-      "indexes": 5,
+      "fields": 24,
+      "optionalFields": 10,
+      "indexes": 6,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 5,
+        "string": 3,
+        "union": 5,
+        "float64": 7,
+        "object": 4
+      },
+      "scalarRelationships": 5
+    },
+    {
+      "table": "adPlacements",
+      "fields": 7,
+      "optionalFields": 1,
+      "indexes": 4,
       "searchIndexes": 0,
       "validatorKinds": {
         "id": 4,
-        "string": 3,
-        "union": 4,
-        "float64": 5,
-        "object": 4
+        "union": 1,
+        "float64": 2
       },
       "scalarRelationships": 4
     },
@@ -1298,14 +1407,14 @@
     },
     {
       "table": "adEvents",
-      "fields": 8,
-      "optionalFields": 2,
-      "indexes": 3,
+      "fields": 9,
+      "optionalFields": 3,
+      "indexes": 5,
       "searchIndexes": 0,
       "validatorKinds": {
         "id": 2,
         "union": 1,
-        "string": 3,
+        "string": 4,
         "float64": 2
       },
       "scalarRelationships": 2
@@ -1434,6 +1543,87 @@
         "float64": 1
       },
       "scalarRelationships": 1
+    },
+    {
+      "table": "eggUserAccounts",
+      "fields": 16,
+      "optionalFields": 1,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 1,
+        "float64": 12,
+        "string": 2,
+        "union": 1
+      },
+      "scalarRelationships": 1
+    },
+    {
+      "table": "eggActivitySessions",
+      "fields": 7,
+      "optionalFields": 0,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 2,
+        "string": 1,
+        "float64": 4
+      },
+      "scalarRelationships": 2
+    },
+    {
+      "table": "eggInteractions",
+      "fields": 5,
+      "optionalFields": 0,
+      "indexes": 2,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 3,
+        "string": 1,
+        "float64": 1
+      },
+      "scalarRelationships": 3
+    },
+    {
+      "table": "eggTransactions",
+      "fields": 13,
+      "optionalFields": 5,
+      "indexes": 3,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 5,
+        "union": 1,
+        "float64": 5,
+        "string": 1,
+        "any": 1
+      },
+      "scalarRelationships": 5
+    },
+    {
+      "table": "eggRedemptions",
+      "fields": 14,
+      "optionalFields": 4,
+      "indexes": 3,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "id": 1,
+        "union": 2,
+        "string": 7,
+        "float64": 4
+      },
+      "scalarRelationships": 1
+    },
+    {
+      "table": "eggDailyStats",
+      "fields": 8,
+      "optionalFields": 0,
+      "indexes": 1,
+      "searchIndexes": 0,
+      "validatorKinds": {
+        "string": 1,
+        "float64": 7
+      },
+      "scalarRelationships": 0
     }
   ]
 }

@@ -15,8 +15,7 @@ import {
   Volume2,
   Bookmark,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import {
   PRESET_SOUNDS,
@@ -63,7 +62,7 @@ export const SoundPickerModal: React.FC<SoundPickerModalProps> = ({
 
   const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
 
-  const toggleFavoriteMutation = useMutation(api.sounds.toggleFavouriteSound);
+  const toggleFavoriteMutation = useBackendMutation(null, 'app-social', 'toggleFavouriteSound');
 
   useEffect(() => {
     PRESET_SOUNDS.forEach(async (p) => {
@@ -89,8 +88,10 @@ export const SoundPickerModal: React.FC<SoundPickerModalProps> = ({
   }, [isOpen]);
 
   // Query backend sounds
-  const backendSounds = useQuery(
-    api.sounds.listSounds,
+  const backendSounds = useBackendQuery<any[]>(
+    null,
+    'app-social',
+    'listSounds',
     isOpen
       ? {
           filter: activeFilter === 'for_you' ? 'trending' : activeFilter,

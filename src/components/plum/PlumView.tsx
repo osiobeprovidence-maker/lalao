@@ -12,8 +12,7 @@ import {
   Heart,
   Lock,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
 import { PlumMembers } from './PlumMembers';
 import { PlumMap } from './PlumMap';
@@ -22,6 +21,7 @@ import { PlumAboutUs } from './PlumAboutUs';
 import { PlumProfileCreation } from './PlumProfileCreation';
 import { PlumMemberProfilePage } from './PlumMemberProfilePage';
 import { MessagesView } from '../messages/MessagesView';
+import { VerificationBadge } from '../common/VerificationBadge';
 
 export type PlumSubTab = 'members' | 'map' | 'profile' | 'about';
 
@@ -92,8 +92,8 @@ export const PlumView: React.FC = () => {
   const [isSubmittingAge, setIsSubmittingAge] = useState(false);
 
   // Convex queries
-  const eligibility = useQuery(api.plum.getPlumEligibility);
-  const confirmAgeMutation = useMutation(api.plum.confirmAge);
+  const eligibility = useBackendQuery<any>(null, 'app-social', 'getPlumEligibility');
+  const confirmAgeMutation = useBackendMutation(null, 'app-social', 'confirmAge');
 
   const handleConfirmAge = async () => {
     if (!ageConfirmedChecked) return;
@@ -267,6 +267,7 @@ export const PlumView: React.FC = () => {
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
                 <span>{eligibility.profile.displayName || 'My Dating Profile'}</span>
+                <VerificationBadge user={currentUser} size="xs" />
               </button>
             )}
           </div>

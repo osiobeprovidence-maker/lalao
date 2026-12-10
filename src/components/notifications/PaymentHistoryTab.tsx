@@ -20,10 +20,9 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   TransactionDetailsModal,
   PaymentTransactionItem,
@@ -80,8 +79,8 @@ export const PaymentHistoryTab: React.FC = () => {
     return () => clearTimeout(handler);
   }, [searchQuery]);
 
-  // Convex Query: Authenticated Payment History
-  const paymentHistoryData = useQuery(api.payments.getPaymentHistory, {
+  // Authenticated Payment History
+  const paymentHistoryData = useBackendQuery<any>(null, 'app-wallet', 'getPaymentHistory', {
     type: categoryFilter === 'all' ? undefined : categoryFilter,
     status: statusFilter === 'all' ? undefined : statusFilter,
     dateRange: dateRangeFilter === 'all' ? undefined : dateRangeFilter,
@@ -89,7 +88,7 @@ export const PaymentHistoryTab: React.FC = () => {
     limit: 60,
   });
 
-  const seedSampleHistory = useMutation(api.payments.seedSamplePaymentHistory);
+  const seedSampleHistory = useBackendMutation(null, 'app-wallet', 'seedSamplePaymentHistory');
 
   const transactions = paymentHistoryData?.transactions || [];
   const isLoading = paymentHistoryData === undefined;

@@ -11,18 +11,18 @@ import {
   Info,
   Lock,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 export const ContentPreferencesSection: React.FC = () => {
   const { triggerShareToast } = useLalao();
 
   // Queries & Mutations
-  const topics = useQuery(api.topics.listPlatformTopics, {});
-  const userPreferences = useQuery(api.topics.getMyContentPreferences);
-  const saveBulkMutation = useMutation(api.topics.saveBulkContentPreferences);
-  const resetMutation = useMutation(api.topics.resetContentPreferences);
+  const topics = useBackendQuery<any[]>(api.topics.listPlatformTopics, 'app-social', 'listPlatformTopics', {});
+  const userPreferences = useBackendQuery<any>(api.topics.getMyContentPreferences, 'app-social', 'getMyContentPreferences');
+  const saveBulkMutation = useBackendMutation(api.topics.saveBulkContentPreferences, 'app-social', 'saveBulkContentPreferences');
+  const resetMutation = useBackendMutation(api.topics.resetContentPreferences, 'app-social', 'resetContentPreferences');
 
   // Search filter
   const [searchQuery, setSearchQuery] = useState('');

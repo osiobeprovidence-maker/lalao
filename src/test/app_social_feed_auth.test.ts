@@ -6,7 +6,8 @@ import { transform } from 'esbuild';
 
 const source = readFileSync(resolve('supabase/functions/app-social/index.ts'), 'utf8')
   .replace("import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';", 'const withLalaoAuth = globalThis.__socialTestAuth;')
-  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialTestTopicMatch;');
+  .replace("import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';", 'const isPostMatchingTopic = globalThis.__socialTestTopicMatch;')
+  .replace("import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';", "const { sanitizeAvatarUrl, sanitizeMediaUrl } = require('../lib/mediaUrl.ts');");
 const compiled = await transform(source, { loader: 'ts', format: 'cjs' });
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
@@ -15,7 +16,7 @@ const currentUserId = 'synthetic-feed-user-a';
 let queriedFollowOwner: string | undefined;
 const users = [
   { _id: currentUserId, name: 'Owner', username: 'owner', userType: 'person', email: 'private@example.invalid', role: 'admin' },
-  { _id: 'synthetic-author-b', name: 'Public Author', username: 'public', userType: 'person', email: 'private@example.invalid', role: 'admin' },
+  { _id: 'synthetic-author-b', name: 'Public Author', username: 'public', userType: 'person', email: 'private@example.invalid', role: 'admin', verificationTier: 'verified', verificationStatus: 'active', verificationExpiresAt: Date.now() + 60_000 },
 ];
 const now = Date.now();
 let posts = [
@@ -101,7 +102,8 @@ async function request(payload: unknown, userId: string | null = currentUserId) 
 }
 
 assert.equal((await request({ feedType: 'for_you' }, null)).status, 401, 'feed reads require a mapped authenticated user');
-assert.equal((await request({ feedType: 'following' })).status, 400, 'unsupported tabs remain on the Convex fallback');
+assert.equal((await request({ feedType: 'following' })).status, 200, 'following feed is served directly by Supabase app-social');
+assert.equal((await request({ feedType: 'community' })).status, 400, 'community directory remains rejected as an invalid social post feed');
 assert.equal((await request({ feedType: 'for_you', userId: 'synthetic-feed-user-b' })).status, 400, 'client-supplied identity is rejected');
 const response = await request({ feedType: 'for_you', limit: 40 });
 assert.equal(response.status, 200);
@@ -114,6 +116,7 @@ assert.ok(!feed.some((post) => post.id === 'removed-post'), 'removed posts remai
 assert.equal(feed.find((post) => post.id === 'public-post')?.author?.id, 'synthetic-author-b');
 assert.equal(feed.find((post) => post.id === 'public-post')?.author?.email, undefined, 'author email is never selected or returned');
 assert.equal(feed.find((post) => post.id === 'public-post')?.author?.role, undefined, 'author role is never selected or returned');
+assert.equal('verificationExpiresAt' in (feed.find((post) => post.id === 'public-post')?.author ?? {}), false, 'feed authors never expose the verification expiry timestamp');
 assert.ok(postLimits.every((limit) => limit <= 300), 'feed candidate reads are bounded');
 assert.ok(
   selectedColumns.some(({ table, columns }) => table === 'posts' && !columns.includes('moderationNote') && !columns.includes('removedBy')),

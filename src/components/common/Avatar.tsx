@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { sanitizeAvatarUrl } from '../../lib/mediaUrl';
 
 interface AvatarProps {
   src?: string;
@@ -23,8 +24,11 @@ export const Avatar: React.FC<AvatarProps> = ({
   onClick,
   online,
 }) => {
-  const rawSrc = src || avatarUrl || photoURL || profileImage;
-  const imageSrc = typeof rawSrc === 'string' ? rawSrc.trim() : '';
+  const imageSrc =
+    sanitizeAvatarUrl(src) ||
+    sanitizeAvatarUrl(avatarUrl) ||
+    sanitizeAvatarUrl(photoURL) ||
+    sanitizeAvatarUrl(profileImage);
   const [hasError, setHasError] = useState(false);
 
   // Reset error state when the image source changes

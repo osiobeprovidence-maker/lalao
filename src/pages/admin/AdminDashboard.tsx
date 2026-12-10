@@ -1,6 +1,5 @@
 import React from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   Users,
   Building2,
@@ -44,15 +43,19 @@ const StatCard: React.FC<{
 );
 
 export const AdminDashboard: React.FC = () => {
-  const role = useQuery(api.admin.getMyRole);
+  const role = useBackendQuery<string>(null, 'app-user', 'getMyRole');
   
-  const stats = useQuery(
-    api.admin.getDashboardStats, 
-    role === 'super_admin' || role === 'admin' || role === 'editor' ? {} : "skip"
+  const stats = useBackendQuery<any>(
+    null,
+    'app-user',
+    'getDashboardStats',
+    role === 'super_admin' || role === 'admin' || role === 'editor' ? {} : 'skip'
   );
-  const auditLog = useQuery(
-    api.admin.listAuditLog, 
-    role === 'super_admin' || role === 'admin' || role === 'editor' ? { limit: 8 } : "skip"
+  const auditLog = useBackendQuery<any[]>(
+    null,
+    'app-user',
+    'listAuditLog',
+    role === 'super_admin' || role === 'admin' || role === 'editor' ? { limit: 8 } : 'skip'
   );
 
   const systemServices = [

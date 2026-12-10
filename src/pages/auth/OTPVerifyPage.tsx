@@ -2,16 +2,19 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowLeft, Loader2, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { AppIcon } from '../../components/common/AppIcon';
-import { useAction } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useAuth } from '../../context/AuthContext';
+import { invokeSupabaseFunction } from '../../lib/supabase';
 
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
 
 export const OTPVerifyPage: React.FC = () => {
   const navigate = useNavigate();
-  const sendVerificationOtp = useAction(api.emails.sendOtpEmail);
-  const verifyOtp = useAction(api.emails.verifyOtp);
+  const { isAuthenticated } = useAuth();
+  const sendVerificationOtp = (args: Record<string, unknown> = {}) =>
+    invokeSupabaseFunction<any>('app-user', { operation: 'sendOtpEmail', payload: args });
+  const verifyOtp = (args: Record<string, unknown> = {}) =>
+    invokeSupabaseFunction<any>('app-user', { operation: 'verifyOtp', payload: args });
   const { state } = useLocation();
   const email = (state as any)?.email ?? '';
 
@@ -59,6 +62,10 @@ export const OTPVerifyPage: React.FC = () => {
   };
 
   const handleVerify = async () => {
+    if (!verifyOtp) {
+      setError('Email-code verification is currently unavailable. Please try again later.');
+      return;
+    }
     const code = otp.join('');
     if (code.length !== OTP_LENGTH) {
       setError('Please enter all 6 digits.');
@@ -94,6 +101,10 @@ export const OTPVerifyPage: React.FC = () => {
 
   const handleResend = async () => {
     if (resendCooldown > 0 || sending) return;
+    if (!sendVerificationOtp) {
+      setError('Email-code delivery is currently unavailable. Please try again later.');
+      return;
+    }
     setSending(true);
     setError('');
     setOtp(Array(OTP_LENGTH).fill(''));
@@ -218,13 +229,13 @@ export const OTPVerifyPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleResend}
-                disabled={resendCooldown > 0 || sending}
+                disabled={resendCooldown > 0 || sending || !sendVerificationOtp}
                 className={`font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  resendCooldown > 0 || sending ? 'text-theme-tertiary' : 'text-[#5E43F3] hover:text-[#4E34E0]'
+                  resendCooldown > 0 || sending || !sendVerificationOtp ? 'text-theme-tertiary' : 'text-[#5E43F3] hover:text-[#4E34E0]'
                 }`}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${sending ? 'animate-spin' : ''}`} />
-                {sending ? 'Sending…' : resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
+                {!sendVerificationOtp ? 'Email verification unavailable' : sending ? 'Sending…' : resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
               </button>
             </div>
           </>

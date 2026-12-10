@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 import { Search, Shield, UserX, UserCheck, ChevronDown } from 'lucide-react';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -27,15 +27,15 @@ export const AdminUsers: React.FC = () => {
     newRole?: string;
   } | null>(null);
 
-  const users = useQuery(api.admin.listUsers, {
+  const users = useBackendQuery<any[]>(null, 'app-user', 'listUsers', {
     search: search || undefined,
     role: roleFilter || undefined,
     limit: 100,
   });
 
-  const changeRole = useMutation(api.admin.changeUserRole);
-  const suspend = useMutation(api.admin.suspendUser);
-  const restore = useMutation(api.admin.restoreUser);
+  const changeRole = useBackendMutation(null, 'app-user', 'changeUserRole');
+  const suspend = useBackendMutation(null, 'app-user', 'suspendUser');
+  const restore = useBackendMutation(null, 'app-user', 'restoreUser');
 
   const handleRoleChange = async (userId: string, role: string) => {
     await changeRole({ userId: userId as any, role: role as any });

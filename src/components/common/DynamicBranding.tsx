@@ -1,9 +1,14 @@
 import React, { useEffect } from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 export const DynamicBranding: React.FC = () => {
-  const settings = useQuery(api.platformSettings.getBrandingSettings);
+  const settings = useBackendQuery<any>(
+    null,
+    'app-user',
+    'getBrandingSettings',
+    {},
+    { unauthenticatedFallback: null },
+  );
 
   useEffect(() => {
     if (!settings) return;
@@ -11,6 +16,8 @@ export const DynamicBranding: React.FC = () => {
     // 1. Update Browser Title
     if (settings.browserTitle) {
       document.title = settings.browserTitle;
+    } else {
+      document.title = 'Lalao';
     }
 
     // 2. Update Favicons
@@ -45,6 +52,9 @@ export const DynamicBranding: React.FC = () => {
         document.head.appendChild(metaTheme);
       }
       metaTheme.setAttribute('content', settings.primaryColor);
+    } else {
+      const metaTheme = document.querySelector("meta[name='theme-color']");
+      metaTheme?.setAttribute('content', '#5E43F3');
     }
 
     // 4. Update PWA Manifest (only when custom branding is set)

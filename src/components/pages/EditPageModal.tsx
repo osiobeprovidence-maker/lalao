@@ -15,9 +15,9 @@ import { Page } from '../../types';
 import { useLalao } from '../../context/LalaoContext';
 import { uploadImageToCloudinary, uploadImageWithFallback } from '../../lib/cloudinary';
 
-import { useQuery, useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
+import { useBackendMutation, useBackendQuery } from "../../hooks/useSupabaseBackend";
 
 interface EditPageModalProps {
   page: Page;
@@ -70,11 +70,13 @@ export const EditPageModal: React.FC<EditPageModalProps> = ({
   const [activeTab, setActiveTab] = useState<'profile' | 'locations'>('profile');
 
   // Queries & Mutations for Locations
-  const locations = useQuery(api.pages.getPageLocations, { pageId: page.id as Id<"pages"> }) || [];
-  const addLocation = useMutation(api.pages.addPageLocation);
-  const generateConvexUploadUrl = useMutation(api.social.generateUploadUrl);
-  const resolveStorageUrl = useMutation(api.social.resolveStorageUrl);
-  const removeLocation = useMutation(api.pages.removePageLocation);
+  const locations = useBackendQuery<any[]>(api.pages.getPageLocations, 'app-social', 'getPageLocations', { pageId: page.id }) || [];
+  const addLocation = useBackendMutation(api.pages.addPageLocation, 'app-social', 'addPageLocation');
+  const generateUploadUrlMutation = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const resolveStorageUrlMutation = useBackendMutation(null, 'app-social', 'resolveStorageUrl');
+  const generateConvexUploadUrl = async () => generateUploadUrlMutation({});
+  const resolveStorageUrl = async (args: any) => resolveStorageUrlMutation(args);
+  const removeLocation = useBackendMutation(api.pages.removePageLocation, 'app-social', 'removePageLocation');
 
   const [name, setName] = useState(page.name);
   const [username, setUsername] = useState(page.username);

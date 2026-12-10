@@ -24,9 +24,10 @@ import {
 } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { EmojiPickerPopover } from '../create/EmojiPickerPopover';
-import { useMutation } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { compressImage } from '../../lib/imageCompression';
+import { UserIdentity } from '../common/UserIdentity';
+import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 
 interface CreateCycleModalProps {
   isOpen: boolean;
@@ -230,7 +231,8 @@ type StickerLayer = {
 
 export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onClose }) => {
   const { location, postCycleStory, permissions, setActivePermissionPrompt, triggerShareToast, currentUser } = useLalao();
-  const generateUploadUrl = useMutation(api.social.generateUploadUrl);
+  const generateUploadUrlMutation = useBackendMutation(null, 'app-social', 'generateUploadUrl');
+  const generateUploadUrl = async () => generateUploadUrlMutation({});
 
   const [step, setStep] = useState<CreateStep>('choose');
   const [contentType, setContentType] = useState<ContentType>('photo');
@@ -1497,7 +1499,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                         <div className="w-9 h-9 rounded-full bg-theme-inverse flex items-center justify-center text-theme-text-inverse text-sm font-bold">
                           {user.name[0]?.toUpperCase()}
                         </div>
-                        <span className="text-white text-sm font-medium">{user.name}</span>
+                        <UserIdentity user={user} className="text-sm font-medium text-white" badgeSize="xs" />
                       </div>
                       <button
                         type="button"

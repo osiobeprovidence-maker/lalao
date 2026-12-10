@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { ArrowLeft, BadgeCheck, Briefcase, Check, BookOpen, Clock3, ExternalLink, Send, Clapperboard } from 'lucide-react';
 import { useLalao } from '../../context/LalaoContext';
 import { VerificationBadge } from '../common/VerificationBadge';
+import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 interface CreatorSubscriptionsSubpageProps {
   onBack: () => void;
@@ -17,8 +17,8 @@ export const CreatorSubscriptionsSubpage: React.FC<CreatorSubscriptionsSubpagePr
 }) => {
   const { currentUser, subscription, isCreatorPremiumActive, openCreatorSubscription, openCreatorHub, triggerShareToast } = useLalao();
   const navigate = useNavigate();
-  const application = useQuery(api.creators.getMyProfessionalCreatorApplication);
-  const applyForProfessionalCreator = useMutation(api.creators.applyForProfessionalCreator);
+  const application = useBackendQuery<any>(api.creators.getMyProfessionalCreatorApplication, 'app-user', 'getMyProfessionalCreatorApplication');
+  const applyForProfessionalCreator = useBackendMutation(api.creators.applyForProfessionalCreator, 'app-user', 'applyForProfessionalCreator');
   const [creatorType, setCreatorType] = useState<'manga' | 'short_movie'>('manga');
   const [publisherName, setPublisherName] = useState('');
   const [portfolioUrl, setPortfolioUrl] = useState('');
@@ -106,7 +106,7 @@ export const CreatorSubscriptionsSubpage: React.FC<CreatorSubscriptionsSubpagePr
                         : 'Standard Verified'
                       : 'Unverified'}
                   </span>
-                  <VerificationBadge tier={subscription.tier} size="xs" />
+                  <VerificationBadge user={currentUser} size="xs" />
                 </div>
                 <p className="text-[11px] text-theme-tertiary mt-1 leading-snug">
                   {subscription.status === 'active'

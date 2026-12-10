@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   Building2,
   Plus,
@@ -37,7 +37,7 @@ const ROLE_BADGE: Record<string, { label: string; icon: React.ReactNode; color: 
 };
 
 export const MyPagesView: React.FC = () => {
-  const myPages = useQuery(api.pages.getMyPages);
+  const myPages = useBackendQuery<any[]>(api.pages.getMyPages, 'app-social', 'getMyPages', {}, { unauthenticatedFallback: [] });
   const { setActiveTab } = useLalao();
   const [managingPage, setManagingPage] = useState<any | null>(null);
 

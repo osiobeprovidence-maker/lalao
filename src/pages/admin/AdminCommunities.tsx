@@ -1,7 +1,6 @@
 // @ts-nocheck
 import React, { useState } from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   Users,
   Building2,
@@ -41,8 +40,8 @@ const StatCard: React.FC<{
 
 export const AdminCommunities: React.FC = () => {
   const navigate = useNavigate();
-  const stats = useQuery(api.admin.getCommunityDashboardStats);
-  const communities = useQuery(api.admin.listCommunities) || [];
+  const stats = useBackendQuery<any>(null, 'app-user', 'getCommunityDashboardStats');
+  const communities = useBackendQuery<any[]>(null, 'app-user', 'listCommunities') || [];
   
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);

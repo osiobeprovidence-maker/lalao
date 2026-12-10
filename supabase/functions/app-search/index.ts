@@ -1,16 +1,24 @@
 import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';
+import { sanitizeAvatarUrl } from '../_shared/mediaUrl.ts';
 
 function jsonError(error: string, status: number): Response {
   return Response.json({ error }, { status });
 }
 
 function verification(user: Record<string, unknown>) {
-  const tier = user.verificationTier;
+  const rawTier = user.verificationTier;
+  const tier = rawTier === 'creator_premium' ? 'creator' : rawTier;
   const status = user.verificationStatus;
-  const expiresAt = user.verificationExpiresAt;
-  const verified = Boolean(tier && tier !== 'none' && (!status || status === 'active')
-    && (!expiresAt || typeof expiresAt === 'number' && expiresAt > Date.now()));
-  return { isVerified: verified, verificationTier: verified ? tier : 'none' };
+  const expiresAt = typeof user.verificationExpiresAt === 'number' ? user.verificationExpiresAt : undefined;
+  const verified = Boolean(
+    typeof tier === 'string' && tier !== '' && tier !== 'none'
+    && (!status || status === 'active')
+    && (expiresAt === undefined || expiresAt === 0 || expiresAt > Date.now()),
+  );
+  return {
+    isVerified: verified,
+    verificationTier: verified ? tier : 'none',
+  };
 }
 
 export default {
@@ -22,8 +30,15 @@ export default {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return jsonError('Invalid request.', 400);
 
     const input = body as { operation?: unknown; payload?: unknown };
-    const operation = input.operation;
-    if (!['getRecentSearches', 'recordRecentSearch', 'removeRecentSearch', 'clearAllRecentSearches'].includes(String(operation))) {
+    const operation = String(input.operation ?? '');
+    const supportedSearchOps = [
+      'getRecentSearches', 'recordRecentSearch', 'removeRecentSearch', 'clearAllRecentSearches',
+      'globalSearch', 'listUsersForExplore',
+      'getOnboardingRecommendations', 'getCommunityRecommendations', 'getSuggestedForYou',
+      'dismissRecommendation', 'trackInteraction',
+      'getPageDiscoveryPreference', 'setPageDiscoveryPreference',
+    ];
+    if (!supportedSearchOps.includes(operation)) {
       return jsonError('Unsupported search operation.', 400);
     }
 
@@ -32,6 +47,363 @@ export default {
       const currentUser = context.currentUser;
       if (!currentUser || typeof currentUser._id !== 'string') return jsonError('Lalao profile not found.', 404);
       const userId = currentUser._id;
+      const payload = input.payload && typeof input.payload === 'object' && !Array.isArray(input.payload)
+        ? (input.payload as Record<string, unknown>)
+        : {};
+
+      const formatRelative = (ms: unknown): string => {
+        const n = Number(ms);
+        if (!Number.isFinite(n) || n <= 0) return 'Just now';
+        const diff = Date.now() - n;
+        const mins = Math.floor(diff / 60_000);
+        const hrs = Math.floor(diff / 3_600_000);
+        const days = Math.floor(diff / 86_400_000);
+        if (mins < 1) return 'Just now';
+        if (mins < 60) return `${mins}m ago`;
+        if (hrs < 24) return `${hrs}h ago`;
+        if (days === 1) return 'Yesterday';
+        return new Date(n).toLocaleDateString();
+      };
+
+      if (operation === 'globalSearch') {
+        const q = typeof payload.query === 'string' ? payload.query.trim() : '';
+        if (!q) return Response.json({ people: [], content: [], pages: [], events: [], products: [], isEmpty: true });
+        const filter = typeof payload.filter === 'string' && payload.filter.trim() ? payload.filter.trim().toLowerCase() : 'all';
+        const safeLike = `%${q.replace(/[%_,()]/g, ' ').trim()}%`;
+
+        const followsRes = await admin.from('follows').select('followingId').eq('followerId', userId);
+        const followingIds = new Set((followsRes.data ?? []).map((f: any) => String(f.followingId)));
+
+        let peopleResults: any[] = [];
+        let contentResults: any[] = [];
+        let pageResults: any[] = [];
+        let eventResults: any[] = [];
+        let productResults: any[] = [];
+
+        if (filter === 'all' || filter === 'people' || filter === 'ranking') {
+          const { data: matchedUsers } = await admin.from('users')
+            .select('_id,name,username,avatarUrl,userType,locationName,latitude,longitude,bio,followersCount,followingCount,publicIdentityType,verificationTier,verificationStatus,verificationExpiresAt,suspended')
+            .or(`name.ilike.${safeLike},username.ilike.${safeLike}`)
+            .limit(25);
+          peopleResults = (matchedUsers ?? [])
+            .filter((u: any) => !u.suspended)
+            .map((u: any) => ({
+              id: u._id,
+              name: u.name || 'Unknown',
+              username: u.username || 'unknown',
+              ...verification(u),
+              avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+              userType: u.userType || 'person',
+              location: u.locationName || '',
+              latitude: u.latitude,
+              longitude: u.longitude,
+              bio: u.bio || '',
+              followersCount: u.followersCount ?? 0,
+              followingCount: u.followingCount ?? 0,
+              isFollowing: u._id !== userId && followingIds.has(String(u._id)),
+              publicIdentityType: u.publicIdentityType || 'display_name',
+            }));
+        }
+
+        if (filter === 'all' || filter === 'content' || filter === 'video' || filter === 'videos') {
+          const { data: matchedPosts } = await admin.from('posts')
+            .select('_id,authorId,text,mediaUrl,mediaType,muxPlaybackId,location,createdAt,likesCount,commentsCount,repostsCount,audience,replyPermission,gifUrl,pollQuestion,pollOptions,rallyRefId,pageRefId,moderationStatus')
+            .ilike('text', safeLike)
+            .neq('moderationStatus', 'removed')
+            .order('createdAt', { ascending: false })
+            .limit(25);
+          const filteredPosts = (matchedPosts ?? []).filter((p: any) => {
+            if ((p.audience === 'closeFriends' || p.audience === 'community') && p.authorId !== userId) return false;
+            const isVideo = p.mediaType === 'video' || Boolean(p.muxPlaybackId);
+            if ((filter === 'video' || filter === 'videos') && !isVideo) return false;
+            return true;
+          });
+          const authorIds = [...new Set(filteredPosts.map((p: any) => String(p.authorId)))];
+          const postIds = filteredPosts.map((p: any) => String(p._id));
+          const [authorsRes, likesRes] = await Promise.all([
+            authorIds.length ? admin.from('users').select('_id,name,username,avatarUrl,userType,followersCount,followingCount,verificationTier,verificationStatus,verificationExpiresAt').in('_id', authorIds) : Promise.resolve({ data: [] }),
+            postIds.length ? admin.from('likes').select('targetId').eq('userId', userId).eq('targetType', 'post').in('targetId', postIds) : Promise.resolve({ data: [] }),
+          ]);
+          const authorsMap = new Map<string, Record<string, any>>((authorsRes.data ?? []).map((a: any) => [String(a._id), a]));
+          const likedIds = new Set((likesRes.data ?? []).map((l: any) => String(l.targetId)));
+          contentResults = filteredPosts.flatMap((p: any) => {
+            const author = authorsMap.get(String(p.authorId));
+            if (!author) return [];
+            return [{
+              id: p._id,
+              text: p.text,
+              mediaUrl: p.mediaUrl || undefined,
+              mediaType: p.mediaType,
+              muxPlaybackId: p.muxPlaybackId,
+              location: p.location,
+              createdAt: formatRelative(p.createdAt),
+              likesCount: p.likesCount ?? 0,
+              commentsCount: p.commentsCount ?? 0,
+              repostsCount: p.repostsCount ?? 0,
+              isLiked: likedIds.has(String(p._id)),
+              isReposted: false,
+              audience: p.audience ?? 'everyone',
+              replyPermission: p.replyPermission ?? 'everyone',
+              gifUrl: p.gifUrl,
+              poll: p.pollQuestion ? { question: p.pollQuestion, options: p.pollOptions || [] } : undefined,
+              rallyRefId: p.rallyRefId,
+              pageRefId: p.pageRefId,
+              author: {
+                id: author._id,
+                name: author.name || 'Unknown',
+                username: author.username || 'unknown',
+                ...verification(author),
+                avatar: sanitizeAvatarUrl(author.avatarUrl) || sanitizeAvatarUrl(author.avatar) || '',
+                userType: author.userType || 'person',
+                followersCount: author.followersCount ?? 0,
+                followingCount: author.followingCount ?? 0,
+                isFollowing: author._id !== userId && followingIds.has(String(author._id)),
+              },
+              comments: [],
+            }];
+          });
+        }
+
+        if (filter === 'all' || filter === 'pages' || filter === 'shop') {
+          const { data: matchedPages } = await admin.from('pages')
+            .select('*')
+            .or(`name.ilike.${safeLike},username.ilike.${safeLike},category.ilike.${safeLike}`)
+            .limit(20);
+          const pageIds = (matchedPages ?? []).map((p: any) => String(p._id));
+          const pageFollowsRes = pageIds.length
+            ? await admin.from('pageFollowers').select('pageId').eq('userId', userId).in('pageId', pageIds)
+            : { data: [] };
+          const followedPages = new Set((pageFollowsRes.data ?? []).map((pf: any) => String(pf.pageId)));
+          pageResults = (matchedPages ?? [])
+            .filter((p: any) => {
+              if (filter === 'pages' && p.type === 'business') return false;
+              if (filter === 'shop' && p.type !== 'business') return false;
+              return true;
+            })
+            .map((p: any) => ({
+              id: p._id,
+              ownerId: p.ownerId,
+              name: p.name,
+              username: p.username,
+              type: p.type,
+              badge: p.badge,
+              description: p.description || '',
+              location: p.location || '',
+              avatar: p.avatar || '',
+              coverImage: p.coverImage || '',
+              category: p.category || '',
+              followersCount: p.followersCount ?? 0,
+              isFollowing: followedPages.has(String(p._id)),
+              globalDiscoveryStatus: p.globalDiscoveryStatus ?? 'global',
+              serviceAreas: p.serviceAreas ?? [],
+              isOnlineBusiness: p.isOnlineBusiness ?? false,
+            }));
+        }
+
+        if (filter === 'all' || filter === 'events') {
+          const { data: matchedEvents } = await admin.from('pageEvents')
+            .select('*')
+            .or(`title.ilike.${safeLike},description.ilike.${safeLike},location.ilike.${safeLike}`)
+            .limit(20);
+          eventResults = (matchedEvents ?? []).map((e: any) => ({
+            id: e._id,
+            pageId: e.pageId,
+            title: e.title,
+            type: e.type,
+            coverImage: e.coverImage || '',
+            date: e.date,
+            time: e.time,
+            location: e.location,
+            isOnline: Boolean(e.isOnline),
+            registrationStatus: e.registrationStatus,
+            isTicketed: Boolean(e.isTicketed),
+            ticketPrice: e.ticketPrice,
+            description: e.description || '',
+          }));
+        }
+
+        if (filter === 'all' || filter === 'shop') {
+          const { data: matchedProducts } = await admin.from('products')
+            .select('*')
+            .or(`name.ilike.${safeLike},description.ilike.${safeLike},category.ilike.${safeLike}`)
+            .eq('status', 'active')
+            .limit(20);
+          productResults = (matchedProducts ?? []).map((pr: any) => ({
+            id: pr._id,
+            pageId: pr.pageId,
+            name: pr.name,
+            description: pr.description || '',
+            price: pr.price,
+            currency: pr.currency || 'NGN',
+            category: pr.category || '',
+            image: pr.image || '',
+            images: pr.images || [],
+            inStock: pr.inStock !== false,
+            stockQuantity: pr.stockQuantity,
+          }));
+        }
+
+        return Response.json({
+          people: peopleResults,
+          content: contentResults,
+          pages: pageResults,
+          events: eventResults,
+          products: productResults,
+          isEmpty: !peopleResults.length && !contentResults.length && !pageResults.length && !eventResults.length && !productResults.length,
+        });
+      }
+
+      if (operation === 'listUsersForExplore') {
+        const limit = Math.min(100, Math.max(1, Number(payload.limit ?? 50)));
+        const [usersRes, followsRes] = await Promise.all([
+          admin.from('users')
+            .select('_id,name,username,avatarUrl,userType,bio,locationName,latitude,longitude,followersCount,followingCount,publicIdentityType,verificationTier,verificationStatus,verificationExpiresAt,suspended')
+            .eq('onboardingStep', 'complete')
+            .order('followersCount', { ascending: false })
+            .limit(limit),
+          admin.from('follows').select('followingId').eq('followerId', userId),
+        ]);
+        if (usersRes.error) return jsonError('Could not load explore users.', 500);
+        const followingIds = new Set((followsRes.data ?? []).map((f: any) => String(f.followingId)));
+        const items = (usersRes.data ?? [])
+          .filter((u: any) => !u.suspended && u._id !== userId)
+          .map((u: any) => ({
+            id: u._id,
+            name: u.name || 'User',
+            username: u.username || 'user',
+            avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+            userType: u.userType || 'person',
+            bio: u.bio || '',
+            location: u.locationName || '',
+            latitude: u.latitude,
+            longitude: u.longitude,
+            followersCount: u.followersCount ?? 0,
+            followingCount: u.followingCount ?? 0,
+            isFollowing: followingIds.has(String(u._id)),
+            publicIdentityType: u.publicIdentityType || 'display_name',
+            ...verification(u),
+          }));
+        return Response.json(items);
+      }
+
+      if (operation === 'getOnboardingRecommendations' || operation === 'getCommunityRecommendations' || operation === 'getSuggestedForYou') {
+        const limit = Math.min(30, Math.max(1, Number(payload.limit ?? 12)));
+        const [dismissedRes, followsRes, pageFollowsRes, recsRes] = await Promise.all([
+          admin.from('recommendationDismissals').select('targetId').eq('userId', userId),
+          admin.from('follows').select('followingId').eq('followerId', userId),
+          admin.from('pageFollowers').select('pageId').eq('userId', userId),
+          admin.from('recommendations').select('*').eq('active', true).order('priority', { ascending: false }).limit(50),
+        ]);
+        const dismissedIds = new Set((dismissedRes.data ?? []).map((d: any) => String(d.targetId)));
+        const followingIds = new Set((followsRes.data ?? []).map((f: any) => String(f.followingId)));
+        const followedPageIds = new Set((pageFollowsRes.data ?? []).map((p: any) => String(p.pageId)));
+
+        const curated = recsRes.data ?? [];
+        const curatedUserIds = curated.filter((r: any) => r.targetType === 'user').map((r: any) => String(r.targetId));
+        const curatedPageIds = curated.filter((r: any) => r.targetType === 'page' || r.targetType === 'community').map((r: any) => String(r.targetId));
+
+        const [usersRes, pagesRes] = await Promise.all([
+          admin.from('users')
+            .select('_id,name,username,avatarUrl,bio,locationName,followersCount,followingCount,verificationTier,verificationStatus,verificationExpiresAt,suspended')
+            .eq('onboardingStep', 'complete')
+            .neq('_id', userId)
+            .order('followersCount', { ascending: false })
+            .limit(40),
+          admin.from('pages')
+            .select('_id,ownerId,name,username,type,badge,avatar,coverImage,description,category,location,followersCount')
+            .order('followersCount', { ascending: false })
+            .limit(30),
+        ]);
+
+        const peopleCandidates = (usersRes.data ?? [])
+          .filter((u: any) => !u.suspended && !followingIds.has(String(u._id)) && !dismissedIds.has(String(u._id)))
+          .sort((a: any, b: any) => (curatedUserIds.includes(String(b._id)) ? 1 : 0) - (curatedUserIds.includes(String(a._id)) ? 1 : 0))
+          .slice(0, limit)
+          .map((u: any) => ({
+            id: u._id,
+            _id: u._id,
+            targetType: 'user',
+            name: u.name || 'User',
+            username: u.username || 'user',
+            avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+            avatarUrl: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+            bio: u.bio || '',
+            location: u.locationName || '',
+            followersCount: u.followersCount ?? 0,
+            followingCount: u.followingCount ?? 0,
+            isFollowing: false,
+            ...verification(u),
+          }));
+
+        const pageCandidates = (pagesRes.data ?? [])
+          .filter((p: any) => p.ownerId !== userId && !followedPageIds.has(String(p._id)) && !dismissedIds.has(String(p._id)))
+          .sort((a: any, b: any) => (curatedPageIds.includes(String(b._id)) ? 1 : 0) - (curatedPageIds.includes(String(a._id)) ? 1 : 0))
+          .slice(0, limit)
+          .map((p: any) => ({
+            id: p._id,
+            _id: p._id,
+            targetType: 'page',
+            name: p.name,
+            username: p.username,
+            type: p.type,
+            badge: p.badge || (p.type === 'organization' ? 'ORG' : 'BIZ'),
+            avatar: p.avatar || '',
+            coverImage: p.coverImage || '',
+            description: p.description || '',
+            category: p.category || '',
+            location: p.location || '',
+            followersCount: p.followersCount ?? 0,
+            isFollowing: false,
+          }));
+
+        if (operation === 'getCommunityRecommendations') {
+          return Response.json(pageCandidates);
+        }
+        if (operation === 'getOnboardingRecommendations') {
+          return Response.json({ people: peopleCandidates, pages: pageCandidates, communities: pageCandidates });
+        }
+        return Response.json({ people: peopleCandidates, pages: pageCandidates, items: [...peopleCandidates, ...pageCandidates].slice(0, limit) });
+      }
+
+      if (operation === 'dismissRecommendation') {
+        const targetId = typeof payload.targetId === 'string' ? payload.targetId.trim() : '';
+        if (!targetId) return jsonError('Invalid recommendation target.', 400);
+        const now = Date.now();
+        await admin.from('recommendationDismissals').insert({
+          _id: `recdism_${crypto.randomUUID().replaceAll('-', '')}`,
+          _creationTime: now,
+          userId,
+          targetId,
+          createdAt: now,
+        });
+        return Response.json({ dismissed: true });
+      }
+
+      if (operation === 'trackInteraction') {
+        const targetId = typeof payload.targetId === 'string' ? payload.targetId.trim() : '';
+        const recommendationType = typeof payload.recommendationType === 'string' ? payload.recommendationType : 'user';
+        const action = typeof payload.action === 'string' ? payload.action : 'view';
+        if (!targetId) return Response.json({ tracked: false });
+        const now = Date.now();
+        await admin.from('recommendationInteractions').insert({
+          _id: `recint_${crypto.randomUUID().replaceAll('-', '')}`,
+          _creationTime: now,
+          userId,
+          recommendationType,
+          targetId,
+          action,
+          createdAt: now,
+        });
+        return Response.json({ tracked: true });
+      }
+
+      if (operation === 'getPageDiscoveryPreference') {
+        return Response.json({ mode: 'smart', showGlobalPages: true });
+      }
+
+      if (operation === 'setPageDiscoveryPreference') {
+        return Response.json({ success: true });
+      }
 
       if (operation === 'getRecentSearches') {
         const rawLimit = (input.payload as { limit?: unknown } | null)?.limit;
@@ -59,7 +431,7 @@ export default {
               ...item,
               title: user.name || item.title || 'User',
               subtitle: user.username ? `@${user.username}` : item.subtitle,
-              avatarUrl: user.avatarUrl || item.avatarUrl,
+              avatarUrl: sanitizeAvatarUrl(user.avatarUrl) || sanitizeAvatarUrl(item.avatarUrl) || undefined,
               ...verification(user),
             };
             return { ...item, isVerified: false, verificationTier: 'none' };

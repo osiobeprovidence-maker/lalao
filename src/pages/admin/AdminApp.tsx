@@ -53,8 +53,8 @@ import { AdminRewards } from './AdminRewards';
 import { AdminChatRooms } from './AdminChatRooms';
 import { useAuth } from '../../context/AuthContext';
 import { useLalao } from '../../context/LalaoContext';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
+
 import { useNavigate } from 'react-router-dom';
 
 export const AdminApp: React.FC = () => {
@@ -62,8 +62,8 @@ export const AdminApp: React.FC = () => {
   const navigate = useNavigate();
   const { logout } = useAuth();
   const { platformSettings } = useLalao();
-  const role = useQuery(api.admin.getMyRole);
-  const destroyAdminSession = useMutation(api.admin.destroyAdminSession);
+  const role = useBackendQuery<string>(null, 'app-user', 'getMyRole');
+  const destroyAdminSession = useBackendMutation(null, 'app-user', 'destroyAdminSession');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
 
   const handleExit = async () => {

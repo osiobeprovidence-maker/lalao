@@ -13,11 +13,11 @@ import {
   ChevronRight,
   ExternalLink,
 } from 'lucide-react';
-import { useQuery } from 'convex/react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { VerificationBadge } from '../common/VerificationBadge';
-import { getPublicIdentityLabel } from '../common/UserIdentity';
+import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Avatar } from '../common/Avatar';
 import { CreatorRankingItem } from '../../types';
 
@@ -39,7 +39,7 @@ export const CreatorRankingsView: React.FC<CreatorRankingsViewProps> = ({
   const [category, setCategory] = useState<'trending' | 'most_followed' | 'most_loved' | 'content_leaders' | 'rising'>('trending');
   const [timePeriod, setTimePeriod] = useState<'today' | 'week' | 'month' | 'all_time'>('week');
 
-  const rankingsData = useQuery(api.creators.getCreatorRankings, {
+  const rankingsData = useBackendQuery<any>(api.creators.getCreatorRankings, 'app-user', 'getCreatorRankings', {
     category,
     timePeriod,
     limit: 30,
@@ -156,7 +156,7 @@ export const CreatorRankingsView: React.FC<CreatorRankingsViewProps> = ({
                   <span className="text-xs font-black text-theme-primary truncate">
                     You are #{rankingsData.currentUserRank.rank} in {activeCategoryObj.label}
                   </span>
-                  <VerificationBadge tier={currentUser?.verificationTier || 'creator'} size="xs" />
+                  <VerificationBadge user={currentUser} size="xs" />
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] mt-0.5">
                   {rankingsData.currentUserRank.movement > 0 ? (
@@ -259,12 +259,10 @@ export const CreatorRankingsView: React.FC<CreatorRankingsViewProps> = ({
                   {/* Name, Badge, Category, Metric */}
                   <div className="col-start-3 row-start-1 min-w-0">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="min-w-0 truncate font-black text-sm text-theme-primary hover:underline">
-                        {getPublicIdentityLabel(item.user)}
-                      </span>
-                      <VerificationBadge
-                        tier={item.user.verificationTier || 'creator'}
-                        size="xs"
+                      <UserIdentity
+                        user={item.user}
+                        className="min-w-0 truncate font-black text-sm text-theme-primary hover:underline"
+                        badgeSize="xs"
                       />
                     </div>
 

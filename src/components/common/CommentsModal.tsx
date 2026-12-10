@@ -4,11 +4,10 @@ import { X, Send, Heart, CornerDownRight, Pin, CheckCircle, Search, Smile, Image
 import { CommentComposer } from './CommentComposer';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from './Avatar';
-import { VerificationBadge } from './VerificationBadge';
-import { getPublicIdentityLabel } from './UserIdentity';
-import { useQuery } from 'convex/react';
+import { getPublicIdentityLabel, UserIdentity } from './UserIdentity';
 import { api } from '../../../convex/_generated/api';
 import { VideoPlayer } from '../feed/VideoPlayer';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 
 const QUICK_EMOJIS = ['❤️', '🙌', '🔥', '👏', '🎉', '😍', '🎊', '🍾'];
 
@@ -67,15 +66,12 @@ export const CommentThread = ({
       <div className="min-w-0 flex-1">
         <div className={`rounded-2xl ${depth === 0 ? 'bg-theme-base px-3 py-2.5' : 'bg-theme-surface border border-theme-divider-light px-2.5 py-2'}`}>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span
+            <UserIdentity
+              user={comment.author}
               onClick={() => setActiveUserProfile(comment.author)}
               className="cursor-pointer text-[11px] font-bold text-theme-primary hover:underline"
-            >
-              {getPublicIdentityLabel(comment.author)}
-            </span>
-            <VerificationBadge user={comment.author} size="xs" />
-            <span className="hidden">
-            </span>
+              badgeSize="xs"
+            />
             {isPostAuthor && <span className="rounded bg-theme-surface-active px-1.5 py-0.2 text-[9px] font-medium text-theme-secondary">Author</span>}
             <span className="text-[10px] text-theme-tertiary">{comment.createdAt}</span>
           </div>
@@ -155,7 +151,13 @@ export const CommentsModal: React.FC = () => {
   } = useLalao();
 
   const post = posts.find((p) => p.id === activeCommentsPostId);
-  const comments = useQuery(api.social.getCommentsForPost, activeCommentsPostId ? { postId: activeCommentsPostId as Id<"posts"> } : "skip");
+  const comments = useBackendQuery<any[]>(
+    api.social.getCommentsForPost,
+    'app-social',
+    'getCommentsForPost',
+    activeCommentsPostId ? { postId: activeCommentsPostId } : 'skip',
+    { unauthenticatedFallback: [] },
+  );
 
   const [commentText, setCommentText] = useState('');
   const [replyingTo, setReplyingTo] = useState<{ commentId: string; username: string } | null>(null);
@@ -239,7 +241,7 @@ export const CommentsModal: React.FC = () => {
               <Avatar src={post.author.avatar} alt={getPublicIdentityLabel(post.author)} size="xs" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-theme-primary">{getPublicIdentityLabel(post.author)}</span>
+                  <UserIdentity user={post.author} className="text-xs font-semibold text-theme-primary" badgeSize="xs" />
                   <span className="text-[10px] text-theme-tertiary">· {post.createdAt}</span>
                 </div>
                 <p className="mt-0.5 line-clamp-2 text-xs text-theme-secondary leading-normal">{post.text}</p>

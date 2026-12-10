@@ -21,9 +21,9 @@ import {
   Compass,
   MessageCircle,
 } from 'lucide-react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery, useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
+import { VerificationBadge } from '../common/VerificationBadge';
 import { PlumMemberModal } from './PlumMemberModal';
 import { DATING_GOAL_OPTIONS, getDatingGoalOption } from './datingGoals';
 
@@ -79,12 +79,12 @@ export const PlumMembers: React.FC<PlumMembersProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   // 1. Fetch current authenticated user's own profile separately
-  const eligibility = useQuery(api.plum.getPlumEligibility);
+  const eligibility = useBackendQuery<any>(null, 'app-social', 'getPlumEligibility');
   const myProfile = propsMyProfile ?? eligibility?.profile;
   const currentUserId = eligibility?.userId || myProfile?.userId;
 
   // 2. Query other eligible members with backend preferences filtering (never returns self)
-  const members = useQuery(api.plum.listPlumMembers, {
+  const members = useBackendQuery<any[]>(null, 'app-social', 'listPlumMembers', {
     genderFilter: genderFilter !== 'all' ? genderFilter : undefined,
     intentionsFilter: intentionsFilter !== 'all' ? intentionsFilter : undefined,
     goalFilter: goalFilter !== 'all' ? goalFilter : undefined,
@@ -154,6 +154,10 @@ export const PlumMembers: React.FC<PlumMembersProps> = ({
         name: member.displayName,
         username: member.displayName.toLowerCase().replace(/\s+/g, '_'),
         avatar: member.mainPhoto || '',
+        isVerified: member.isVerified,
+        verificationTier: member.verificationTier,
+        verificationStatus: member.verificationStatus,
+        verificationExpiresAt: member.verificationExpiresAt,
       } as any,
       `Hi ${member.displayName}, saw your profile on Plum!`
     );
@@ -189,6 +193,7 @@ export const PlumMembers: React.FC<PlumMembersProps> = ({
                 <span className="text-xs font-bold text-theme-primary group-hover:text-pink-500 truncate transition-colors">
                   {myProfile.displayName}
                 </span>
+                <VerificationBadge user={myProfile} size="xs" />
                 <span className="text-[10px] font-semibold text-pink-500/80">({myProfile.age})</span>
                 <span className="text-[10px] text-theme-tertiary hidden sm:inline truncate">
                   · {myGoalOption.badgeLabel}
@@ -542,7 +547,10 @@ export const PlumMembers: React.FC<PlumMembersProps> = ({
                     {/* Name, Age, Dating Goal, & Bio Overlay */}
                     <div className="absolute bottom-2 left-2 right-2 text-white space-y-1">
                       <div className="flex items-baseline gap-1.5">
-                        <h3 className="font-bold text-sm sm:text-base truncate">{member.displayName}</h3>
+                        <h3 className="flex items-center gap-1 font-bold text-sm sm:text-base truncate">
+                          <span className="truncate">{member.displayName}</span>
+                          <VerificationBadge user={member} size="xs" />
+                        </h3>
                         <span className="text-xs sm:text-sm font-semibold opacity-90">{member.age}</span>
                       </div>
 
@@ -629,6 +637,7 @@ export const PlumMembers: React.FC<PlumMembersProps> = ({
                       <h3 className="text-sm font-bold text-theme-primary truncate">
                         {member.displayName}
                       </h3>
+                      <VerificationBadge user={member} size="xs" />
                       <span className="text-xs font-semibold text-pink-500">{member.age}</span>
 
                       {/* Dating Goal compact badge */}

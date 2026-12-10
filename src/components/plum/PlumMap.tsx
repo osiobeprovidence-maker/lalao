@@ -19,9 +19,9 @@ import {
   RefreshCw,
   Loader2,
 } from 'lucide-react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useLalao } from '../../context/LalaoContext';
+import { VerificationBadge } from '../common/VerificationBadge';
 import { PlumMemberModal } from './PlumMemberModal';
 import { getDatingGoalOption } from './datingGoals';
 import { getCoordinatesForLocation } from '../../utils/locationUtils';
@@ -72,7 +72,7 @@ export const PlumMap: React.FC<PlumMapProps> = ({ onOpenChat, targetUserId }) =>
   }, [location.latitude, location.longitude, location.name]);
 
   // Query opted-in members with backend filtering
-  const membersQuery = useQuery(api.plum.listPlumMembers, {
+  const membersQuery = useBackendQuery<any[]>(null, 'app-social', 'listPlumMembers', {
     limit: 100,
     radiusKm: selectedRadiusKm,
   });
@@ -169,6 +169,10 @@ export const PlumMap: React.FC<PlumMapProps> = ({ onOpenChat, targetUserId }) =>
         name: member.displayName,
         username: member.displayName.toLowerCase().replace(/\s+/g, '_'),
         avatar: member.mainPhoto || '',
+        isVerified: member.isVerified,
+        verificationTier: member.verificationTier,
+        verificationStatus: member.verificationStatus,
+        verificationExpiresAt: member.verificationExpiresAt,
       } as any,
       `Hi ${member.displayName}, saw your profile on Plum Map!`
     );
@@ -343,6 +347,7 @@ export const PlumMap: React.FC<PlumMapProps> = ({ onOpenChat, targetUserId }) =>
                   {/* Pin Label Overlay */}
                   <div className="mt-1 px-2 py-0.5 rounded-full bg-black/85 backdrop-blur-md border border-white/20 text-white text-[9px] font-bold shadow-sm flex items-center gap-1 whitespace-nowrap">
                     <span>{member.displayName}</span>
+                    <VerificationBadge user={member} size="xs" />
                     <span className="text-pink-400">· {member.age}</span>
                   </div>
                 </div>
@@ -457,6 +462,7 @@ export const PlumMap: React.FC<PlumMapProps> = ({ onOpenChat, targetUserId }) =>
                   <h3 className="font-black text-sm sm:text-base text-theme-primary truncate">
                     {activePreviewMember.displayName}
                   </h3>
+                  <VerificationBadge user={activePreviewMember} size="xs" />
                   <span className="text-xs font-bold text-pink-500">{activePreviewMember.age}</span>
                 </div>
                 <p className="text-xs text-theme-tertiary truncate">
@@ -543,6 +549,7 @@ export const PlumMap: React.FC<PlumMapProps> = ({ onOpenChat, targetUserId }) =>
                   <span className="font-bold text-xs text-theme-primary truncate">
                     {member.displayName}
                   </span>
+                  <VerificationBadge user={member} size="xs" />
                   <span className="text-xs font-semibold text-pink-500">{member.age}</span>
                 </div>
                 <p className="text-[10px] text-theme-tertiary truncate">

@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { useAuth } from '../context/AuthContext';
-import { invokeSupabaseFunction, isSupabaseProfileReadsBackendEnabled } from '../lib/supabase';
+import {
+  CURRENT_USER_PROFILE_UPDATED_EVENT,
+  invokeSupabaseFunction,
+  isSupabaseProfileReadsBackendEnabled,
+} from '../lib/supabase';
+import { useOptionalConvexQuery } from '../context/OptionalConvexClientContext';
+import { SOCIAL_DATA_UPDATED_EVENT } from './useSocialBackendMutation';
 
 type PublicUserProfileState = {
   data: Record<string, any> | null | undefined;
@@ -12,12 +17,14 @@ type PublicUserProfileState = {
 /** Uses the authenticated public-profile Edge Function when enabled; otherwise preserves the Convex query path. */
 export function useUserByUsernameQuery(username: string | undefined): PublicUserProfileState {
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const useSupabase = isSupabaseProfileReadsBackendEnabled() && isAuthenticated;
-  const convexProfile = useQuery(
+  const backendEnabled = isSupabaseProfileReadsBackendEnabled();
+  const useSupabase = backendEnabled && isAuthenticated;
+  const convexProfile = useOptionalConvexQuery<Record<string, any> | null>(
     api.users.getUserByUsername,
-    username && !useSupabase && !authLoading ? { username } : 'skip',
+    username && !backendEnabled && !authLoading ? { username } : 'skip',
   );
   const [supabaseState, setSupabaseState] = useState<PublicUserProfileState>({ data: undefined, error: null });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!useSupabase) {
@@ -30,7 +37,7 @@ export function useUserByUsernameQuery(username: string | undefined): PublicUser
     }
 
     let active = true;
-    setSupabaseState({ data: undefined, error: null });
+    setSupabaseState((prev) => (prev.data ? prev : { data: undefined, error: null }));
     invokeSupabaseFunction<Record<string, any> | null>('app-user', {
       operation: 'getUserByUsername',
       payload: { username },
@@ -45,9 +52,21 @@ export function useUserByUsernameQuery(username: string | undefined): PublicUser
       }
     });
     return () => { active = false; };
-  }, [useSupabase, username]);
+  }, [useSupabase, username, attempt]);
 
-  if (isSupabaseProfileReadsBackendEnabled() && authLoading) return { data: undefined, error: null };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const refresh = () => setAttempt((v) => v + 1);
+    window.addEventListener(CURRENT_USER_PROFILE_UPDATED_EVENT, refresh);
+    window.addEventListener(SOCIAL_DATA_UPDATED_EVENT, refresh);
+    return () => {
+      window.removeEventListener(CURRENT_USER_PROFILE_UPDATED_EVENT, refresh);
+      window.removeEventListener(SOCIAL_DATA_UPDATED_EVENT, refresh);
+    };
+  }, []);
+
+  if (backendEnabled && authLoading) return { data: undefined, error: null };
+  if (backendEnabled && !isAuthenticated) return { data: null, error: null };
   if (useSupabase) return supabaseState;
-  return { data: convexProfile as Record<string, any> | null | undefined, error: null };
+  return { data: convexProfile, error: null };
 }

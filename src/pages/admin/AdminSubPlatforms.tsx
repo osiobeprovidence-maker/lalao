@@ -1,10 +1,10 @@
 import React from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
+
 import { CheckCircle2, XCircle } from 'lucide-react';
 
 export const AdminSubPlatforms: React.FC = () => {
-  const platforms = useQuery(api.admin.listSubscriptionPlatformsAdmin);
+  const platforms = useBackendQuery<any[]>(null, 'app-user', 'listSubscriptionPlatformsAdmin');
 
   return (
     <div className="space-y-6">

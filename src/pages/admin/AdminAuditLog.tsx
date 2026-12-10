@@ -1,10 +1,9 @@
 import React from 'react';
-import { useQuery } from 'convex/react';
-import { api } from '../../../convex/_generated/api';
+import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { Shield } from 'lucide-react';
 
 export const AdminAuditLog: React.FC = () => {
-  const auditLog = useQuery(api.admin.listAuditLog, { limit: 100 });
+  const auditLog = useBackendQuery<any[]>(null, 'app-user', 'listAuditLog', { limit: 100 });
 
   return (
     <div className="space-y-6">
