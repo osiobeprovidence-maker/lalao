@@ -535,13 +535,15 @@ function PostComposerInner({
         }
       }
 
+      const verifiedGpsLocationName = location.isGpsDetected ? (location.name || '').trim() : '';
+
       let rallyData = undefined;
       if (rallyType) {
         rallyData = {
           type: rallyType,
           title: rallyTitle.trim(),
           description: rallyDescription.trim() || text.trim(),
-          location: rallyLocation.trim() || attachedLocation || location.name || 'Local',
+          location: rallyLocation.trim() || (attachedLocation || '').trim() || verifiedGpsLocationName,
           eventDate: rallyEventDate.trim(),
           eventTime: rallyEventTime.trim(),
           peopleNeeded: typeof rallyPeopleNeeded === 'number' ? rallyPeopleNeeded : undefined,
@@ -550,7 +552,7 @@ function PostComposerInner({
         };
       }
 
-      const postLocationName = rallyLocation.trim() || attachedLocation || location.name || '';
+      const postLocationName = rallyLocation.trim() || (attachedLocation || '').trim() || verifiedGpsLocationName;
       let postCoords: {
         lat?: number;
         lng?: number;

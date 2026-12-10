@@ -174,3 +174,13 @@ test('enforces Mux video draft status recovery and never treats muxUploadId as a
   assert.ok(composerSrc.includes("restoredMuxState?.status === 'failed'"));
   assert.ok(composerSrc.includes('muxPlaybackId: finalMuxPlaybackId'));
 });
+
+test('PostComposer never attaches unverified default location (e.g. Udu) when GPS is not detected', () => {
+  const composerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/create/PostComposer.tsx'),
+    'utf8'
+  );
+  assert.ok(composerSrc.includes("const verifiedGpsLocationName = location.isGpsDetected ? (location.name || '').trim() : '';"));
+  assert.ok(composerSrc.includes("const postLocationName = rallyLocation.trim() || (attachedLocation || '').trim() || verifiedGpsLocationName;"));
+  assert.ok(!composerSrc.includes("rallyLocation.trim() || attachedLocation || location.name || ''"));
+});
