@@ -1,9 +1,12 @@
 import { createRemoteJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify } from 'npm:jose@6.2.14';
 import { getPlaysoleExpectedAudience, isAudienceValid } from './playsoleJwtAudience.ts';
 
+const FIREBASE_PROJECT_ID =
+  ((globalThis as { Deno?: { env?: { get(k: string): string | undefined } } }).Deno?.env?.get('FIREBASE_PROJECT_ID') || '').trim() ||
+  'uselalaoapp';
 const FIREBASE = {
-  issuer: 'https://securetoken.google.com/uselalaoapp',
-  audience: 'uselalaoapp',
+  issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+  audience: FIREBASE_PROJECT_ID,
   jwksUrl: 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
 };
 const PLAYSOLE_BASE = {

@@ -79,6 +79,7 @@ function PostComposerInner({
   } = useLalao();
 
   const generateUploadUrl = useBackendMutation(api.social.generateUploadUrl, 'app-social', 'generateUploadUrl');
+  const createR2VideoUpload = useBackendAction(api.mux.createDirectUpload, 'app-user', 'createR2VideoUpload');
   const createMuxDirectUpload = useBackendAction(api.mux.createDirectUpload, 'app-user', 'createMuxDirectUpload');
   const pollMuxStatus = useBackendAction(api.mux.pollAndUpdatePost, 'app-user', 'pollMuxAndUpdatePost', { invalidateSocial: true });
   const checkMuxUploadStatus = useBackendAction(api.mux.pollAndUpdatePost, 'app-user', 'checkMuxUploadStatus');
@@ -308,14 +309,14 @@ function PostComposerInner({
 
           if (selectedFile) {
             if (mediaType === 'video') {
-              const muxResponse = await createMuxDirectUpload();
-              const uploadUrl = muxResponse?.uploadUrl;
-              const uploadId = muxResponse?.uploadId;
-              if (typeof uploadUrl !== 'string' || !uploadUrl || typeof uploadId !== 'string' || !uploadId) {
+              const r2Response = await createR2VideoUpload({ contentType: selectedFile.type || 'video/mp4' });
+              const uploadUrl = r2Response?.uploadUrl;
+              const publicUrl = r2Response?.publicUrl;
+              if (typeof uploadUrl !== 'string' || !uploadUrl || typeof publicUrl !== 'string' || !publicUrl.startsWith('https://')) {
                 throw new Error('Could not initialize video upload for draft.');
               }
               await uploadFileWithProgress(uploadUrl, 'PUT', selectedFile, () => undefined);
-              draftMediaUrl = `mux:${uploadId}`;
+              draftMediaUrl = publicUrl;
               draftMediaType = 'video';
             } else {
               const fileToUpload = selectedFile.type.startsWith('image/')
@@ -495,21 +496,20 @@ function PostComposerInner({
       if (selectedFile) {
         if (mediaType === 'video') {
           try {
-            const { dataUrl, width, height } = await generateVideoPoster(selectedFile);
+            const { width, height } = await generateVideoPoster(selectedFile);
             finalMediaWidth = width;
             finalMediaHeight = height;
-            const muxResponse = await createMuxDirectUpload();
-            const uploadUrl = muxResponse?.uploadUrl;
-            const uploadId = muxResponse?.uploadId;
-            if (typeof uploadUrl !== 'string' || !uploadUrl || typeof uploadId !== 'string' || !uploadId) {
-              throw new Error('Invalid Mux direct upload response.');
+            const r2Response = await createR2VideoUpload({ contentType: selectedFile.type || 'video/mp4' });
+            const uploadUrl = r2Response?.uploadUrl;
+            const publicUrl = r2Response?.publicUrl;
+            if (typeof uploadUrl !== 'string' || !uploadUrl || typeof publicUrl !== 'string' || !publicUrl.startsWith('https://')) {
+              throw new Error('Invalid R2 video upload response.');
             }
             await uploadFileWithProgress(uploadUrl, 'PUT', selectedFile, () => undefined);
-            finalMuxUploadId = uploadId;
-            finalMediaStatus = 'processing';
-            finalMediaUrl = dataUrl && !dataUrl.startsWith('blob:') ? dataUrl : '';
-          } catch (muxErr) {
-            console.error('[Lalao Media Upload] Mux video upload failed:', muxErr);
+            finalMediaUrl = publicUrl;
+            finalMediaStatus = 'ready';
+          } catch (videoErr) {
+            console.error('[Lalao Media Upload] R2 video upload failed:', videoErr);
             triggerShareToast('Video upload failed. Check your connection and try again.');
             setIsSubmitting(false);
             return;

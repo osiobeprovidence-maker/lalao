@@ -91,13 +91,13 @@ test('rejects unauthenticated post creation', () => {
   assert.equal(res.status, 401);
 });
 
-test('enforces Cloudinary-direct images, Mux-direct videos, and correct Mux polling contract in PostComposer', () => {
+test('enforces Cloudinary-direct images, R2-direct videos, and correct Mux polling contract in PostComposer', () => {
   const composerSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/create/PostComposer.tsx'),
     'utf8'
   );
-  assert.ok(composerSrc.includes('muxResponse?.uploadUrl'));
-  assert.ok(composerSrc.includes('muxResponse?.uploadId'));
+  assert.ok(composerSrc.includes('r2Response?.uploadUrl'));
+  assert.ok(composerSrc.includes('r2Response?.publicUrl'));
   assert.ok(!composerSrc.includes('upload_url'));
   assert.ok(!composerSrc.includes('upload_id'));
   assert.ok(composerSrc.includes('pollMuxStatus({ postId, muxUploadId })'));

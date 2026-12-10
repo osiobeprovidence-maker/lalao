@@ -133,8 +133,8 @@ const authenticatedFetch = withLalaoAuth(async (request, context) => {
       'getMyAuthMethods', 'beginAuthLink', 'completeAuthLink',
       'getBrandingSettings', 'getFeatureFlags', 'getMyRole', 'createAdminSession', 'verifyAdminSession',
       'getUserTotalLikes', 'updateAccountMode',
-      // Media uploads (Cloudinary & Mux)
-      'generateCloudinarySignature', 'createMuxDirectUpload', 'pollMuxAndUpdatePost', 'checkMuxUploadStatus',
+      // Media uploads (Cloudinary, Mux & Cloudflare R2)
+      'generateCloudinarySignature', 'createMuxDirectUpload', 'pollMuxAndUpdatePost', 'checkMuxUploadStatus', 'createR2VideoUpload',
       // Creator Hub, Verification, Rankings, Gifts & Applications
       'getCreatorTiers', 'getMyCreatorSubscription', 'getCreatorHubData', 'getCreatorRankings',
       'getCreatorPublicProfile', 'startCreatorFreeTrial', 'getMyCreatorGiftQuota',
@@ -820,6 +820,90 @@ const authenticatedFetch = withLalaoAuth(async (request, context) => {
           });
         }
         return Response.json({ status: 'processing', assetId });
+      }
+
+      if (operation === 'createR2VideoUpload') {
+        const accountId = (runtimeEnv?.get('R2_ACCOUNT_ID') || '').trim();
+        const bucket = (runtimeEnv?.get('R2_BUCKET') || '').trim();
+        const accessKeyId = (runtimeEnv?.get('R2_ACCESS_KEY_ID') || '').trim();
+        const secretAccessKey = (runtimeEnv?.get('R2_SECRET_ACCESS_KEY') || '').trim();
+        const publicBaseUrl = (runtimeEnv?.get('R2_PUBLIC_BASE_URL') || '').trim().replace(/\/+$/, '');
+        if (!accountId || !bucket || !accessKeyId || !secretAccessKey || !publicBaseUrl) {
+          return jsonError('Cloudflare R2 video uploads are not configured.', 503);
+        }
+
+        const rawContentType = typeof safePayload.contentType === 'string'
+          ? safePayload.contentType.split(';')[0].trim().toLowerCase()
+          : 'video/mp4';
+        const ALLOWED_VIDEO_TYPES: Record<string, string> = {
+          'video/mp4': '.mp4',
+          'video/quicktime': '.mov',
+          'video/webm': '.webm',
+          'video/x-matroska': '.mkv',
+          'video/ogg': '.ogv',
+          'video/3gpp': '.3gp',
+        };
+        const ext = ALLOWED_VIDEO_TYPES[rawContentType] || '.mp4';
+        const contentType = ALLOWED_VIDEO_TYPES[rawContentType] ? rawContentType : 'video/mp4';
+
+        const objectKey = `uploads/videos/${currentUser._id}/${crypto.randomUUID()}${ext}`;
+        const host = `${accountId}.r2.cloudflarestorage.com`;
+        const now = new Date();
+        const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+        const dateStamp = amzDate.slice(0, 8);
+        const credentialScope = `${dateStamp}/auto/s3/aws4_request`;
+
+        const encodeRfc3986 = (s: string) =>
+          encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+        const canonicalUri = `/${encodeRfc3986(bucket)}/${objectKey.split('/').map(encodeRfc3986).join('/')}`;
+
+        const queryPairs: Array<[string, string]> = [
+          ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+          ['X-Amz-Credential', `${accessKeyId}/${credentialScope}`],
+          ['X-Amz-Date', amzDate],
+          ['X-Amz-Expires', '600'],
+          ['X-Amz-SignedHeaders', 'host'],
+        ];
+        const canonicalQueryString = queryPairs
+          .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+          .join('&');
+
+        const canonicalRequest = [
+          'PUT',
+          canonicalUri,
+          canonicalQueryString,
+          `host:${host}\n`,
+          'host',
+          'UNSIGNED-PAYLOAD',
+        ].join('\n');
+
+        const sha256Hex = async (input: string) => {
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+          return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+        };
+        const hmacSha256 = async (key: Uint8Array, msg: string) => {
+          const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+          const sig = await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(msg));
+          return new Uint8Array(sig);
+        };
+
+        const stringToSign = [
+          'AWS4-HMAC-SHA256',
+          amzDate,
+          credentialScope,
+          await sha256Hex(canonicalRequest),
+        ].join('\n');
+
+        const kDate = await hmacSha256(new TextEncoder().encode(`AWS4${secretAccessKey}`), dateStamp);
+        const kRegion = await hmacSha256(kDate, 'auto');
+        const kService = await hmacSha256(kRegion, 's3');
+        const kSigning = await hmacSha256(kService, 'aws4_request');
+        const sigBytes = await hmacSha256(kSigning, stringToSign);
+        const signature = Array.from(sigBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+        const uploadUrl = `https://${host}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+        const publicUrl = `${publicBaseUrl}/${objectKey}`;
+        return Response.json({ uploadUrl, publicUrl, objectKey, contentType });
       }
 
       const CREATOR_TIERS = {

@@ -1038,7 +1038,7 @@ export default {
           const limit = Math.min(100, Math.max(1, Number(args.limit || 24)));
           const cursor = typeof args.cursor === 'number' ? args.cursor : undefined;
           const { data, error } = await admin.from('posts').select(feedPostSelect)
-            .neq('moderationStatus', 'removed')
+            .or('moderationStatus.is.null,moderationStatus.neq.removed')
             .order('createdAt', { ascending: false })
             .limit(300);
           if (error) return jsonError('Could not load video posts. Please try again.', 500);

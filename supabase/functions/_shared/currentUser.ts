@@ -1,7 +1,10 @@
 import type { VerifiedLalaoPrincipal } from './verifyLalaoJwt.ts';
 import { sanitizeAvatarUrl } from './mediaUrl.ts';
 
-export const FIREBASE_ISSUER = 'https://securetoken.google.com/uselalaoapp';
+const FIREBASE_PROJECT_ID =
+  ((globalThis as { Deno?: { env?: { get(k: string): string | undefined } } }).Deno?.env?.get('FIREBASE_PROJECT_ID') || '').trim() ||
+  'uselalaoapp';
+export const FIREBASE_ISSUER = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
 export const PLAYSOLE_ISSUER = 'https://one.playsole.xyz';
 
 export type ProvisioningClaims = {
