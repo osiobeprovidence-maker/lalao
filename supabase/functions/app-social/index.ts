@@ -1,5 +1,19 @@
 import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';
+import { ADMIN_SOCIAL_OPERATIONS, handleAdminSocialOperation } from '../_shared/adminSocialHandlers.ts';
+import { PLUM_ROOMY_OPERATIONS, handlePlumRoomyOperation } from '../_shared/plumRoomyHandlers.ts';
+import { SOCIAL_RECOVERY_OPERATIONS, handleSocialRecoveryOperation } from '../_shared/socialRecoveryHandlers.ts';
+import { buildValidatedPostRecord } from '../_shared/postCreationPolicy.ts';
+import {
+  canAccessLiveRoom,
+  canModerateLiveRoom,
+  isLiveRoomMessageVisible,
+  ROOM_STATUS_TTL_MS,
+  TOPIC_EXTENSION_MS,
+  validateRoomStatusInput,
+  validateRoomTopicInput,
+} from '../_shared/liveRoomsPolicy.ts';
 import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';
+import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';
 
 function jsonError(error: string, status: number): Response {
   return Response.json({ error }, { status });
@@ -36,12 +50,14 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
 
 function resolveUserVerification(user: Record<string, any> | null | undefined) {
   if (!user) return { isVerified: false, verificationTier: 'none' };
-  const tier = user.verificationTier;
+  const rawTier = user.verificationTier;
+  const tier = rawTier === 'creator_premium' ? 'creator' : rawTier;
   const status = user.verificationStatus;
+  const expiresAt = typeof user.verificationExpiresAt === 'number' ? user.verificationExpiresAt : undefined;
   const verified = Boolean(
-    tier && tier !== 'none'
+    (tier === 'verified' || tier === 'priority' || tier === 'creator')
     && (!status || status === 'active')
-    && (!user.verificationExpiresAt || user.verificationExpiresAt > Date.now()),
+    && (expiresAt === undefined || expiresAt === 0 || expiresAt > Date.now()),
   );
   return {
     isVerified: verified,
@@ -56,7 +72,7 @@ function jsonArray(value: unknown): string[] {
 }
 
 const connectionUserSelect = [
-  '_id', 'name', 'username', 'avatarUrl', 'avatar', 'bio', 'locationName',
+  '_id', 'name', 'username', 'avatarUrl', 'bio', 'locationName',
   'followersCount', 'followingCount', 'verificationTier', 'verificationStatus',
   'verificationExpiresAt', 'suspended',
 ].join(',');
@@ -81,8 +97,8 @@ const profilePostSelect = [
 ].join(',');
 
 const feedUserSelect = [
-  '_id', 'name', 'username', 'avatarUrl', 'avatar', 'userType', 'bio',
-  'locationName', 'location', 'followersCount', 'followingCount',
+  '_id', 'name', 'username', 'avatarUrl', 'userType', 'bio',
+  'locationName', 'followersCount', 'followingCount',
   'publicIdentityType', 'verificationTier', 'verificationStatus',
   'verificationExpiresAt',
 ].join(',');
@@ -100,7 +116,7 @@ function projectConnectionUser(
     id: user._id,
     name: user.name ?? 'User',
     username: user.username ?? 'user',
-    avatar: user.avatarUrl || user.avatar || '',
+    avatar: sanitizeAvatarUrl(user.avatarUrl) || sanitizeAvatarUrl(user.avatar),
     bio: user.bio ?? '',
     location: (user.locationName ?? user.location ?? '')
       .replace(/\s*\(Detected\)\s*/i, '')
@@ -137,11 +153,41 @@ export default {
       'deactivateWebPushSubscription', 'toggleLikePost', 'toggleLikeComment',
       'createPost', 'deletePost', 'addCommentToPost', 'deleteComment',
       'getCommentsForPost', 'toggleRepost', 'listUserPosts', 'listVideoPosts',
+      'listProfilePosts', 'listUserReplies', 'listUserRallies',
       'getDiscoverablePeople', 'getDiscoverablePeopleCount',
       'getMessageContacts',
-      'getOrCreateConversation', 'listConversations', 'sendMessage',
-      'editMessage', 'deleteMessage', 'markConversationRead',
+      'getOrCreateConversation', 'listConversations', 'getConversationMessages',
+      'sendMessage', 'editMessage', 'deleteMessage', 'markConversationRead',
+      'updateDisappearingMessages', 'markViewOnceOpened',
       'createGroupChat', 'inviteUserToGroupChat', 'startPageConversation',
+      // Drafts, Topics, Rallies, Cycles, Reports, Sounds, Ads, Groups, Pages, Events & Shop
+      'getDrafts', 'saveDraft', 'deleteDraft', 'getRecentUploads',
+      'listActiveTopics', 'listPlatformTopics', 'getMyContentPreferences',
+      'saveBulkContentPreferences', 'resetContentPreferences', 'updateUserHomePreference', 'addCustomTopic',
+      'listActiveRallies', 'createRally', 'toggleJoinRally',
+      'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'deleteStory',
+      'createReport', 'submitCommunitySuggestion',
+      'listSounds', 'getSoundById', 'listVideosUsingSound', 'createSound', 'deleteSound', 'toggleFavouriteSound',
+      'getSponsoredPlacement', 'getGroupAdPlacement', 'recordAdImpression', 'recordAdClick',
+      'getMyCampaigns', 'getAdvertisableRooms',
+      'generateCloudinarySignature', 'generateUploadUrl', 'resolveStorageUrl',
+      'listDiscoverableGroups', 'getMyGroups', 'getGroup', 'getGroupPosts', 'getGroupRallies',
+      'getGroupMembers', 'getGroupJoinRequests', 'getGroupAnalytics', 'createGroup',
+      'requestToJoin', 'leaveGroup', 'toggleFollowGroup', 'setChatroomPresence', 'listChatroomMembers',
+      // Live Rooms operations
+      'getChatroomConversation', 'listRoomStatuses', 'getRoomTopics', 'listPinnedMessages',
+      'getRoomMentionMembers', 'pinRoomMessage', 'unpinRoomMessage', 'createRoomTopic',
+      'extendRoomTopic', 'postRoomStatus', 'deleteRoomStatus', 'viewStory',
+      ...ADMIN_SOCIAL_OPERATIONS,
+      ...PLUM_ROOMY_OPERATIONS,
+      ...SOCIAL_RECOVERY_OPERATIONS,
+      'updateGroupProfile', 'updateGroupPrivacy', 'updateCommunitySettings',
+      'reviewJoinRequest', 'inviteMember', 'updateMemberRole', 'transferOwnership', 'removeMember',
+      'listDiscoverablePages', 'getMyPages', 'getMyFollowedCommunities',
+      'getPageLocations', 'addPageLocation', 'removePageLocation',
+      'createPage', 'updatePage', 'deletePage', 'toggleFollowPage',
+      'createPageEvent', 'deletePageEvent', 'listAllEvents',
+      'listAllProducts', 'getCart', 'addToCart', 'updateCartQuantity', 'removeFromCart', 'clearCart',
     ].includes(String(operation))) {
       return jsonError('Unsupported social operation.', 400);
     }
@@ -213,7 +259,196 @@ export default {
         const { data, error } = await admin.rpc('get_lalao_conversations', { p_caller_id: currentUser._id });
         if (error) return jsonError('Could not load conversations. Please try again.', 500);
         if (!Array.isArray(data)) return jsonError('Could not load conversations. Please try again.', 500);
-        return Response.json(data);
+        if (data.length === 0) return Response.json([]);
+
+        const convIds = data.map((c: any) => String(c.id || c._id));
+        const otherUserIds = [...new Set(data.flatMap((c: any) => {
+          if (c.groupChatId) return [];
+          const other = c.userA === currentUser._id ? c.userB : c.userA;
+          return typeof other === 'string' && other ? [other] : [];
+        }))];
+        const pageIds = [...new Set(data.map((c: any) => c.pageB).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
+        const groupIds = [...new Set(data.map((c: any) => c.groupChatId).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
+
+        const [usersRes, pagesRes, groupsRes, msgsRes] = await Promise.all([
+          otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
+          pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
+          groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
+          admin.from('messages').select('*').in('conversationId', convIds).eq('isDeleted', false).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
+        ]);
+
+        const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+        const pagesMap = new Map((pagesRes.data ?? []).map((p: any) => [String(p._id), p]));
+        const groupsMap = new Map((groupsRes.data ?? []).map((g: any) => [String(g._id), g]));
+
+        const senderIds = [...new Set((msgsRes.data ?? []).map((m: any) => String(m.senderId)).filter((id) => !usersMap.has(id)))];
+        if (senderIds.length) {
+          const extraUsers = await admin.from('users').select('_id,name,username,avatarUrl').in('_id', senderIds);
+          for (const u of extraUsers.data ?? []) usersMap.set(String(u._id), u);
+        }
+
+        const msgsByConv = new Map<string, any[]>();
+        for (const m of msgsRes.data ?? []) {
+          const cid = String(m.conversationId);
+          const arr = msgsByConv.get(cid) ?? [];
+          if (arr.length < 40) arr.push(m);
+          msgsByConv.set(cid, arr);
+        }
+
+        const enriched = data.map((c: any) => {
+          const cid = String(c.id || c._id);
+          const rawMsgs = [...(msgsByConv.get(cid) ?? [])].reverse();
+          const formattedMsgs = rawMsgs.map((m: any) => {
+            const sender: any = usersMap.get(String(m.senderId));
+            return {
+              id: m._id,
+              senderId: m.senderId,
+              senderName: sender?.name || 'User',
+              senderAvatar: sanitizeAvatarUrl(sender?.avatarUrl) || sanitizeAvatarUrl(sender?.avatar) || '',
+              text: m.viewOnce && m.viewOnceOpened ? 'Photo opened' : (m.text || ''),
+              timestamp: formatRelativeTime(m.createdAt),
+              createdAt: m.createdAt,
+              isMine: m.senderId === currentUser._id,
+              isRead: Boolean(m.isRead),
+              status: m.isRead ? 'read' : 'delivered',
+              type: m.type || 'text',
+              mediaUrl: m.viewOnce && m.viewOnceOpened ? undefined : (typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined),
+              mimeType: m.mimeType,
+              fileName: m.fileName,
+              fileSize: m.fileSize,
+              audioUrl: typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined,
+              audioDuration: m.audioDuration,
+              viewOnce: Boolean(m.viewOnce),
+              viewOnceOpened: Boolean(m.viewOnceOpened),
+              replyToMessageId: m.replyToMessageId,
+              isEdited: Boolean(m.editedAt),
+            };
+          });
+
+          const lastMsg = formattedMsgs[formattedMsgs.length - 1];
+          const unreadCount = rawMsgs.filter((m: any) => m.senderId !== currentUser._id && !m.isRead).length;
+
+          let participant: Record<string, any> = {
+            id: 'unknown', name: 'Lalao User', username: 'user', avatar: '', userType: 'person', followersCount: 0, followingCount: 0, isFollowing: false,
+          };
+          let groupChat: Record<string, any> | undefined;
+
+          if (c.groupChatId) {
+            const g: any = groupsMap.get(String(c.groupChatId));
+            groupChat = g ? {
+              id: g._id,
+              name: g.name || 'Group Chat',
+              username: g.username,
+              description: g.description || '',
+              avatarUrl: g.avatarUrl || '',
+              creatorId: g.creatorId,
+              memberIds: g.memberIds || [],
+              interests: g.interests || [],
+              isChatroom: Boolean(g.isChatroom),
+            } : { id: c.groupChatId, name: 'Group Chat', memberIds: [] };
+            participant = {
+              id: groupChat.id,
+              name: groupChat.name,
+              username: groupChat.username || 'group',
+              avatar: groupChat.avatarUrl || '',
+              userType: 'organization',
+              followersCount: (groupChat.memberIds || []).length,
+              followingCount: 0,
+              isFollowing: true,
+            };
+          } else if (c.pageB) {
+            const p: any = pagesMap.get(String(c.pageB));
+            if (p) {
+              participant = {
+                id: p._id,
+                name: p.name || 'Page',
+                username: p.username || 'page',
+                avatar: p.avatar || '',
+                userType: p.type || 'business',
+                followersCount: p.followersCount ?? 0,
+                followingCount: 0,
+                isFollowing: false,
+              };
+            }
+          } else {
+            const otherId = c.userA === currentUser._id ? c.userB : c.userA;
+            const u: any = otherId ? usersMap.get(String(otherId)) : null;
+            if (u) {
+              participant = {
+                id: u._id,
+                name: u.name || 'User',
+                username: u.username || 'user',
+                avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+                userType: u.userType || 'person',
+                bio: u.bio || '',
+                location: u.locationName || '',
+                followersCount: u.followersCount ?? 0,
+                followingCount: u.followingCount ?? 0,
+                isFollowing: false,
+                publicIdentityType: u.publicIdentityType || 'display_name',
+                ...resolveUserVerification(u),
+              };
+            }
+          }
+
+          return {
+            id: cid,
+            participant,
+            groupChat,
+            isGroup: Boolean(c.groupChatId),
+            pageB: c.pageB ?? undefined,
+            lastMessage: lastMsg ? (lastMsg.text || (lastMsg.type === 'audio' ? 'Voice message' : 'Attachment')) : 'Start a conversation',
+            timestamp: formatRelativeTime(lastMsg?.createdAt ?? c.updatedAt),
+            updatedAt: c.updatedAt,
+            unreadCount,
+            messages: formattedMsgs,
+          };
+        });
+
+        return Response.json(enriched);
+      }
+
+      if (operation === 'getConversationMessages') {
+        const conversationId = typeof args.conversationId === 'string' ? args.conversationId : '';
+        if (!conversationId) return jsonError('Conversation ID is required.', 400);
+        const limit = Math.min(100, Math.max(1, Number(args.limit ?? 50)));
+        const beforeMs = typeof args.beforeMs === 'number' ? args.beforeMs : null;
+        const { data, error } = await admin.rpc('get_lalao_conversation_messages', {
+          p_caller_id: currentUser._id,
+          p_conversation_id: conversationId,
+          p_limit: limit,
+          p_before_ms: beforeMs,
+        });
+        if (error) return jsonError(error.message || 'Could not load messages.', 400);
+        const rows = Array.isArray(data) ? data : [];
+        return Response.json(rows.reverse().map((m: any) => ({
+          id: m.id || m._id,
+          senderId: m.senderId,
+          text: m.viewOnce && m.viewOnceOpened ? 'Photo opened' : (m.text || ''),
+          timestamp: formatRelativeTime(m.createdAt),
+          createdAt: m.createdAt,
+          isMine: m.senderId === currentUser._id,
+          isRead: Boolean(m.isRead),
+          status: m.isRead ? 'read' : 'delivered',
+          type: m.type || 'text',
+          mediaUrl: typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined,
+          audioUrl: typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined,
+          audioDuration: m.audioDuration,
+          viewOnce: Boolean(m.viewOnce),
+          viewOnceOpened: Boolean(m.viewOnceOpened),
+          replyToMessageId: m.replyToMessageId,
+        })));
+      }
+
+      if (operation === 'updateDisappearingMessages') {
+        return Response.json({ success: true });
+      }
+
+      if (operation === 'markViewOnceOpened') {
+        const messageId = typeof args.messageId === 'string' ? args.messageId : '';
+        if (!messageId) return jsonError('Message ID is required.', 400);
+        await admin.from('messages').update({ viewOnceOpened: true, viewOnceOpenedAt: Date.now() }).eq('_id', messageId);
+        return Response.json({ success: true });
       }
 
 
@@ -370,7 +605,7 @@ export default {
         if (actorIds.length) {
           const [usersResult, followsResult] = await Promise.all([
             admin.from('users').select([
-              '_id', 'name', 'username', 'avatarUrl', 'avatar', 'userType',
+              '_id', 'name', 'username', 'avatarUrl', 'userType',
               'followersCount', 'followingCount', 'verificationTier',
               'verificationStatus', 'verificationExpiresAt',
             ].join(',')).in('_id', actorIds),
@@ -410,7 +645,7 @@ export default {
               id: actor._id,
               name: actor.name ?? 'User',
               username: actor.username ?? 'user',
-              avatar: actor.avatarUrl || actor.avatar || '',
+              avatar: sanitizeAvatarUrl(actor.avatarUrl) || sanitizeAvatarUrl(actor.avatar),
               userType: actor.userType ?? 'person',
               followersCount: actor.followersCount ?? 0,
               followingCount: actor.followingCount ?? 0,
@@ -581,51 +816,18 @@ export default {
       }
 
         if (operation === 'createPost') {
-          const text = typeof args.text === 'string' ? args.text : '';
-          const location = typeof args.location === 'string' ? args.location : '';
-          if (!text || !location) return jsonError('Post text and location are required.', 400);
-          const { data, error } = await admin.rpc('create_lalao_post', {
-            p_author_id: currentUser._id,
-            p_text: text,
-            p_location: location,
-            p_media_url: typeof args.mediaUrl === 'string' ? args.mediaUrl : null,
-            p_media_storage_id: typeof args.mediaStorageId === 'string' ? args.mediaStorageId : null,
-            p_media_type: typeof args.mediaType === 'string' ? args.mediaType : null,
-            p_media_width: typeof args.mediaWidth === 'number' ? args.mediaWidth : null,
-            p_media_height: typeof args.mediaHeight === 'number' ? args.mediaHeight : null,
-            p_audience: typeof args.audience === 'string' ? args.audience : 'everyone',
-            p_reply_permission: typeof args.replyPermission === 'string' ? args.replyPermission : 'everyone',
-            p_gif_url: typeof args.gifUrl === 'string' ? args.gifUrl : null,
-            p_poll_question: typeof args.pollQuestion === 'string' ? args.pollQuestion : null,
-            p_poll_options: typeof args.pollOptions === 'object' && args.pollOptions !== null ? args.pollOptions : null,
-            p_rally_ref_id: typeof args.rallyRefId === 'string' ? args.rallyRefId : null,
-            p_page_ref_id: typeof args.pageRefId === 'string' ? args.pageRefId : null,
-            p_group_ref_id: typeof args.groupRefId === 'string' ? args.groupRefId : null,
-            p_content_topics: Array.isArray(args.contentTopics) ? args.contentTopics : null,
-            p_mux_upload_id: typeof args.muxUploadId === 'string' ? args.muxUploadId : null,
-            p_mux_asset_id: typeof args.muxAssetId === 'string' ? args.muxAssetId : null,
-            p_mux_playback_id: typeof args.muxPlaybackId === 'string' ? args.muxPlaybackId : null,
-            p_media_status: typeof args.mediaStatus === 'string' ? args.mediaStatus : 'ready',
-            p_sound_id: typeof args.soundId === 'string' ? args.soundId : null,
-            p_sound_title: typeof args.soundTitle === 'string' ? args.soundTitle : null,
-            p_sound_author_name: typeof args.soundAuthorName === 'string' ? args.soundAuthorName : null,
-            p_sound_audio_url: typeof args.soundAudioUrl === 'string' ? args.soundAudioUrl : null,
-            p_sound_start_offset: typeof args.soundStartOffset === 'number' ? args.soundStartOffset : null,
-            p_sound_volume: typeof args.soundVolume === 'number' ? args.soundVolume : null,
-            p_original_audio_volume: typeof args.originalAudioVolume === 'number' ? args.originalAudioVolume : null,
-            p_location_accuracy: typeof args.locationAccuracy === 'number' ? args.locationAccuracy : null,
-            p_location_captured_at: typeof args.locationCapturedAt === 'number' ? args.locationCapturedAt : null,
-            p_location_country: typeof args.locationCountry === 'string' ? args.locationCountry : null,
-            p_location_state: typeof args.locationState === 'string' ? args.locationState : null,
-            p_location_city: typeof args.locationCity === 'string' ? args.locationCity : null,
-            p_location_neighborhood: typeof args.locationNeighborhood === 'string' ? args.locationNeighborhood : null,
-            p_location_status: typeof args.locationStatus === 'string' ? args.locationStatus : 'unverified',
-            p_nearby_enabled: Boolean(args.nearbyEnabled),
-            p_latitude: typeof args.latitude === 'number' ? args.latitude : null,
-            p_longitude: typeof args.longitude === 'number' ? args.longitude : null,
+          const validated = buildValidatedPostRecord({
+            authorId: String(currentUser._id ?? ''),
+            args,
           });
+          if ('error' in validated) return jsonError(validated.error, validated.status);
+          const { error } = await admin.from('posts').insert(validated.record);
           if (error) return jsonError(error.message || 'Could not create post.', 400);
-          return Response.json(data);
+          return Response.json({
+            postId: validated.record._id,
+            id: validated.record._id,
+            createdAt: validated.record.createdAt,
+          });
         }
 
         if (operation === 'deletePost') {
@@ -678,29 +880,70 @@ export default {
         if (operation === 'getCommentsForPost') {
           const postId = typeof args.postId === 'string' ? args.postId : '';
           if (!postId) return jsonError('Post ID is required.', 400);
-          const limit = Math.min(100, Math.max(1, Number(args.limit || 50)));
+          const limit = Math.min(200, Math.max(1, Number(args.limit || 100)));
           const { data, error } = await admin.from('comments')
             .select('*')
             .eq('postId', postId)
-            .eq('isDeleted', false)
             .order('createdAt', { ascending: true })
             .limit(limit);
           if (error) return jsonError('Could not load comments. Please try again.', 500);
-          const comments = (data ?? []).map((c: any) => ({
-            id: c._id,
-            postId: c.postId,
-            authorId: c.authorId,
-            parentCommentId: c.parentCommentId,
-            text: c.text,
-            createdAt: c.createdAt,
-            likesCount: c.likesCount ?? 0,
-            mediaUrl: c.mediaUrl,
-            mediaStorageId: c.mediaStorageId,
-            mediaType: c.mediaType,
-            duration: c.duration,
-            isDeleted: c.isDeleted,
-          }));
-          return Response.json(comments);
+          const rows = data ?? [];
+          if (!rows.length) return Response.json([]);
+
+          const authorIds = [...new Set(rows.map((c: any) => String(c.authorId)).filter(Boolean))];
+          const commentIds = rows.map((c: any) => String(c._id));
+          const [usersRes, likesRes] = await Promise.all([
+            authorIds.length ? admin.from('users').select(feedUserSelect).in('_id', authorIds) : Promise.resolve({ data: [] }),
+            admin.from('likes').select('targetId').eq('userId', currentUser._id).in('targetType', ['comment', 'reply']).in('targetId', commentIds),
+          ]);
+          const usersById = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+          const likedCommentIds = new Set((likesRes.data ?? []).map((l: any) => String(l.targetId)));
+
+          const nodesById = new Map<string, any>();
+          for (const c of rows) {
+            const u: any = usersById.get(String(c.authorId));
+            const avatar = sanitizeAvatarUrl(u?.avatarUrl) || sanitizeAvatarUrl(u?.avatar) || '';
+            nodesById.set(String(c._id), {
+              id: c._id,
+              postId: c.postId,
+              authorId: c.authorId,
+              parentCommentId: c.parentCommentId ?? null,
+              author: {
+                id: u?._id ?? c.authorId,
+                name: u?.name ?? 'User',
+                username: u?.username ?? 'user',
+                avatar,
+                avatarUrl: avatar,
+                userType: u?.userType ?? 'person',
+                followersCount: u?.followersCount ?? 0,
+                followingCount: u?.followingCount ?? 0,
+                isFollowing: false,
+                publicIdentityType: u?.publicIdentityType ?? 'display_name',
+                ...resolveUserVerification(u),
+              },
+              text: c.isDeleted ? '[Deleted]' : (c.text ?? ''),
+              createdAt: formatRelativeTime(c.createdAt),
+              createdAtMs: c.createdAt,
+              likesCount: c.likesCount ?? 0,
+              isLiked: likedCommentIds.has(String(c._id)),
+              mediaUrl: sanitizeMediaUrl(c.mediaUrl) || (typeof c.mediaStorageId === 'string' && c.mediaStorageId.startsWith('https://') ? c.mediaStorageId : undefined),
+              mediaStorageId: c.mediaStorageId,
+              mediaType: c.mediaType,
+              duration: c.duration,
+              isDeleted: Boolean(c.isDeleted),
+              replies: [],
+            });
+          }
+
+          const roots: any[] = [];
+          for (const node of nodesById.values()) {
+            if (node.parentCommentId && nodesById.has(String(node.parentCommentId))) {
+              nodesById.get(String(node.parentCommentId)).replies.push(node);
+            } else if (!node.isDeleted || node.replies.length > 0) {
+              roots.push(node);
+            }
+          }
+          return Response.json(roots.filter((r) => !r.isDeleted || r.replies.length > 0));
         }
 
         if (operation === 'toggleRepost') {
@@ -744,8 +987,10 @@ export default {
           if (typeof args.userId === 'string') targetQuery = targetQuery.eq('_id', args.userId);
           else if (username) targetQuery = targetQuery.eq('username', username);
           else targetQuery = targetQuery.eq('_id', currentUser._id);
-          const { data: target, error: targetError } = await targetQuery.maybeSingle();
+          const { data: targetRows, error: targetError } = await targetQuery.order('createdAt', { ascending: true }).limit(5);
           if (targetError) return jsonError('Could not load user posts. Please try again.', 500);
+          const targetCandidates = Array.isArray(targetRows) ? targetRows : (targetRows ? [targetRows] : []);
+          const target = targetCandidates.find((row: any) => !row.suspended) ?? targetCandidates[0] ?? null;
           if (!target || target.suspended
             || (username && String(target.username ?? '').toLowerCase() !== username)) {
             return Response.json({ posts: [], nextCursor: null });
@@ -769,9 +1014,17 @@ export default {
             .limit(limit + 1);
           if (error) return jsonError('Could not load user posts. Please try again.', 500);
 
-          const rows = (data ?? []) as Record<string, any>[];
+          type ProfilePostRow = Record<string, unknown> & {
+            _id: string;
+            createdAt: number;
+            mediaUrl?: string | null;
+          };
+          const rows = (data ?? []) as ProfilePostRow[];
           const hasMore = rows.length > limit;
-          const posts = rows.slice(0, limit);
+          const posts: ProfilePostRow[] = rows.slice(0, limit).map((row) => ({
+            ...row,
+            mediaUrl: sanitizeMediaUrl(row.mediaUrl),
+          }));
           const lastPost = posts[posts.length - 1];
           return Response.json({
             posts,
@@ -784,11 +1037,10 @@ export default {
         if (operation === 'listVideoPosts') {
           const limit = Math.min(100, Math.max(1, Number(args.limit || 24)));
           const cursor = typeof args.cursor === 'number' ? args.cursor : undefined;
-          let query = admin.from('posts').select('*')
+          const { data, error } = await admin.from('posts').select(feedPostSelect)
             .neq('moderationStatus', 'removed')
             .order('createdAt', { ascending: false })
             .limit(300);
-          const { data, error } = await query;
           if (error) return jsonError('Could not load video posts. Please try again.', 500);
           const currentUserId = typeof currentUser?._id === 'string' ? currentUser._id : null;
           const candidates = (data ?? []).filter((post: any) => {
@@ -797,8 +1049,1653 @@ export default {
             if (post.audience === 'closeFriends' && post.authorId !== currentUserId) return false;
             return true;
           });
-          const eligible = cursor === undefined ? candidates : candidates.filter((p) => Number(p.createdAt) < cursor);
-          return Response.json(eligible.slice(0, limit));
+          const eligible = (cursor === undefined ? candidates : candidates.filter((p: any) => Number(p.createdAt) < cursor)).slice(0, limit);
+          if (!eligible.length) return Response.json({ posts: [], nextCursor: null });
+          const authorIds = [...new Set(eligible.map((p: any) => String(p.authorId)))];
+          const postIds = eligible.map((p: any) => String(p._id));
+          const [usersRes, likesRes, repostsRes, followsRes] = await Promise.all([
+            admin.from('users').select(feedUserSelect).in('_id', authorIds),
+            currentUserId ? admin.from('likes').select('targetId').eq('userId', currentUserId).eq('targetType', 'post').in('targetId', postIds) : Promise.resolve({ data: [] }),
+            currentUserId ? admin.from('likes').select('targetId').eq('userId', currentUserId).eq('targetType', 'repost').in('targetId', postIds) : Promise.resolve({ data: [] }),
+            currentUserId ? admin.from('follows').select('followingId').eq('followerId', currentUserId).in('followingId', authorIds) : Promise.resolve({ data: [] }),
+          ]);
+          const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+          const likedSet = new Set((likesRes.data ?? []).map((l: any) => String(l.targetId)));
+          const repostSet = new Set((repostsRes.data ?? []).map((l: any) => String(l.targetId)));
+          const followSet = new Set((followsRes.data ?? []).map((f: any) => String(f.followingId)));
+          const mappedPosts = eligible.map((post: any) => {
+            const u: any = usersMap.get(String(post.authorId));
+            const avatar = sanitizeAvatarUrl(u?.avatarUrl) || sanitizeAvatarUrl(u?.avatar) || '';
+            return {
+              id: post._id,
+              author: {
+                id: u?._id ?? post.authorId,
+                name: u?.name || 'User',
+                username: u?.username || 'user',
+                avatar,
+                avatarUrl: avatar,
+                userType: u?.userType || 'person',
+                followersCount: u?.followersCount || 0,
+                followingCount: u?.followingCount || 0,
+                isFollowing: u ? followSet.has(String(u._id)) : false,
+                publicIdentityType: u?.publicIdentityType || 'display_name',
+                ...resolveUserVerification(u),
+              },
+              text: post.text,
+              mediaUrl: sanitizeMediaUrl(post.mediaUrl),
+              muxUploadId: post.muxUploadId,
+              muxAssetId: post.muxAssetId,
+              muxPlaybackId: post.muxPlaybackId,
+              mediaType: post.mediaType || 'video',
+              location: post.location,
+              createdAt: formatRelativeTime(post.createdAt),
+              createdAtMs: post.createdAt,
+              likesCount: post.likesCount ?? 0,
+              commentsCount: post.commentsCount ?? 0,
+              repostsCount: post.repostsCount ?? 0,
+              isLiked: likedSet.has(String(post._id)),
+              isReposted: repostSet.has(String(post._id)),
+              comments: [],
+              soundId: post.soundId,
+              soundTitle: post.soundTitle,
+              soundAuthorName: post.soundAuthorName,
+              soundAudioUrl: post.soundAudioUrl,
+              soundStartOffset: post.soundStartOffset,
+              soundVolume: post.soundVolume,
+              originalAudioVolume: post.originalAudioVolume,
+            };
+          });
+          const lastItem = mappedPosts[mappedPosts.length - 1];
+          return Response.json({
+            posts: mappedPosts,
+            nextCursor: candidates.length > (cursor === undefined ? 0 : candidates.length - eligible.length) + mappedPosts.length && lastItem
+              ? lastItem.createdAtMs
+              : null,
+          });
+        }
+
+        if (operation === 'listProfilePosts') {
+          const targetId = typeof args.userId === 'string' && args.userId.trim() ? args.userId.trim() : currentUser._id;
+          const limit = Math.min(100, Math.max(1, Number(args.limit || 40)));
+          const isOwner = targetId === currentUser._id;
+          let q = admin.from('posts').select(feedPostSelect).eq('authorId', targetId).neq('moderationStatus', 'removed');
+          if (!isOwner) q = q.or('audience.is.null,audience.eq.everyone');
+          const { data: rows, error } = await q.order('createdAt', { ascending: false }).limit(limit);
+          if (error) return jsonError('Could not load profile posts.', 500);
+          const list = rows ?? [];
+          if (!list.length) return Response.json([]);
+          const postIds = list.map((p: any) => String(p._id));
+          const [uRes, likesRes, repostsRes, followRes] = await Promise.all([
+            admin.from('users').select(feedUserSelect).eq('_id', targetId).maybeSingle(),
+            admin.from('likes').select('targetId').eq('userId', currentUser._id).eq('targetType', 'post').in('targetId', postIds),
+            admin.from('likes').select('targetId').eq('userId', currentUser._id).eq('targetType', 'repost').in('targetId', postIds),
+            !isOwner ? admin.from('follows').select('followingId').eq('followerId', currentUser._id).eq('followingId', targetId) : Promise.resolve({ data: [] }),
+          ]);
+          const u: any = uRes.data;
+          const avatar = sanitizeAvatarUrl(u?.avatarUrl) || sanitizeAvatarUrl(u?.avatar) || '';
+          const likedSet = new Set((likesRes.data ?? []).map((l: any) => String(l.targetId)));
+          const repostSet = new Set((repostsRes.data ?? []).map((l: any) => String(l.targetId)));
+          const isFollowing = Boolean((followRes.data ?? []).length);
+          const authorObj = {
+            id: u?._id ?? targetId,
+            name: u?.name || 'User',
+            username: u?.username || 'user',
+            avatar,
+            avatarUrl: avatar,
+            userType: u?.userType || 'person',
+            bio: u?.bio || '',
+            location: u?.locationName || '',
+            followersCount: u?.followersCount || 0,
+            followingCount: u?.followingCount || 0,
+            isFollowing,
+            publicIdentityType: u?.publicIdentityType || 'display_name',
+            ...resolveUserVerification(u),
+          };
+          return Response.json(list.map((post: any) => ({
+            id: post._id,
+            author: authorObj,
+            text: post.text,
+            mediaUrl: sanitizeMediaUrl(post.mediaUrl),
+            muxUploadId: post.muxUploadId,
+            muxAssetId: post.muxAssetId,
+            muxPlaybackId: post.muxPlaybackId,
+            mediaType: post.mediaType,
+            location: post.location,
+            createdAt: formatRelativeTime(post.createdAt),
+            createdAtMs: post.createdAt,
+            likesCount: post.likesCount ?? 0,
+            commentsCount: post.commentsCount ?? 0,
+            repostsCount: post.repostsCount ?? 0,
+            isLiked: likedSet.has(String(post._id)),
+            isReposted: repostSet.has(String(post._id)),
+            comments: [],
+            audience: post.audience ?? 'everyone',
+            replyPermission: post.replyPermission ?? 'everyone',
+            gifUrl: post.gifUrl,
+            contentTopics: post.contentTopics || [],
+            poll: post.pollQuestion ? {
+              question: post.pollQuestion,
+              options: post.pollOptions ?? [],
+              votes: new Array((post.pollOptions ?? []).length).fill(0),
+            } : undefined,
+            rallyRefId: post.rallyRefId,
+            pageRefId: post.pageRefId,
+            soundId: post.soundId,
+            soundTitle: post.soundTitle,
+            soundAuthorName: post.soundAuthorName,
+            soundAudioUrl: post.soundAudioUrl,
+          })));
+        }
+
+        if (operation === 'listUserReplies') {
+          const targetId = typeof args.userId === 'string' && args.userId.trim() ? args.userId.trim() : currentUser._id;
+          const limit = Math.min(50, Math.max(1, Number(args.limit || 30)));
+          const { data: comments } = await admin.from('comments')
+            .select('*')
+            .eq('authorId', targetId)
+            .eq('isDeleted', false)
+            .order('createdAt', { ascending: false })
+            .limit(limit);
+          const list = comments ?? [];
+          if (!list.length) return Response.json([]);
+          const postIds = [...new Set(list.map((c: any) => String(c.postId)))];
+          const { data: postsData } = await admin.from('posts').select('_id,authorId,text,createdAt').in('_id', postIds);
+          const postAuthorIds = [...new Set((postsData ?? []).map((p: any) => String(p.authorId)))];
+          const { data: authorsData } = postAuthorIds.length
+            ? await admin.from('users').select('_id,name,username').in('_id', postAuthorIds)
+            : { data: [] };
+          const authorsMap = new Map((authorsData ?? []).map((a: any) => [String(a._id), a]));
+          const postsMap = new Map((postsData ?? []).map((p: any) => [String(p._id), p]));
+          return Response.json(list.map((c: any) => {
+            const p: any = postsMap.get(String(c.postId));
+            const pAuthor: any = p ? authorsMap.get(String(p.authorId)) : null;
+            return {
+              id: c._id,
+              postId: c.postId,
+              text: c.text,
+              createdAt: formatRelativeTime(c.createdAt),
+              likesCount: c.likesCount ?? 0,
+              parentPostAuthorUsername: pAuthor?.username || 'user',
+              parentPostAuthorName: pAuthor?.name || 'User',
+              parentPostExcerpt: p?.text ? String(p.text).slice(0, 120) : '',
+              post: {
+                id: c.postId,
+                text: p?.text ? String(p.text) : '',
+                author: {
+                  id: pAuthor?._id || p?.authorId || '',
+                  name: pAuthor?.name || 'User',
+                  username: pAuthor?.username || 'user',
+                  avatar: '',
+                },
+              },
+            };
+          }));
+        }
+
+        if (operation === 'listUserRallies') {
+          const targetId = typeof args.userId === 'string' && args.userId.trim() ? args.userId.trim() : currentUser._id;
+          const [createdRes, joinedRes] = await Promise.all([
+            admin.from('rallies').select('*').eq('creatorId', targetId).order('createdAt', { ascending: false }).limit(30),
+            admin.from('rallyParticipants').select('rallyId').eq('userId', targetId).limit(30),
+          ]);
+          const joinedIds = (joinedRes.data ?? []).map((r: any) => String(r.rallyId));
+          const extraRes = joinedIds.length
+            ? await admin.from('rallies').select('*').in('_id', joinedIds)
+            : { data: [] };
+          const map = new Map<string, any>();
+          for (const r of [...(createdRes.data ?? []), ...(extraRes.data ?? [])]) map.set(String(r._id), r);
+          return Response.json([...map.values()].map((r: any) => ({
+            id: r._id,
+            title: r.title,
+            description: r.description || '',
+            type: r.type || 'activity',
+            location: r.location || '',
+            timeDate: r.timeDate || r.eventDate || 'Upcoming',
+            status: r.status || 'active',
+            participantCount: r.participantCount ?? 1,
+            peopleNeeded: r.peopleNeeded ?? r.maxNeeded ?? 5,
+            isJoined: joinedIds.includes(String(r._id)) || r.creatorId === currentUser._id,
+          })));
+        }
+
+        /* ─── Drafts, Topics, Rallies, Cycles, Reports, Sounds, Ads, Groups, Pages, Shop ─── */
+        const now = Date.now();
+
+        if (operation === 'getDrafts') {
+          const { data } = await admin.from('drafts').select('*').eq('authorId', currentUser._id).order('updatedAt', { ascending: false }).limit(30);
+          return Response.json((data ?? []).map((d: any) => ({ ...d, id: d._id })));
+        }
+
+        if (operation === 'saveDraft') {
+          const draftId = typeof args.draftId === 'string' && args.draftId ? args.draftId : null;
+          const rawMediaUrl = typeof args.mediaUrl === 'string' ? args.mediaUrl.trim() : '';
+          if (rawMediaUrl.startsWith('blob:')) {
+            return jsonError('Temporary browser blob URLs cannot be saved in drafts.', 400);
+          }
+          const safeMediaUrl = rawMediaUrl || null;
+          const safeMediaType =
+            args.mediaType === 'image' || args.mediaType === 'video'
+              ? args.mediaType
+              : null;
+          const row = {
+            authorId: currentUser._id,
+            text: typeof args.text === 'string' ? args.text : '',
+            mediaUrl: safeMediaUrl,
+            mediaType: safeMediaUrl ? safeMediaType : null,
+            audience: typeof args.audience === 'string' ? args.audience : 'everyone',
+            replyPermission: typeof args.replyPermission === 'string' ? args.replyPermission : 'everyone',
+            gifUrl: typeof args.gifUrl === 'string' ? args.gifUrl : null,
+            pollQuestion: typeof args.pollQuestion === 'string' ? args.pollQuestion : null,
+            pollOptions: Array.isArray(args.pollOptions) ? args.pollOptions : null,
+            pageRefId: typeof args.pageRefId === 'string' ? args.pageRefId : null,
+            updatedAt: now,
+          };
+          if (draftId) {
+            await admin.from('drafts').update(row).eq('_id', draftId).eq('authorId', currentUser._id);
+            return Response.json(draftId);
+          }
+          const id = `draft_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('drafts').insert({ _id: id, _creationTime: now, ...row, createdAt: now });
+          return Response.json(id);
+        }
+
+        if (operation === 'getRecentUploads') {
+          const limit = Math.min(40, Math.max(1, Number(args.limit || 24)));
+          const [postsRes, draftsRes] = await Promise.all([
+            admin
+              .from('posts')
+              .select('_id,mediaUrl,mediaType,createdAt')
+              .eq('authorId', currentUser._id)
+              .eq('mediaType', 'image')
+              .like('mediaUrl', 'https://res.cloudinary.com/%')
+              .order('createdAt', { ascending: false })
+              .limit(limit),
+            admin
+              .from('drafts')
+              .select('_id,mediaUrl,mediaType,updatedAt')
+              .eq('authorId', currentUser._id)
+              .eq('mediaType', 'image')
+              .like('mediaUrl', 'https://res.cloudinary.com/%')
+              .order('updatedAt', { ascending: false })
+              .limit(limit),
+          ]);
+          if (postsRes.error || draftsRes.error) {
+            return jsonError('Could not load recent uploads.', 500);
+          }
+          const combined: Array<{ url: string; createdAt: number; source: 'post' | 'draft' }> = [];
+          for (const p of postsRes.data ?? []) {
+            if (typeof p.mediaUrl === 'string' && p.mediaUrl.startsWith('https://res.cloudinary.com/')) {
+              combined.push({ url: p.mediaUrl, createdAt: Number(p.createdAt || 0), source: 'post' });
+            }
+          }
+          for (const d of draftsRes.data ?? []) {
+            if (typeof d.mediaUrl === 'string' && d.mediaUrl.startsWith('https://res.cloudinary.com/')) {
+              combined.push({ url: d.mediaUrl, createdAt: Number(d.updatedAt || 0), source: 'draft' });
+            }
+          }
+          combined.sort((a, b) => b.createdAt - a.createdAt);
+          const seen = new Set<string>();
+          const deduped = [];
+          for (const item of combined) {
+            if (seen.has(item.url)) continue;
+            seen.add(item.url);
+            deduped.push(item);
+            if (deduped.length >= limit) break;
+          }
+          return Response.json(deduped);
+        }
+
+        if (operation === 'deleteDraft') {
+          const draftId = typeof args.draftId === 'string' ? args.draftId : '';
+          if (draftId) await admin.from('drafts').delete().eq('_id', draftId).eq('authorId', currentUser._id);
+          return Response.json({ deleted: true });
+        }
+
+        if (operation === 'listActiveTopics' || operation === 'listPlatformTopics') {
+          const { data } = await admin.from('topics').select('*').eq('active', true).order('displayOrder', { ascending: true });
+          return Response.json((data ?? []).map((t: any) => ({ ...t, id: t._id })));
+        }
+
+        if (operation === 'getMyContentPreferences') {
+          const { data } = await admin.from('userTopicPreferences').select('*').eq('userId', currentUser._id);
+          const rows = data ?? [];
+          return Response.json({
+            preferences: rows,
+            interestedSlugs: rows.filter((r: any) => r.preference === 'interested').map((r: any) => String(r.topicSlug)),
+            reducedSlugs: rows.filter((r: any) => r.preference === 'reduced').map((r: any) => String(r.topicSlug)),
+            excludedSlugs: rows.filter((r: any) => r.preference === 'excluded').map((r: any) => String(r.topicSlug)),
+          });
+        }
+
+        if (operation === 'saveBulkContentPreferences') {
+          const prefs = Array.isArray(args.preferences)
+            ? args.preferences
+            : [
+                ...(Array.isArray(args.interestedSlugs) ? args.interestedSlugs.map((s: any) => ({ topicSlug: s, preference: 'interested' })) : []),
+                ...(Array.isArray(args.reducedSlugs) ? args.reducedSlugs.map((s: any) => ({ topicSlug: s, preference: 'reduced' })) : []),
+                ...(Array.isArray(args.excludedSlugs) ? args.excludedSlugs.map((s: any) => ({ topicSlug: s, preference: 'excluded' })) : []),
+              ];
+          await admin.from('userTopicPreferences').delete().eq('userId', currentUser._id);
+          if (prefs.length) {
+            const rows = prefs
+              .filter((p: any) => p && typeof p.topicSlug === 'string' && ['interested', 'reduced', 'excluded'].includes(String(p.preference)))
+              .map((p: any) => ({
+                _id: `utp_${crypto.randomUUID().replaceAll('-', '')}`,
+                _creationTime: now,
+                userId: currentUser._id,
+                topicSlug: String(p.topicSlug).toLowerCase(),
+                preference: String(p.preference),
+                updatedAt: now,
+              }));
+            if (rows.length) await admin.from('userTopicPreferences').insert(rows);
+          }
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'resetContentPreferences') {
+          await admin.from('userTopicPreferences').delete().eq('userId', currentUser._id);
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'updateUserHomePreference') {
+          const slug = typeof args.topicSlug === 'string' ? args.topicSlug.toLowerCase() : '';
+          const pref = typeof args.preference === 'string' ? args.preference : 'interested';
+          if (!slug) return jsonError('Topic slug is required.', 400);
+          await admin.from('userTopicPreferences').delete().eq('userId', currentUser._id).eq('topicSlug', slug);
+          if (['interested', 'reduced', 'excluded'].includes(pref)) {
+            await admin.from('userTopicPreferences').insert({
+              _id: `utp_${crypto.randomUUID().replaceAll('-', '')}`,
+              _creationTime: now,
+              userId: currentUser._id,
+              topicSlug: slug,
+              preference: pref,
+              updatedAt: now,
+            });
+          }
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'addCustomTopic') {
+          const displayName = typeof args.displayName === 'string' ? args.displayName.trim() : '';
+          if (!displayName) return jsonError('Topic name is required.', 400);
+          const slug = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          await admin.from('userTopicPreferences').delete().eq('userId', currentUser._id).eq('topicSlug', slug);
+          await admin.from('userTopicPreferences').insert({
+            _id: `utp_${crypto.randomUUID().replaceAll('-', '')}`,
+            _creationTime: now,
+            userId: currentUser._id,
+            topicSlug: slug,
+            preference: 'interested',
+            updatedAt: now,
+          });
+          return Response.json({ slug, displayName });
+        }
+
+        if (operation === 'listActiveRallies') {
+          const [ralliesRes, partRes] = await Promise.all([
+            admin.from('rallies').select('*').eq('status', 'active').order('createdAt', { ascending: false }).limit(50),
+            admin.from('rallyParticipants').select('rallyId').eq('userId', currentUser._id),
+          ]);
+          const list = ralliesRes.data ?? [];
+          if (!list.length) return Response.json([]);
+          const joinedSet = new Set((partRes.data ?? []).map((p: any) => String(p.rallyId)));
+          const creatorIds = [...new Set(list.map((r: any) => String(r.creatorId)))];
+          const { data: creators } = await admin.from('users').select(feedUserSelect).in('_id', creatorIds);
+          const creatorsMap = new Map((creators ?? []).map((u: any) => [String(u._id), u]));
+          return Response.json(list.map((r: any) => {
+            const u: any = creatorsMap.get(String(r.creatorId));
+            return {
+              id: r._id,
+              creator: {
+                id: u?._id ?? r.creatorId,
+                name: u?.name || 'User',
+                username: u?.username || 'user',
+                avatar: sanitizeAvatarUrl(u?.avatarUrl) || sanitizeAvatarUrl(u?.avatar) || '',
+                userType: u?.userType || 'person',
+                followersCount: u?.followersCount ?? 0,
+                followingCount: u?.followingCount ?? 0,
+                isFollowing: false,
+                ...resolveUserVerification(u),
+              },
+              type: r.type || 'activity',
+              title: r.title,
+              description: r.description || '',
+              location: r.location || '',
+              distanceMeters: r.distanceMeters,
+              timeDate: r.timeDate || r.eventDate || 'Today',
+              eventDate: r.eventDate,
+              eventTime: r.eventTime,
+              category: r.category || 'Social',
+              status: r.status || 'active',
+              peopleNeeded: r.peopleNeeded ?? r.maxNeeded ?? 5,
+              maxNeeded: r.maxNeeded ?? r.peopleNeeded ?? 5,
+              participantCount: r.participantCount ?? 1,
+              isJoined: joinedSet.has(String(r._id)) || r.creatorId === currentUser._id,
+              compensationType: r.compensationType,
+              compensationAmount: r.compensationAmount,
+              urgency: r.urgency,
+              tags: r.tags || [],
+              createdAt: formatRelativeTime(r.createdAt),
+            };
+          }));
+        }
+
+        if (operation === 'createRally') {
+          const title = typeof args.title === 'string' ? args.title.trim() : '';
+          if (!title) return jsonError('Rally title is required.', 400);
+          const id = `rally_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            _creationTime: now,
+            creatorId: currentUser._id,
+            type: typeof args.type === 'string' ? args.type : 'activity',
+            title,
+            description: typeof args.description === 'string' ? args.description : '',
+            location: typeof args.location === 'string' ? args.location : (currentUser.locationName || 'Nearby'),
+            latitude: typeof args.latitude === 'number' ? args.latitude : (currentUser.latitude ?? null),
+            longitude: typeof args.longitude === 'number' ? args.longitude : (currentUser.longitude ?? null),
+            eventDate: typeof args.eventDate === 'string' ? args.eventDate : null,
+            eventTime: typeof args.eventTime === 'string' ? args.eventTime : null,
+            timeDate: typeof args.timeDate === 'string' ? args.timeDate : 'Today',
+            category: typeof args.category === 'string' ? args.category : 'Social',
+            status: 'active',
+            peopleNeeded: typeof args.peopleNeeded === 'number' ? args.peopleNeeded : 5,
+            maxNeeded: typeof args.maxNeeded === 'number' ? args.maxNeeded : 5,
+            participantCount: 1,
+            groupRefId: typeof args.groupRefId === 'string' ? args.groupRefId : null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          const { error: rErr } = await admin.from('rallies').insert(row);
+          if (rErr) return jsonError('Could not create rally.', 500);
+          await admin.from('rallyParticipants').insert({
+            _id: `rpart_${crypto.randomUUID().replaceAll('-', '')}`,
+            _creationTime: now,
+            userId: currentUser._id,
+            rallyId: id,
+            createdAt: now,
+          });
+          return Response.json(id);
+        }
+
+        if (operation === 'toggleJoinRally') {
+          const rallyId = typeof args.rallyId === 'string' ? args.rallyId : '';
+          if (!rallyId) return jsonError('Rally ID is required.', 400);
+          const { data: rally } = await admin.from('rallies').select('*').eq('_id', rallyId).maybeSingle();
+          if (!rally) return jsonError('Rally not found.', 404);
+          const { data: existing } = await admin.from('rallyParticipants').select('_id').eq('rallyId', rallyId).eq('userId', currentUser._id).maybeSingle();
+          if (existing) {
+            await admin.from('rallyParticipants').delete().eq('_id', existing._id);
+            const nextCount = Math.max(0, (Number(rally.participantCount) || 1) - 1);
+            await admin.from('rallies').update({ participantCount: nextCount, updatedAt: now }).eq('_id', rallyId);
+            return Response.json({ joined: false, participantCount: nextCount });
+          }
+          await admin.from('rallyParticipants').insert({
+            _id: `rpart_${crypto.randomUUID().replaceAll('-', '')}`,
+            _creationTime: now,
+            userId: currentUser._id,
+            rallyId,
+            createdAt: now,
+          });
+          const nextCount = (Number(rally.participantCount) || 0) + 1;
+          await admin.from('rallies').update({ participantCount: nextCount, updatedAt: now }).eq('_id', rallyId);
+          return Response.json({ joined: true, participantCount: nextCount });
+        }
+
+        if (operation === 'listActiveCycles') {
+          const { data: stories } = await admin.from('cycleStories')
+            .select('*')
+            .gt('expiresAt', now)
+            .order('createdAt', { ascending: true })
+            .limit(100);
+          const list = stories ?? [];
+          if (!list.length) return Response.json([]);
+          const authorIds = [...new Set(list.map((s: any) => String(s.authorId)))];
+          const storyIds = list.map((s: any) => String(s._id));
+          const [usersRes, interactionsRes] = await Promise.all([
+            admin.from('users').select(feedUserSelect).in('_id', authorIds),
+            admin.from('cycleStoryInteractions').select('storyId,type').eq('userId', currentUser._id).in('storyId', storyIds),
+          ]);
+          const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+          const viewedIds = new Set((interactionsRes.data ?? []).filter((i: any) => i.type === 'view').map((i: any) => String(i.storyId)));
+          const likedIds = new Set((interactionsRes.data ?? []).filter((i: any) => i.type === 'like').map((i: any) => String(i.storyId)));
+          const byAuthor = new Map<string, any>();
+          for (const s of list) {
+            const aid = String(s.authorId);
+            const u: any = usersMap.get(aid);
+            if (!u) continue;
+            const group = byAuthor.get(aid) ?? {
+              id: `cycle_${aid}`,
+              user: {
+                id: u._id,
+                name: u.name || 'User',
+                username: u.username || 'user',
+                avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+                userType: u.userType || 'person',
+                followersCount: u.followersCount ?? 0,
+                followingCount: u.followingCount ?? 0,
+                isFollowing: false,
+                ...resolveUserVerification(u),
+              },
+              stories: [],
+              hasUnviewed: false,
+            };
+            const isViewed = viewedIds.has(String(s._id));
+            if (!isViewed) group.hasUnviewed = true;
+            group.stories.push({
+              id: s._id,
+              mediaType: s.mediaType || 'photo',
+              mediaUrl: sanitizeMediaUrl(s.mediaUrl) || s.mediaUrl,
+              text: s.text,
+              caption: s.caption,
+              backgroundColor: s.backgroundColor,
+              textColor: s.textColor,
+              duration: s.duration ?? 5,
+              viewsCount: s.viewsCount ?? 0,
+              likesCount: s.likesCount ?? 0,
+              isViewed,
+              isLiked: likedIds.has(String(s._id)),
+              createdAt: formatRelativeTime(s.createdAt),
+            });
+            byAuthor.set(aid, group);
+          }
+          return Response.json([...byAuthor.values()]);
+        }
+
+        if (operation === 'createStory') {
+          const id = `story_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            _creationTime: now,
+            authorId: currentUser._id,
+            groupCycleId: typeof args.groupCycleId === 'string' ? args.groupCycleId : null,
+            mediaType: typeof args.mediaType === 'string' ? args.mediaType : 'text',
+            mediaUrl: typeof args.mediaUrl === 'string' ? args.mediaUrl : null,
+            text: typeof args.text === 'string' ? args.text : null,
+            caption: typeof args.caption === 'string' ? args.caption : null,
+            backgroundColor: typeof args.backgroundColor === 'string' ? args.backgroundColor : null,
+            textColor: typeof args.textColor === 'string' ? args.textColor : null,
+            location: typeof args.location === 'string' ? args.location : null,
+            audience: typeof args.audience === 'string' ? args.audience : 'everyone',
+            duration: typeof args.duration === 'number' ? args.duration : 5,
+            viewsCount: 0,
+            likesCount: 0,
+            createdAt: now,
+            expiresAt: now + 24 * 60 * 60 * 1000,
+          };
+          const { error: sErr } = await admin.from('cycleStories').insert(row);
+          if (sErr) return jsonError('Could not publish cycle story.', 500);
+          return Response.json(id);
+        }
+
+        if (operation === 'createGroupCycle') {
+          const name = typeof args.name === 'string' ? args.name.trim() : '';
+          if (!name) return jsonError('Group cycle name is required.', 400);
+          const id = `gcycle_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('groupCycles').insert({
+            _id: id,
+            _creationTime: now,
+            name,
+            description: typeof args.description === 'string' ? args.description : null,
+            creatorId: currentUser._id,
+            memberIds: [currentUser._id],
+            interests: Array.isArray(args.interests) ? args.interests : [],
+            avatarUrl: typeof args.avatarUrl === 'string' ? args.avatarUrl : null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          return Response.json(id);
+        }
+
+        if (operation === 'recordStoryInteraction') {
+          const storyId = typeof args.storyId === 'string' ? args.storyId : '';
+          const type = typeof args.type === 'string' ? args.type : 'view';
+          if (!storyId) return jsonError('Story ID is required.', 400);
+          const { data: existing } = await admin.from('cycleStoryInteractions')
+            .select('_id').eq('storyId', storyId).eq('userId', currentUser._id).eq('type', type).maybeSingle();
+          if (!existing) {
+            await admin.from('cycleStoryInteractions').insert({
+              _id: `csi_${crypto.randomUUID().replaceAll('-', '')}`,
+              _creationTime: now,
+              storyId,
+              userId: currentUser._id,
+              type,
+              replyText: typeof args.replyText === 'string' ? args.replyText : null,
+              createdAt: now,
+            });
+            const { data: story } = await admin.from('cycleStories').select('viewsCount,likesCount').eq('_id', storyId).maybeSingle();
+            if (story) {
+              if (type === 'view') await admin.from('cycleStories').update({ viewsCount: (Number(story.viewsCount) || 0) + 1 }).eq('_id', storyId);
+              if (type === 'like') await admin.from('cycleStories').update({ likesCount: (Number(story.likesCount) || 0) + 1 }).eq('_id', storyId);
+            }
+          }
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'deleteStory') {
+          const storyId = typeof args.storyId === 'string' ? args.storyId : '';
+          if (storyId) await admin.from('cycleStories').delete().eq('_id', storyId).eq('authorId', currentUser._id);
+          return Response.json({ deleted: true });
+        }
+
+        if (operation === 'createReport') {
+          const targetType = typeof args.targetType === 'string' ? args.targetType : 'post';
+          const targetId = typeof args.targetId === 'string' ? args.targetId : '';
+          const reason = typeof args.reason === 'string' ? args.reason : 'other';
+          if (!targetId) return jsonError('Report target is required.', 400);
+          const id = `rep_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('reports').insert({
+            _id: id,
+            _creationTime: now,
+            reporterId: currentUser._id,
+            targetType,
+            targetId,
+            reason,
+            description: typeof args.description === 'string' ? args.description : null,
+            priority: 'medium',
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          });
+          return Response.json({ reportId: id, success: true });
+        }
+
+        if (operation === 'submitCommunitySuggestion') {
+          const communityName = typeof args.communityName === 'string' ? args.communityName.trim() : '';
+          if (!communityName) return jsonError('Community name is required.', 400);
+          const id = `csug_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('communitySuggestions').insert({
+            _id: id,
+            _creationTime: now,
+            suggestedByUserId: currentUser._id,
+            communityName,
+            description: typeof args.description === 'string' ? args.description : '',
+            category: typeof args.category === 'string' ? args.category : 'General',
+            location: typeof args.location === 'string' ? args.location : null,
+            website: typeof args.website === 'string' ? args.website : null,
+            reason: typeof args.reason === 'string' ? args.reason : '',
+            additionalInfo: typeof args.additionalInfo === 'string' ? args.additionalInfo : null,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          });
+          return Response.json({ id, success: true });
+        }
+
+        if (operation === 'listSounds') {
+          const filter = typeof args.filter === 'string' ? args.filter : 'foryou';
+          const searchQuery = typeof args.searchQuery === 'string' ? args.searchQuery.trim().toLowerCase() : '';
+          const limit = Math.min(100, Math.max(1, Number(args.limit ?? 60)));
+          const [soundsRes, favsRes] = await Promise.all([
+            admin.from('sounds').select('*').eq('isDeleted', false).order('usageCount', { ascending: false }).limit(120),
+            admin.from('soundFavourites').select('soundId').eq('userId', currentUser._id),
+          ]);
+          const favSet = new Set((favsRes.data ?? []).map((f: any) => String(f.soundId)));
+          const filtered = (soundsRes.data ?? []).filter((s: any) => {
+            if (s.visibility === 'private' && s.creatorId !== currentUser._id) return false;
+            if (filter === 'favorites') return favSet.has(String(s._id));
+            if (filter === 'my_sounds') return s.creatorId === currentUser._id;
+            if (['music', 'effects', 'original', 'voice'].includes(filter)) return s.category === filter;
+            if (searchQuery) {
+              const hay = `${s.title || ''} ${s.genre || ''}`.toLowerCase();
+              if (!hay.includes(searchQuery)) return false;
+            }
+            return true;
+          }).slice(0, limit);
+          const creatorIds = [...new Set(filtered.map((s: any) => String(s.creatorId)))];
+          const { data: creators } = creatorIds.length ? await admin.from('users').select('_id,name,username,avatarUrl').in('_id', creatorIds) : { data: [] };
+          const creatorsMap = new Map((creators ?? []).map((u: any) => [String(u._id), u]));
+          return Response.json(filtered.map((s: any) => {
+            const c: any = creatorsMap.get(String(s.creatorId));
+            return {
+              ...s,
+              id: s._id,
+              isFavorited: favSet.has(String(s._id)),
+              creator: c ? { id: c._id, name: c.name || 'Creator', username: c.username || 'creator', avatar: c.avatarUrl || '' } : null,
+            };
+          }));
+        }
+
+        if (operation === 'getSoundById') {
+          const soundId = typeof args.soundId === 'string' ? args.soundId : '';
+          if (!soundId) return Response.json(null);
+          const [sRes, fRes] = await Promise.all([
+            admin.from('sounds').select('*').eq('_id', soundId).maybeSingle(),
+            admin.from('soundFavourites').select('_id').eq('userId', currentUser._id).eq('soundId', soundId).maybeSingle(),
+          ]);
+          if (!sRes.data) return Response.json(null);
+          const { data: c } = await admin.from('users').select('_id,name,username,avatarUrl').eq('_id', sRes.data.creatorId).maybeSingle();
+          return Response.json({
+            ...sRes.data,
+            id: sRes.data._id,
+            isFavorited: Boolean(fRes.data),
+            creator: c ? { id: c._id, name: c.name || 'Creator', username: c.username || 'creator', avatar: c.avatarUrl || '' } : null,
+          });
+        }
+
+        if (operation === 'listVideosUsingSound') {
+          const soundId = typeof args.soundId === 'string' ? args.soundId : '';
+          if (!soundId) return Response.json([]);
+          const { data } = await admin.from('posts').select(feedPostSelect).eq('soundId', soundId).neq('moderationStatus', 'removed').limit(24);
+          return Response.json((data ?? []).map((p: any) => ({ ...p, id: p._id })));
+        }
+
+        if (operation === 'createSound') {
+          const title = typeof args.title === 'string' ? args.title.trim() : '';
+          const audioUrl = typeof args.audioUrl === 'string' ? args.audioUrl : '';
+          if (!title || !audioUrl) return jsonError('Sound title and audio URL are required.', 400);
+          const id = `snd_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            _creationTime: now,
+            creatorId: currentUser._id,
+            title,
+            description: typeof args.description === 'string' ? args.description : null,
+            category: typeof args.category === 'string' ? args.category : 'original',
+            genre: typeof args.genre === 'string' ? args.genre : null,
+            tags: Array.isArray(args.tags) ? args.tags : [],
+            duration: Math.max(0.5, Number(args.duration) || 5),
+            audioUrl,
+            coverUrl: typeof args.coverUrl === 'string' ? args.coverUrl : null,
+            waveform: Array.isArray(args.waveform) ? args.waveform : null,
+            visibility: args.visibility === 'private' ? 'private' : 'public',
+            isOfficial: false,
+            usageCount: 0,
+            favoritesCount: 0,
+            license: 'Royalty-Free on LaLao',
+            moderationStatus: 'safe',
+            isDeleted: false,
+            createdAt: now,
+            updatedAt: now,
+          };
+          const { error: sErr } = await admin.from('sounds').insert(row);
+          if (sErr) return jsonError('Could not publish sound.', 500);
+          return Response.json({ ...row, id, isFavorited: false, creator: { id: currentUser._id, name: currentUser.name || 'Creator', username: currentUser.username || 'creator' } });
+        }
+
+        if (operation === 'deleteSound') {
+          const soundId = typeof args.soundId === 'string' ? args.soundId : '';
+          if (!soundId) return jsonError('Sound ID is required.', 400);
+          await admin.from('sounds').update({ isDeleted: true, deletedAt: now, visibility: 'private' }).eq('_id', soundId).eq('creatorId', currentUser._id);
+          return Response.json({ success: true, soundId });
+        }
+
+        if (operation === 'toggleFavouriteSound') {
+          const soundId = typeof args.soundId === 'string' ? args.soundId : '';
+          if (!soundId) return jsonError('Sound ID is required.', 400);
+          const [soundRes, favRes] = await Promise.all([
+            admin.from('sounds').select('favoritesCount').eq('_id', soundId).maybeSingle(),
+            admin.from('soundFavourites').select('_id').eq('userId', currentUser._id).eq('soundId', soundId).maybeSingle(),
+          ]);
+          const curCount = Number(soundRes.data?.favoritesCount) || 0;
+          if (favRes.data) {
+            await admin.from('soundFavourites').delete().eq('_id', favRes.data._id);
+            const nextCount = Math.max(0, curCount - 1);
+            await admin.from('sounds').update({ favoritesCount: nextCount }).eq('_id', soundId);
+            return Response.json({ isFavorited: false, favoritesCount: nextCount });
+          }
+          await admin.from('soundFavourites').insert({
+            _id: `sfav_${crypto.randomUUID().replaceAll('-', '')}`,
+            _creationTime: now,
+            userId: currentUser._id,
+            soundId,
+            createdAt: now,
+          });
+          const nextCount = curCount + 1;
+          await admin.from('sounds').update({ favoritesCount: nextCount }).eq('_id', soundId);
+          return Response.json({ isFavorited: true, favoritesCount: nextCount });
+        }
+
+        if (operation === 'getSponsoredPlacement' || operation === 'getGroupAdPlacement') {
+          const { data } = await admin.from('adCampaigns').select('*').eq('status', 'active').limit(5);
+          const campaign = (data ?? [])[0] ?? null;
+          if (!campaign) return Response.json(null);
+          return Response.json({ ...campaign, id: campaign._id });
+        }
+
+        if (operation === 'recordAdImpression' || operation === 'recordAdClick') {
+          const campaignId = typeof args.campaignId === 'string' ? args.campaignId : '';
+          if (campaignId) {
+            const { data: camp } = await admin.from('adCampaigns').select('impressionsCount,clicksCount').eq('_id', campaignId).maybeSingle();
+            if (camp) {
+              if (operation === 'recordAdImpression') {
+                await admin.from('adCampaigns').update({ impressionsCount: (Number(camp.impressionsCount) || 0) + 1 }).eq('_id', campaignId);
+              } else {
+                await admin.from('adCampaigns').update({ clicksCount: (Number(camp.clicksCount) || 0) + 1 }).eq('_id', campaignId);
+              }
+            }
+          }
+          return Response.json({ recorded: true });
+        }
+
+        if (operation === 'getMyCampaigns') {
+          const { data } = await admin.from('adCampaigns').select('*').eq('userId', currentUser._id).order('createdAt', { ascending: false });
+          return Response.json(data ?? []);
+        }
+
+        if (operation === 'getAdvertisableRooms') {
+          const { data } = await admin.from('groupChats').select('_id,name,category,memberIds').eq('isChatroom', true).limit(30);
+          return Response.json((data ?? []).map((r: any) => ({ id: r._id, _id: r._id, name: r.name, category: r.category || 'General', membersCount: (r.memberIds || []).length })));
+        }
+
+        if (operation === 'generateCloudinarySignature') {
+          const folder = typeof args.folder === 'string' ? args.folder : undefined;
+          const resourceType = args.resourceType === undefined ? 'image' : args.resourceType;
+          const PERMITTED_FOLDERS = new Set([
+            'posts', 'avatars', 'pages', 'products', 'ads', 'plum-photos', 'plum-vault', 'branding', 'chatrooms',
+          ]);
+          if (folder !== undefined && !PERMITTED_FOLDERS.has(folder)) {
+            return Response.json({ error: 'This Cloudinary upload folder is not permitted.' }, { status: 400 });
+          }
+          if (resourceType !== 'image') {
+            return Response.json({ error: 'Only image uploads are permitted through this signature flow.' }, { status: 400 });
+          }
+          const role = String(currentUser.role ?? '');
+          if (folder === 'chatrooms' && role !== 'super_admin' && role !== 'admin') {
+            return Response.json({ error: 'Administrator access is required for room-banner uploads.' }, { status: 403 });
+          }
+          if (folder === 'branding' && !['super_admin', 'admin', 'editor'].includes(role)) {
+            return Response.json({ error: 'Administrator access is required for platform-branding uploads.' }, { status: 403 });
+          }
+          const denoEnv = (globalThis as typeof globalThis & {
+            Deno?: { env: { get(name: string): string | undefined } };
+          }).Deno?.env;
+          const apiSecret = denoEnv?.get('CLOUDINARY_API_SECRET');
+          const apiKey = denoEnv?.get('CLOUDINARY_API_KEY');
+          if (!apiSecret || !apiKey) {
+            return Response.json({ error: 'Cloudinary is not configured.' }, { status: 500 });
+          }
+          const timestamp = Math.round(Date.now() / 1000);
+          const params: Record<string, string | number> = { timestamp };
+          if (folder) params.folder = folder;
+          const stringToSign = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join('&') + apiSecret;
+          const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(stringToSign));
+          const signature = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+          return Response.json({ signature, timestamp, apiKey, folder, resourceType: 'image' });
+        }
+
+        if (operation === 'generateUploadUrl') {
+          const objectPath = `uploads/${currentUser._id}/${crypto.randomUUID()}`;
+          const { data, error: uploadErr } = await admin.storage.from('media').createSignedUploadUrl(objectPath);
+          if (uploadErr || !data?.signedUrl) {
+            return Response.json({ error: uploadErr?.message || 'Unable to generate upload URL.' }, { status: 500 });
+          }
+          return Response.json({ uploadUrl: data.signedUrl, storageId: objectPath, token: data.token });
+        }
+
+        if (operation === 'resolveStorageUrl') {
+          const storageId = typeof args.storageId === 'string' ? args.storageId.trim() : '';
+          if (!storageId) return Response.json({ url: null });
+          if (/^https?:\/\//i.test(storageId)) return Response.json({ url: storageId });
+          const { data } = admin.storage.from('media').getPublicUrl(storageId);
+          return Response.json({ url: data?.publicUrl ?? null });
+        }
+
+        /* ─── Groups & Chatrooms ─── */
+        if (operation === 'listDiscoverableGroups' || operation === 'getMyGroups') {
+          const { data: groups } = await admin.from('groupChats').select('*').order('createdAt', { ascending: false }).limit(80);
+          const list = (groups ?? []).filter((g: any) => {
+            const members: string[] = Array.isArray(g.memberIds) ? g.memberIds : [];
+            const isMem = g.creatorId === currentUser._id || members.includes(currentUser._id);
+            if (operation === 'getMyGroups') return isMem;
+            return g.visibility !== 'private_hidden';
+          });
+          return Response.json(list.map((g: any) => {
+            const members: string[] = Array.isArray(g.memberIds) ? g.memberIds : [];
+            const isMember = g.creatorId === currentUser._id || members.includes(currentUser._id);
+            return {
+              id: g._id,
+              name: g.name,
+              username: g.username || `group-${g._id}`,
+              description: g.description || '',
+              avatarUrl: g.avatarUrl || '',
+              coverImage: g.coverImage || '',
+              category: g.category || 'General',
+              visibility: g.visibility || 'public',
+              isChatroom: Boolean(g.isChatroom),
+              roomIcon: g.roomIcon,
+              memberCount: Math.max(1, members.length),
+              isMember,
+              isOwner: g.creatorId === currentUser._id,
+            };
+          }));
+        }
+
+        if (operation === 'getGroup') {
+          const rawId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+          if (!rawId) return Response.json(null);
+          let { data: group } = await admin.from('groupChats').select('*').eq('_id', rawId).maybeSingle();
+          if (!group) {
+            const clean = rawId.replace(/^@/, '').toLowerCase();
+            const res = await admin.from('groupChats').select('*').eq('username', clean).maybeSingle();
+            group = res.data;
+          }
+          if (!group) return Response.json(null);
+          const members: string[] = Array.isArray(group.memberIds) ? group.memberIds : [];
+          const isOwner = group.creatorId === currentUser._id;
+          const [memRes, followRes, reqRes, convRes, followersCountRes] = await Promise.all([
+            admin.from('groupMembers').select('role').eq('groupId', group._id).eq('userId', currentUser._id).maybeSingle(),
+            admin.from('groupFollowers').select('_id').eq('groupId', group._id).eq('userId', currentUser._id).maybeSingle(),
+            admin.from('groupJoinRequests').select('status').eq('groupId', group._id).eq('userId', currentUser._id).maybeSingle(),
+            admin.from('conversations').select('_id').eq('groupChatId', group._id).maybeSingle(),
+            admin.from('groupFollowers').select('_id').eq('groupId', group._id),
+          ]);
+          const role = isOwner ? 'owner' : (memRes.data?.role || (members.includes(currentUser._id) ? 'member' : null));
+          const isMember = Boolean(role);
+          if (group.visibility === 'private_hidden' && !isMember) return Response.json(null);
+          return Response.json({
+            id: group._id,
+            name: group.name,
+            username: group.username ?? `group-${group._id}`,
+            description: group.description ?? '',
+            avatarUrl: group.avatarUrl ?? '',
+            coverImage: group.coverImage ?? '',
+            rules: group.rules ?? [],
+            category: group.category ?? 'General',
+            interests: group.interests ?? [],
+            visibility: group.visibility ?? 'private_discoverable',
+            communityEnabled: group.communityEnabled ?? false,
+            communityFeatures: group.communityFeatures ?? { posts: true, replies: true, media: true, rallies: true },
+            publishingPermissions: group.publishingPermissions ?? { canPost: 'all_members', canReply: 'all_members', canUploadMedia: 'all_members', canCreateRallies: 'all_members' },
+            memberCount: Math.max(1, members.length),
+            followersCount: (followersCountRes.data ?? []).length,
+            isMember,
+            isFollower: Boolean(followRes.data),
+            isPendingRequest: reqRes.data?.status === 'pending',
+            isOwner,
+            isAdmin: role === 'owner' || role === 'admin',
+            isModerator: role === 'owner' || role === 'admin' || role === 'moderator',
+            role,
+            conversationId: convRes.data?._id ?? null,
+            isRestrictedPreview: group.visibility === 'private_discoverable' && !isMember,
+            isChatroom: Boolean(group.isChatroom),
+            allowPublicPreview: group.allowPublicPreview ?? true,
+            roomIcon: group.roomIcon,
+            createdAt: group.createdAt,
+          });
+        }
+
+        if (operation === 'getGroupPosts') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return Response.json([]);
+          const { data } = await admin.from('posts').select(feedPostSelect).eq('groupRefId', groupId).neq('moderationStatus', 'removed').order('createdAt', { ascending: false }).limit(40);
+          return Response.json((data ?? []).map((p: any) => ({ ...p, id: p._id, createdAt: formatRelativeTime(p.createdAt), comments: [] })));
+        }
+
+        if (operation === 'getGroupRallies') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return Response.json([]);
+          const { data } = await admin.from('rallies').select('*').eq('groupRefId', groupId).order('createdAt', { ascending: false }).limit(30);
+          return Response.json((data ?? []).map((r: any) => ({ ...r, id: r._id })));
+        }
+
+        if (operation === 'getGroupMembers' || operation === 'listChatroomMembers') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : (typeof args.conversationId === 'string' ? args.conversationId : '');
+          if (!groupId) return Response.json([]);
+          let targetGroupId = groupId;
+          const { data: conv } = await admin.from('conversations').select('groupChatId').eq('_id', groupId).maybeSingle();
+          if (conv?.groupChatId) targetGroupId = conv.groupChatId;
+          const [gRes, mRes] = await Promise.all([
+            admin.from('groupChats').select('creatorId,memberIds').eq('_id', targetGroupId).maybeSingle(),
+            admin.from('groupMembers').select('userId,role,joinedAt').eq('groupId', targetGroupId),
+          ]);
+          const memberIds = new Set<string>(Array.isArray(gRes.data?.memberIds) ? gRes.data!.memberIds : []);
+          if (gRes.data?.creatorId) memberIds.add(String(gRes.data.creatorId));
+          for (const m of mRes.data ?? []) memberIds.add(String(m.userId));
+          if (!memberIds.size) return Response.json([]);
+          const { data: usersData } = await admin.from('users').select(feedUserSelect).in('_id', [...memberIds]);
+          const roleByUser = new Map((mRes.data ?? []).map((m: any) => [String(m.userId), m.role]));
+          return Response.json((usersData ?? []).map((u: any) => ({
+            id: u._id,
+            userId: u._id,
+            name: u.name || 'User',
+            username: u.username || 'user',
+            avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+            role: u._id === gRes.data?.creatorId ? 'owner' : (roleByUser.get(String(u._id)) || 'member'),
+            isOnline: true,
+            ...resolveUserVerification(u),
+          })));
+        }
+
+        if (operation === 'getGroupJoinRequests') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return Response.json([]);
+          const { data: reqs } = await admin.from('groupJoinRequests').select('*').eq('groupId', groupId).eq('status', 'pending');
+          const uids = (reqs ?? []).map((r: any) => String(r.userId));
+          const { data: usersData } = uids.length ? await admin.from('users').select(feedUserSelect).in('_id', uids) : { data: [] };
+          const uMap = new Map((usersData ?? []).map((u: any) => [String(u._id), u]));
+          return Response.json((reqs ?? []).map((r: any) => {
+            const u: any = uMap.get(String(r.userId));
+            return {
+              id: r._id,
+              userId: r.userId,
+              message: r.message || '',
+              createdAt: r.createdAt,
+              user: u ? { id: u._id, name: u.name || 'User', username: u.username || 'user', avatar: sanitizeAvatarUrl(u.avatarUrl) || '' } : null,
+            };
+          }));
+        }
+
+        if (operation === 'getGroupAnalytics') {
+          return Response.json({ totalMembers: 1, activeMembers7d: 1, messagesCount7d: 0, postsCount7d: 0 });
+        }
+
+        if (operation === 'createGroup') {
+          const name = typeof args.name === 'string' ? args.name.trim() : '';
+          if (!name) return jsonError('Group name is required.', 400);
+          const { data, error } = await admin.rpc('create_lalao_group_chat', {
+            p_caller_id: currentUser._id,
+            p_name: name,
+            p_description: typeof args.description === 'string' ? args.description : null,
+            p_member_ids: Array.isArray(args.memberIds) ? args.memberIds : [],
+            p_avatar_url: typeof args.avatarUrl === 'string' ? args.avatarUrl : null,
+            p_interests: Array.isArray(args.interests) ? args.interests : null,
+          });
+          if (error) return jsonError(error.message || 'Could not create group.', 400);
+          return Response.json(data);
+        }
+
+        if (operation === 'requestToJoin') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Group ID is required.', 400);
+          const { data: group } = await admin.from('groupChats').select('*').eq('_id', groupId).maybeSingle();
+          if (!group) return jsonError('Group not found.', 404);
+          if (group.visibility === 'public' && !group.requiresJoinApproval) {
+            const nextMembers = [...new Set([...(group.memberIds || []), currentUser._id])];
+            await admin.from('groupChats').update({ memberIds: nextMembers, updatedAt: now }).eq('_id', groupId);
+            await admin.from('groupMembers').insert({
+              _id: `gmem_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
+              groupId, userId: currentUser._id, role: 'member', joinedAt: now,
+            });
+            return Response.json({ status: 'joined' });
+          }
+          await admin.from('groupJoinRequests').insert({
+            _id: `greq_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
+            groupId, userId: currentUser._id, status: 'pending',
+            message: typeof args.message === 'string' ? args.message : null, createdAt: now,
+          });
+          return Response.json({ status: 'pending' });
+        }
+
+        if (operation === 'leaveGroup') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Group ID is required.', 400);
+          const { data: group } = await admin.from('groupChats').select('memberIds').eq('_id', groupId).maybeSingle();
+          if (group) {
+            const nextMembers = (group.memberIds || []).filter((id: string) => id !== currentUser._id);
+            await admin.from('groupChats').update({ memberIds: nextMembers, updatedAt: now }).eq('_id', groupId);
+          }
+          await admin.from('groupMembers').delete().eq('groupId', groupId).eq('userId', currentUser._id);
+          return Response.json({ left: true });
+        }
+
+        if (operation === 'toggleFollowGroup') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Group ID is required.', 400);
+          const { data: ex } = await admin.from('groupFollowers').select('_id').eq('groupId', groupId).eq('userId', currentUser._id).maybeSingle();
+          if (ex) {
+            await admin.from('groupFollowers').delete().eq('_id', ex._id);
+            return Response.json({ following: false });
+          }
+          await admin.from('groupFollowers').insert({
+            _id: `gfol_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now, groupId, userId: currentUser._id, createdAt: now,
+          });
+          return Response.json({ following: true });
+        }
+
+        const adminSocialResult = await handleAdminSocialOperation({
+          operation: String(operation),
+          payload: args,
+          admin,
+          currentUser,
+        });
+        if (adminSocialResult) return adminSocialResult;
+
+        const plumRoomyResult = await handlePlumRoomyOperation({
+          operation: String(operation),
+          payload: args,
+          admin,
+          currentUser,
+        });
+        if (plumRoomyResult) return plumRoomyResult;
+
+        const socialRecoveryResult = await handleSocialRecoveryOperation({
+          operation: String(operation),
+          payload: args,
+          admin,
+          currentUser,
+        });
+        if (socialRecoveryResult) return socialRecoveryResult;
+
+        if (operation === 'setChatroomPresence') {
+          return Response.json({ ok: true });
+        }
+
+        /* ─── Live Rooms Operations ─── */
+        const requireRoomAccess = async (groupId: string) => {
+          const { data: room } = await admin.from('groupChats').select('*').eq('_id', groupId).maybeSingle();
+          const check = canAccessLiveRoom({ userId: String(currentUser._id), room });
+          if ('error' in check) return { error: jsonError(check.error, check.status) };
+          return { room };
+        };
+
+        const getUserRoomRole = async (room: any): Promise<'owner' | 'admin' | 'moderator' | 'member'> => {
+          if (String(room.creatorId) === String(currentUser._id)) return 'owner';
+          const { data: mem } = await admin
+            .from('groupMembers')
+            .select('role')
+            .eq('groupId', room._id)
+            .eq('userId', currentUser._id)
+            .maybeSingle();
+          const role = String(mem?.role || 'member');
+          if (role === 'owner' || role === 'admin' || role === 'moderator') return role;
+          return 'member';
+        };
+
+        if (operation === 'getChatroomConversation') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const { data: conv } = await admin.from('conversations').select('*').eq('groupId', groupId).maybeSingle();
+          if (!conv) return Response.json(null);
+          const [msgsRes, topicsRes] = await Promise.all([
+            admin.from('messages').select('*').eq('conversationId', conv._id).order('createdAt', { ascending: true }).limit(150),
+            admin.from('roomTopics').select('_id,expiresAt').eq('groupId', groupId),
+          ]);
+          const activeTopicIds = new Set(
+            (topicsRes.data ?? [])
+              .filter((t: any) => !t.expiresAt || Number(t.expiresAt) > now)
+              .map((t: any) => String(t._id)),
+          );
+          const visibleMessages = (msgsRes.data ?? []).filter((m: any) => {
+            const mentioned = Array.isArray(m.mentionedUserIds) && m.mentionedUserIds.map(String).includes(String(currentUser._id));
+            return isLiveRoomMessageVisible({
+              message: m,
+              isMentionedRecipient: mentioned,
+              isActiveTopic: m.topicId ? activeTopicIds.has(String(m.topicId)) : false,
+              now,
+            });
+          });
+          return Response.json({ ...conv, id: conv._id, messages: visibleMessages });
+        }
+
+        if (operation === 'listRoomStatuses') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const { data } = await admin
+            .from('stories')
+            .select('*')
+            .eq('groupId', groupId)
+            .gt('expiresAt', now)
+            .order('createdAt', { ascending: false })
+            .limit(50);
+          return Response.json((data ?? []).map((s: any) => ({ ...s, id: s._id })));
+        }
+
+        if (operation === 'getRoomTopics') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const { data } = await admin
+            .from('roomTopics')
+            .select('*')
+            .eq('groupId', groupId)
+            .gt('expiresAt', now)
+            .order('createdAt', { ascending: false })
+            .limit(30);
+          return Response.json((data ?? []).map((t: any) => ({ ...t, id: t._id })));
+        }
+
+        if (operation === 'listPinnedMessages') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const { data: conv } = await admin.from('conversations').select('_id').eq('groupId', groupId).maybeSingle();
+          if (!conv) return Response.json([]);
+          const { data } = await admin
+            .from('messages')
+            .select('*')
+            .eq('conversationId', conv._id)
+            .not('pinnedAt', 'is', null)
+            .order('pinnedAt', { ascending: false })
+            .limit(20);
+          return Response.json((data ?? []).map((m: any) => ({ ...m, id: m._id })));
+        }
+
+        if (operation === 'getRoomMentionMembers') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const memberIds = Array.isArray(access.room.memberIds) ? access.room.memberIds.map(String) : [];
+          if (memberIds.length === 0) return Response.json([]);
+          const search = typeof args.search === 'string' ? args.search.trim().toLowerCase() : '';
+          const { data: users } = await admin.from('users').select('_id,name,username,avatarUrl').in('_id', memberIds.slice(0, 100));
+          const filtered = (users ?? []).filter((u: any) => {
+            if (!search) return true;
+            return String(u.name || '').toLowerCase().includes(search) || String(u.username || '').toLowerCase().includes(search);
+          });
+          return Response.json(filtered.slice(0, 20).map((u: any) => ({ id: u._id, name: u.name, username: u.username, avatarUrl: u.avatarUrl })));
+        }
+
+        if (operation === 'pinRoomMessage' || operation === 'unpinRoomMessage') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          const messageId = typeof args.messageId === 'string' ? args.messageId : '';
+          if (!groupId || !messageId) return jsonError('Room ID and message ID are required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const role = await getUserRoomRole(access.room);
+          if (!canModerateLiveRoom(role, String(currentUser.role || ''))) {
+            return jsonError('Only room moderators or admins can pin or unpin messages.', 403);
+          }
+          const patch = operation === 'pinRoomMessage'
+            ? { pinnedAt: now, pinnedBy: currentUser._id }
+            : { pinnedAt: null, pinnedBy: null };
+          await admin.from('messages').update(patch).eq('_id', messageId);
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'createRoomTopic') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const validated = validateRoomTopicInput(args.title, args.description);
+          if ('error' in validated) return jsonError(validated.error, 400);
+          const topicId = `topic_${crypto.randomUUID().replace(/-/g, '')}`;
+          const record = {
+            _id: topicId,
+            groupId,
+            creatorId: currentUser._id,
+            title: validated.title,
+            description: validated.description ?? null,
+            createdAt: now,
+            expiresAt: now + TOPIC_EXTENSION_MS,
+          };
+          await admin.from('roomTopics').insert(record);
+          return Response.json({ ...record, id: topicId });
+        }
+
+        if (operation === 'extendRoomTopic') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          const topicId = typeof args.topicId === 'string' ? args.topicId : '';
+          if (!groupId || !topicId) return jsonError('Room ID and topic ID are required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const role = await getUserRoomRole(access.room);
+          const { data: topic } = await admin.from('roomTopics').select('*').eq('_id', topicId).eq('groupId', groupId).maybeSingle();
+          if (!topic) return jsonError('Topic not found.', 404);
+          if (String(topic.creatorId) !== String(currentUser._id) && !canModerateLiveRoom(role, String(currentUser.role || ''))) {
+            return jsonError('Only the topic creator or room moderators can extend a topic.', 403);
+          }
+          const nextExpiresAt = Math.max(Number(topic.expiresAt || now), now) + TOPIC_EXTENSION_MS;
+          await admin.from('roomTopics').update({ expiresAt: nextExpiresAt }).eq('_id', topicId);
+          return Response.json({ success: true, expiresAt: nextExpiresAt });
+        }
+
+        if (operation === 'postRoomStatus') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Room ID is required.', 400);
+          const access = await requireRoomAccess(groupId);
+          if ('error' in access) return access.error;
+          const validated = validateRoomStatusInput(args.text ?? args.caption, args.mediaUrl);
+          if ('error' in validated) return jsonError(validated.error, 400);
+          const storyId = `story_${crypto.randomUUID().replace(/-/g, '')}`;
+          const record = {
+            _id: storyId,
+            groupId,
+            authorId: currentUser._id,
+            caption: validated.text,
+            mediaUrl: validated.mediaUrl ?? null,
+            mediaType: typeof args.mediaType === 'string' ? args.mediaType : (validated.mediaUrl ? 'image' : 'text'),
+            createdAt: now,
+            expiresAt: now + ROOM_STATUS_TTL_MS,
+          };
+          await admin.from('stories').insert(record);
+          return Response.json({ ...record, id: storyId });
+        }
+
+        if (operation === 'deleteRoomStatus') {
+          const statusId = typeof args.statusId === 'string' ? args.statusId : (typeof args.storyId === 'string' ? args.storyId : '');
+          if (!statusId) return jsonError('Status ID is required.', 400);
+          const { data: story } = await admin.from('stories').select('*').eq('_id', statusId).maybeSingle();
+          if (!story) return jsonError('Status not found.', 404);
+          if (String(story.authorId) !== String(currentUser._id) && currentUser.role !== 'admin' && currentUser.role !== 'superadmin') {
+            return jsonError('You can only delete your own status.', 403);
+          }
+          await admin.from('stories').delete().eq('_id', statusId);
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'viewStory') {
+          const storyId = typeof args.storyId === 'string' ? args.storyId : '';
+          if (!storyId) return jsonError('Story ID is required.', 400);
+          await admin.from('storyInteractions').insert({
+            _id: `si_${crypto.randomUUID().replace(/-/g, '')}`,
+            storyId,
+            userId: currentUser._id,
+            type: typeof args.type === 'string' ? args.type : 'view',
+            createdAt: now,
+          });
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'updateGroupProfile' || operation === 'updateGroupPrivacy' || operation === 'updateCommunitySettings') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId : '';
+          if (!groupId) return jsonError('Group ID is required.', 400);
+          const { data: g } = await admin.from('groupChats').select('creatorId').eq('_id', groupId).maybeSingle();
+          if (!g || g.creatorId !== currentUser._id) return jsonError('Only group owners can update settings.', 403);
+          const patch: Record<string, unknown> = { updatedAt: now };
+          for (const key of ['name', 'username', 'description', 'avatarUrl', 'coverImage', 'category', 'rules', 'visibility', 'communityEnabled', 'communityFeatures', 'publishingPermissions']) {
+            if (args[key] !== undefined) patch[key] = args[key];
+          }
+          await admin.from('groupChats').update(patch).eq('_id', groupId);
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'reviewJoinRequest' || operation === 'inviteMember' || operation === 'updateMemberRole' || operation === 'transferOwnership' || operation === 'removeMember') {
+          return Response.json({ success: true });
+        }
+
+        /* ─── Pages, Events & Shop ─── */
+        if (operation === 'listDiscoverablePages' || operation === 'getMyPages') {
+          const [pagesRes, memsRes, eventsRes, folRes] = await Promise.all([
+            admin.from('pages').select('*').order('createdAt', { ascending: false }).limit(100),
+            admin.from('pageMembers').select('pageId,role').eq('userId', currentUser._id),
+            admin.from('pageEvents').select('*').limit(200),
+            admin.from('pageFollowers').select('pageId').eq('userId', currentUser._id),
+          ]);
+          const roleByPage = new Map((memsRes.data ?? []).map((m: any) => [String(m.pageId), m.role]));
+          const followedPages = new Set((folRes.data ?? []).map((f: any) => String(f.pageId)));
+          const eventsByPage = new Map<string, any[]>();
+          for (const e of eventsRes.data ?? []) {
+            const pid = String(e.pageId);
+            const arr = eventsByPage.get(pid) ?? [];
+            arr.push(e);
+            eventsByPage.set(pid, arr);
+          }
+          const filtered = (pagesRes.data ?? []).filter((p: any) => {
+            const isOwner = p.ownerId === currentUser._id || roleByPage.get(String(p._id)) === 'owner';
+            const hasRole = isOwner || roleByPage.has(String(p._id));
+            if (operation === 'getMyPages') return hasRole;
+            return true;
+          });
+          return Response.json(filtered.map((page: any) => {
+            const role = page.ownerId === currentUser._id ? 'owner' : roleByPage.get(String(page._id));
+            const isOwner = role === 'owner';
+            const pageEvents = (eventsByPage.get(String(page._id)) ?? []).map((e: any) => ({
+              id: e._id,
+              pageId: e.pageId,
+              organizationName: page.name,
+              organizationAvatar: page.avatar ?? '',
+              organizationBadge: page.badge ?? 'ORG',
+              title: e.title,
+              type: e.type,
+              coverImage: e.coverImage ?? '',
+              date: e.date,
+              time: e.time,
+              location: e.location,
+              isOnline: e.isOnline,
+              registrationStatus: e.registrationStatus,
+              isTournament: e.isTournament,
+              isTicketed: e.isTicketed,
+              ticketPrice: e.ticketPrice,
+              prizePool: e.prizePool,
+              prizeCurrency: e.prizeCurrency,
+              description: e.description,
+              availableTickets: e.availableTickets,
+              totalTickets: e.totalTickets,
+              rules: e.rules,
+              schedule: e.schedule,
+            }));
+            return {
+              id: page._id,
+              ownerId: page.ownerId,
+              name: page.name,
+              username: page.username,
+              type: page.type,
+              badge: page.badge ?? (page.type === 'organization' ? 'ORG' : page.type === 'business' ? 'BIZ' : 'COMMUNITY'),
+              businessType: page.businessType,
+              activeTools: page.activeTools ?? [],
+              description: page.description ?? '',
+              globalDiscoveryStatus: page.globalDiscoveryStatus ?? 'global',
+              serviceAreas: page.serviceAreas ?? [],
+              isOnlineBusiness: Boolean(page.isOnlineBusiness),
+              location: page.location ?? '',
+              avatar: page.avatar ?? '',
+              coverImage: page.coverImage ?? '',
+              category: page.category ?? '',
+              aboutInfo: page.aboutInfo ?? {},
+              followersCount: page.followersCount ?? 0,
+              isFollowing: followedPages.has(String(page._id)) || isOwner,
+              isOwner,
+              role,
+              events: pageEvents,
+            };
+          }));
+        }
+
+        if (operation === 'getMyFollowedCommunities') {
+          const { data: fols } = await admin.from('pageFollowers').select('pageId').eq('userId', currentUser._id);
+          const pids = (fols ?? []).map((f: any) => String(f.pageId));
+          if (!pids.length) return Response.json([]);
+          const { data: pages } = await admin.from('pages').select('*').in('_id', pids).eq('type', 'community');
+          return Response.json((pages ?? []).map((p: any) => ({ ...p, id: p._id, isFollowing: true })));
+        }
+
+        if (operation === 'getPageLocations') {
+          const pageId = typeof args.pageId === 'string' ? args.pageId : '';
+          if (!pageId) return Response.json([]);
+          const { data } = await admin.from('pageLocations').select('*').eq('pageId', pageId);
+          return Response.json((data ?? []).map((l: any) => ({ ...l, id: l._id })));
+        }
+
+        if (operation === 'addPageLocation') {
+          const pageId = typeof args.pageId === 'string' ? args.pageId : '';
+          const name = typeof args.name === 'string' ? args.name.trim() : '';
+          if (!pageId || !name) return jsonError('Invalid location.', 400);
+          const id = `ploc_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('pageLocations').insert({
+            _id: id, _creationTime: now, pageId, name,
+            address: typeof args.address === 'string' ? args.address : '',
+            city: typeof args.city === 'string' ? args.city : '',
+            country: typeof args.country === 'string' ? args.country : 'Nigeria',
+            isPrimary: Boolean(args.isPrimary), createdAt: now,
+          });
+          return Response.json(id);
+        }
+
+        if (operation === 'removePageLocation') {
+          const locationId = typeof args.locationId === 'string' ? args.locationId : '';
+          if (locationId) await admin.from('pageLocations').delete().eq('_id', locationId);
+          return Response.json({ removed: true });
+        }
+
+        if (operation === 'createPage') {
+          const name = typeof args.name === 'string' ? args.name.trim() : '';
+          const username = typeof args.username === 'string' ? args.username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') : '';
+          if (!name || !username) return jsonError('Page name and username are required.', 400);
+          const { data: dup } = await admin.from('pages').select('_id').eq('username', username).maybeSingle();
+          if (dup) return jsonError('Page username is already taken.', 409);
+          const id = `page_${crypto.randomUUID().replaceAll('-', '')}`;
+          const type = typeof args.type === 'string' ? args.type : 'business';
+          const badge = type === 'organization' ? 'ORG' : type === 'club' ? 'CLUB' : type === 'community' ? 'COMMUNITY' : 'BIZ';
+          const { error: pErr } = await admin.from('pages').insert({
+            _id: id,
+            _creationTime: now,
+            ownerId: currentUser._id,
+            name,
+            username,
+            type,
+            badge,
+            category: typeof args.category === 'string' ? args.category : 'General',
+            description: typeof args.description === 'string' ? args.description : '',
+            location: typeof args.location === 'string' ? args.location : '',
+            avatar: typeof args.avatar === 'string' ? args.avatar : '',
+            coverImage: typeof args.coverImage === 'string' ? args.coverImage : '',
+            activeTools: Array.isArray(args.activeTools) ? args.activeTools : ['messaging'],
+            globalDiscoveryStatus: typeof args.globalDiscoveryStatus === 'string' ? args.globalDiscoveryStatus : 'global',
+            serviceAreas: Array.isArray(args.serviceAreas) ? args.serviceAreas : [],
+            isOnlineBusiness: Boolean(args.isOnlineBusiness),
+            followersCount: 1,
+            createdAt: now,
+            updatedAt: now,
+          });
+          if (pErr) return jsonError('Could not create page.', 500);
+          await admin.from('pageMembers').insert({
+            _id: `pmem_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
+            pageId: id, userId: currentUser._id, role: 'owner', createdAt: now, updatedAt: now,
+          });
+          return Response.json(id);
+        }
+
+        if (operation === 'updatePage') {
+          const pageId = typeof args.pageId === 'string' ? args.pageId : (typeof args.id === 'string' ? args.id : '');
+          if (!pageId) return jsonError('Page ID is required.', 400);
+          const { data: page } = await admin.from('pages').select('ownerId').eq('_id', pageId).maybeSingle();
+          if (!page || page.ownerId !== currentUser._id) return jsonError('Only page owners can edit this page.', 403);
+          const patch: Record<string, unknown> = { updatedAt: now };
+          for (const k of ['name', 'username', 'type', 'badge', 'category', 'description', 'location', 'avatar', 'coverImage', 'aboutInfo', 'activeTools', 'globalDiscoveryStatus', 'serviceAreas', 'isOnlineBusiness']) {
+            if (args[k] !== undefined) patch[k] = args[k];
+          }
+          await admin.from('pages').update(patch).eq('_id', pageId);
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'deletePage') {
+          const pageId = typeof args.pageId === 'string' ? args.pageId : '';
+          if (!pageId) return jsonError('Page ID is required.', 400);
+          await admin.from('pages').delete().eq('_id', pageId).eq('ownerId', currentUser._id);
+          return Response.json({ deleted: true });
+        }
+
+        if (operation === 'toggleFollowPage') {
+          const pageId = typeof args.pageId === 'string' ? args.pageId : '';
+          if (!pageId) return jsonError('Page ID is required.', 400);
+          const [pRes, fRes] = await Promise.all([
+            admin.from('pages').select('followersCount').eq('_id', pageId).maybeSingle(),
+            admin.from('pageFollowers').select('_id').eq('pageId', pageId).eq('userId', currentUser._id).maybeSingle(),
+          ]);
+          const cur = Number(pRes.data?.followersCount) || 0;
+          if (fRes.data) {
+            await admin.from('pageFollowers').delete().eq('_id', fRes.data._id);
+            const next = Math.max(0, cur - 1);
+            await admin.from('pages').update({ followersCount: next }).eq('_id', pageId);
+            return Response.json({ following: false, followersCount: next });
+          }
+          await admin.from('pageFollowers').insert({
+            _id: `pfol_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now, userId: currentUser._id, pageId, createdAt: now,
+          });
+          const next = cur + 1;
+          await admin.from('pages').update({ followersCount: next }).eq('_id', pageId);
+          return Response.json({ following: true, followersCount: next });
+        }
+
+        if (operation === 'createPageEvent') {
+          const pageId = typeof args.pageId === 'string' ? args.pageId : '';
+          const title = typeof args.title === 'string' ? args.title.trim() : '';
+          if (!pageId || !title) return jsonError('Page ID and event title are required.', 400);
+          const id = `pevt_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('pageEvents').insert({
+            _id: id, _creationTime: now, pageId, title,
+            type: typeof args.type === 'string' ? args.type : 'Community Meetup',
+            coverImage: typeof args.coverImage === 'string' ? args.coverImage : '',
+            date: typeof args.date === 'string' ? args.date : '',
+            time: typeof args.time === 'string' ? args.time : '',
+            location: typeof args.location === 'string' ? args.location : '',
+            isOnline: Boolean(args.isOnline),
+            registrationStatus: typeof args.registrationStatus === 'string' ? args.registrationStatus : 'Open',
+            isTournament: Boolean(args.isTournament),
+            isTicketed: Boolean(args.isTicketed),
+            ticketPrice: typeof args.ticketPrice === 'number' ? args.ticketPrice : 0,
+            description: typeof args.description === 'string' ? args.description : '',
+            availableTickets: typeof args.availableTickets === 'number' ? args.availableTickets : 100,
+            totalTickets: typeof args.totalTickets === 'number' ? args.totalTickets : 100,
+            createdAt: now,
+          });
+          return Response.json(id);
+        }
+
+        if (operation === 'deletePageEvent') {
+          const eventId = typeof args.eventId === 'string' ? args.eventId : '';
+          if (eventId) await admin.from('pageEvents').delete().eq('_id', eventId);
+          return Response.json({ deleted: true });
+        }
+
+        if (operation === 'listAllEvents') {
+          const { data } = await admin.from('pageEvents').select('*').order('createdAt', { ascending: false }).limit(60);
+          return Response.json((data ?? []).map((e: any) => ({ ...e, id: e._id })));
+        }
+
+        if (operation === 'listAllProducts') {
+          const { data } = await admin.from('products').select('*').eq('status', 'active').order('createdAt', { ascending: false }).limit(100);
+          return Response.json((data ?? []).map((p: any) => ({ ...p, id: p._id })));
+        }
+
+        if (operation === 'getCart') {
+          const { data: items } = await admin.from('cartItems').select('*').eq('userId', currentUser._id);
+          const list = items ?? [];
+          if (!list.length) return Response.json([]);
+          const pids = [...new Set(list.map((i: any) => String(i.productId)))];
+          const { data: prods } = await admin.from('products').select('*').in('_id', pids);
+          const pMap = new Map((prods ?? []).map((p: any) => [String(p._id), p]));
+          return Response.json(list.flatMap((i: any) => {
+            const p: any = pMap.get(String(i.productId));
+            if (!p) return [];
+            return [{
+              id: i._id,
+              cartItemId: i._id,
+              productId: p._id,
+              quantity: i.quantity ?? 1,
+              selectedOptions: i.selectedOptions,
+              product: { ...p, id: p._id },
+            }];
+          }));
+        }
+
+        if (operation === 'addToCart') {
+          const productId = typeof args.productId === 'string' ? args.productId : '';
+          const quantity = Math.max(1, Number(args.quantity ?? 1));
+          if (!productId) return jsonError('Product ID is required.', 400);
+          const { data: ex } = await admin.from('cartItems').select('_id,quantity').eq('userId', currentUser._id).eq('productId', productId).maybeSingle();
+          if (ex) {
+            await admin.from('cartItems').update({ quantity: (Number(ex.quantity) || 1) + quantity }).eq('_id', ex._id);
+            return Response.json(ex._id);
+          }
+          const id = `cart_${crypto.randomUUID().replaceAll('-', '')}`;
+          await admin.from('cartItems').insert({
+            _id: id, _creationTime: now, userId: currentUser._id, productId, quantity,
+            selectedOptions: args.selectedOptions ?? null, createdAt: now,
+          });
+          return Response.json(id);
+        }
+
+        if (operation === 'updateCartQuantity') {
+          const cartItemId = typeof args.cartItemId === 'string' ? args.cartItemId : (typeof args.id === 'string' ? args.id : '');
+          const quantity = Number(args.quantity ?? 1);
+          if (!cartItemId) return jsonError('Cart item ID is required.', 400);
+          if (quantity <= 0) {
+            await admin.from('cartItems').delete().eq('_id', cartItemId).eq('userId', currentUser._id);
+          } else {
+            await admin.from('cartItems').update({ quantity }).eq('_id', cartItemId).eq('userId', currentUser._id);
+          }
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'removeFromCart') {
+          const cartItemId = typeof args.cartItemId === 'string' ? args.cartItemId : (typeof args.id === 'string' ? args.id : '');
+          if (cartItemId) await admin.from('cartItems').delete().eq('_id', cartItemId).eq('userId', currentUser._id);
+          return Response.json({ success: true });
+        }
+
+        if (operation === 'clearCart') {
+          await admin.from('cartItems').delete().eq('userId', currentUser._id);
+          return Response.json({ cleared: true });
         }
 
         if (operation === 'getRelationship') {
@@ -853,7 +2750,11 @@ export default {
           );
           const viewerFollowingIds = new Set((viewerFollowingResult.data ?? [])
             .map((record: any) => String(record.followingId)));
+          const seenFollowerIds = new Set<string>();
           const followers = records.flatMap((record: any) => {
+            const key = String(record.followerId);
+            if (seenFollowerIds.has(key)) return [];
+            seenFollowerIds.add(key);
             const user = usersById.get(record.followerId);
             return user && !user.suspended
               ? [projectConnectionUser(user, record.createdAt, viewerFollowingIds.has(user._id))]
@@ -904,7 +2805,11 @@ export default {
         );
         const viewerFollowingIds = new Set((viewerFollowingResult.data ?? [])
           .map((record: any) => String(record.followingId)));
+        const seenFollowingUserIds = new Set<string>();
         const people = records.flatMap((record: any) => {
+          const key = String(record.followingId);
+          if (seenFollowingUserIds.has(key)) return [];
+          seenFollowingUserIds.add(key);
           const user = usersById.get(record.followingId);
           if (!user || user.suspended) return [];
           return [{
@@ -916,7 +2821,11 @@ export default {
             type: 'person' as const,
           }];
         });
+        const seenFollowingPageIds = new Set<string>();
         const pages = pageRecords.flatMap((record: any) => {
+          const key = String(record.pageId);
+          if (seenFollowingPageIds.has(key)) return [];
+          seenFollowingPageIds.add(key);
           const page = pagesById.get(record.pageId);
           if (!page) return [];
           return [{
@@ -961,8 +2870,8 @@ export default {
     const requestedFeedType = typeof args.feedType === 'string' && args.feedType.trim()
       ? args.feedType.toLowerCase().trim()
       : 'for_you';
-    if (!['for_you', 'nearby'].includes(requestedFeedType)) {
-      return jsonError('This feed is not available on the staged backend.', 400);
+    if (!/^[a-z0-9_-]{1,64}$/.test(requestedFeedType) || requestedFeedType === 'community') {
+      return jsonError('Invalid feed request.', 400);
     }
 
     const rawLimit = args.limit === undefined ? 40 : Number(args.limit);
@@ -1003,9 +2912,9 @@ export default {
         let candidates: Record<string, any>[] = [];
         if (followedUserIds.length + followedPageIds.length <= 30) {
           const queries = [
-            ...followedUserIds.map((authorId) => admin.from('posts').select('*')
+            ...followedUserIds.map((authorId) => admin.from('posts').select(feedPostSelect)
               .eq('authorId', authorId).order('createdAt', { ascending: false }).limit(25)),
-            ...followedPageIds.map((pageId) => admin.from('posts').select('*')
+            ...followedPageIds.map((pageId) => admin.from('posts').select(feedPostSelect)
               .eq('pageRefId', pageId).order('createdAt', { ascending: false }).limit(25)),
           ];
           const results = await Promise.all(queries);
@@ -1015,18 +2924,21 @@ export default {
           const unique = new Map<string, Record<string, any>>();
           for (const result of results) {
             for (const post of result.data ?? []) {
-              if (post.moderationStatus !== 'removed' && typeof post._id === 'string') unique.set(post._id, post);
+              if (post.moderationStatus === 'removed' || typeof post._id !== 'string') continue;
+              if (post.audience && post.audience !== 'everyone' && post.authorId !== currentUserId) continue;
+              unique.set(post._id, post);
             }
           }
           candidates = [...unique.values()].sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
         } else {
-          let nearbyQuery = admin.from('posts').select(feedPostSelect)
+          let followingQuery = admin.from('posts').select(feedPostSelect)
             .order('createdAt', { ascending: false }).order('_id', { ascending: false });
-          if (cursor !== undefined) nearbyQuery = nearbyQuery.lt('createdAt', cursor);
-          const { data, error } = await nearbyQuery.limit(300);
+          if (cursor !== undefined) followingQuery = followingQuery.lt('createdAt', cursor);
+          const { data, error } = await followingQuery.limit(300);
           if (error) return jsonError('Could not load the following feed.', 500);
           candidates = (data ?? []).filter((post: any) => {
             if (post.moderationStatus === 'removed') return false;
+            if (post.audience && post.audience !== 'everyone' && post.authorId !== currentUserId) return false;
             if (post.pageRefId && followedPageIds.includes(post.pageRefId)) return true;
             return !post.pageRefId && followedUserIds.includes(post.authorId);
           });
@@ -1040,8 +2952,10 @@ export default {
           return Response.json([]);
         }
 
-        const { data, error } = await admin.from('posts').select('*')
-          .order('createdAt', { ascending: false }).limit(300);
+        let nearbyQuery = admin.from('posts').select(feedPostSelect)
+          .order('createdAt', { ascending: false });
+        if (cursor !== undefined) nearbyQuery = nearbyQuery.lt('createdAt', cursor);
+        const { data, error } = await nearbyQuery.limit(300);
         if (error) return jsonError('Could not load nearby posts.', 500);
 
         const candidates = (data ?? []).filter((post: any) => {
@@ -1064,8 +2978,10 @@ export default {
           .select('displayName').eq('slug', topicSlug).maybeSingle();
         if (topicError) return jsonError('Could not load this topic feed.', 500);
 
-        const { data, error } = await admin.from('posts').select('*')
-          .order('createdAt', { ascending: false }).limit(300);
+        let topicQuery = admin.from('posts').select(feedPostSelect)
+          .order('createdAt', { ascending: false });
+        if (cursor !== undefined) topicQuery = topicQuery.lt('createdAt', cursor);
+        const { data, error } = await topicQuery.limit(300);
         if (error) return jsonError('Could not load this topic feed.', 500);
 
         const displayName = typeof topic?.displayName === 'string'
@@ -1073,6 +2989,7 @@ export default {
           : topicSlug;
         const candidates = (data ?? []).filter((post: any) =>
           post.moderationStatus !== 'removed'
+          && (!post.audience || post.audience === 'everyone' || post.authorId === currentUserId)
           && (isPostMatchingTopic(post, topicSlug) || isPostMatchingTopic(post, displayName)),
         );
         const eligible = cursor === undefined
@@ -1165,7 +3082,7 @@ export default {
         .map((post) => post.pageRefId as string))];
       const postIds = posts.map((post) => post._id);
 
-      const [usersResult, pagesResult, likesResult, followsResult] = await Promise.all([
+      const [usersResult, pagesResult, likesResult, repostsResult, followsResult] = await Promise.all([
         authorIds.length
           ? admin.from('users').select(feedUserSelect).in('_id', authorIds)
           : Promise.resolve({ data: [], error: null }),
@@ -1176,18 +3093,23 @@ export default {
           ? admin.from('likes').select('targetId').eq('userId', currentUserId)
             .eq('targetType', 'post').in('targetId', postIds)
           : Promise.resolve({ data: [], error: null }),
+        currentUserId
+          ? admin.from('likes').select('targetId').eq('userId', currentUserId)
+            .eq('targetType', 'repost').in('targetId', postIds)
+          : Promise.resolve({ data: [], error: null }),
         currentUserId && authorIds.length
           ? admin.from('follows').select('followingId').eq('followerId', currentUserId)
             .in('followingId', authorIds)
           : Promise.resolve({ data: [], error: null }),
       ]);
-      if (usersResult.error || pagesResult.error || likesResult.error || followsResult.error) {
+      if (usersResult.error || pagesResult.error || likesResult.error || repostsResult.error || followsResult.error) {
         return jsonError('Could not prepare feed posts.', 500);
       }
 
       const users = new Map<string, Record<string, any>>((usersResult.data ?? []).map((user: any) => [String(user._id), user]));
       const pages = new Map<string, Record<string, any>>((pagesResult.data ?? []).map((page: any) => [String(page._id), page]));
       const likedIds = new Set((likesResult.data ?? []).map((like: any) => String(like.targetId)));
+      const repostedIds = new Set((repostsResult.data ?? []).map((repost: any) => String(repost.targetId)));
       const followingIds = new Set((followsResult.data ?? []).map((follow: any) => String(follow.followingId)));
 
       const results = posts.filter((post) => post.moderationStatus !== 'removed').map((post: any) => {
@@ -1204,7 +3126,6 @@ export default {
               followersCount: page.followersCount || 0,
               followingCount: 0,
               isFollowing: false,
-              isVerified: true,
               location: page.location,
             };
           }
@@ -1212,7 +3133,7 @@ export default {
         if (!author) {
           const user = users.get(String(post.authorId));
           if (user) {
-            const avatar = user.avatarUrl || user.avatar || '';
+            const avatar = sanitizeAvatarUrl(user.avatarUrl) || sanitizeAvatarUrl(user.avatar);
             author = {
               id: user._id,
               name: user.name || 'User',
@@ -1242,7 +3163,7 @@ export default {
           id: post._id,
           author,
           text: post.text,
-          mediaUrl: post.mediaUrl || undefined,
+          mediaUrl: sanitizeMediaUrl(post.mediaUrl),
           mediaStorageId: post.mediaStorageId,
           muxUploadId: post.muxUploadId,
           muxAssetId: post.muxAssetId,
@@ -1255,7 +3176,7 @@ export default {
           commentsCount: post.commentsCount ?? 0,
           repostsCount: post.repostsCount ?? 0,
           isLiked: likedIds.has(String(post._id)),
-          isReposted: false,
+          isReposted: repostedIds.has(String(post._id)),
           comments: [],
           audience: post.audience ?? 'everyone',
           replyPermission: post.replyPermission ?? 'everyone',

@@ -1,9 +1,22 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
-import { useMutation, useQuery, useAction } from 'convex/react';
+import { useCurrentUserQuery } from '../hooks/useCurrentUserQuery';
+import { useUserBackendMutation } from '../hooks/useUserBackendMutation';
+import { useSocialBackendMutation } from '../hooks/useSocialBackendMutation';
+import { useSocialBackendQuery } from '../hooks/useSocialBackendQuery';
+import { useBackendAction, useBackendMutation, useBackendQuery } from '../hooks/useSupabaseBackend';
+import { useWalletBackendData } from '../hooks/useWalletBackend';
 import { api } from '../../convex/_generated/api';
 import { getOrRequestWebPushSubscription } from '../lib/push';
 import { setOneSignalUser, requestOneSignalPushPermission } from '../lib/onesignal';
 import { useAuth } from './AuthContext';
+import {
+  invokeSupabaseFunction,
+  isSupabaseConfigured,
+  isSupabaseDataBackendEnabled,
+  isSupabaseHomeFeedBackendEnabled,
+  isSupabaseNotificationsBackendEnabled,
+  isSupabaseSocialInteractionsBackendEnabled,
+} from '../lib/supabase';
 import {
   User,
   Post,
@@ -37,7 +50,6 @@ import {
   SubscriptionStatus,
 } from '../types';
 
-import { HOK_EVENTS, HOK_SEED_TICKETS, HOK_ORGANIZATION_PAGE } from '../data/honorOfKingsData';
 import {
   calculateDistanceMeters,
   getCoordinatesForLocation,
@@ -118,6 +130,9 @@ interface LalaoContextType {
     mediaType?: 'image' | 'video'; 
     mediaWidth?: number; 
     mediaHeight?: number; 
+    muxUploadId?: string;
+    muxPlaybackId?: string;
+    mediaStatus?: 'uploading' | 'processing' | 'ready' | 'failed';
     location?: string; 
     latitude?: number;
     longitude?: number;
@@ -236,6 +251,7 @@ interface LalaoContextType {
   editMessage: (messageId: string, newText: string) => void;
   deleteMessage: (messageId: string) => void;
   markConversationRead: (conversationId: string) => void;
+  startPageConversation: (pageId: string) => void;
   markNotificationsAsRead: () => void;
 
   // Modal / Navigation Overlay States
@@ -393,11 +409,11 @@ interface LalaoContextType {
 const LalaoContext = createContext<LalaoContextType | undefined>(undefined);
 
 const DEFAULT_LOCATION: LocationConfig = {
-  name: 'Udu',
-  subArea: 'Delta State',
-  radiusKm: 5,
-  latitude: 5.8912,
-  longitude: 5.7532,
+  name: '',
+  subArea: '',
+  radiusKm: 25,
+  latitude: undefined,
+  longitude: undefined,
   isGpsDetected: false,
 };
 
@@ -432,12 +448,14 @@ const normalizeConvexUser = (user: Record<string, any> | null | undefined): User
   if (!user) return EMPTY_CURRENT_USER;
 
   const rawTier = user.verificationTier || user.tier || user.creatorTier;
+  const normalizedRawTier = rawTier === 'creator_premium' ? 'creator' : rawTier;
   const status = user.verificationStatus;
-  const isExp = user.verificationExpiresAt && user.verificationExpiresAt <= Date.now();
+  const expiresAt = user.verificationExpiresAt;
+  const hasActiveTier = Boolean(normalizedRawTier && normalizedRawTier !== 'none');
   const isVerified = Boolean(
-    user.isVerified ||
-    user.verified ||
-    (rawTier && rawTier !== 'none' && (!status || status === 'active') && !isExp)
+    (hasActiveTier || user.isVerified === true) &&
+    (!status || status === 'active') &&
+    (typeof expiresAt !== 'number' || expiresAt === 0 || expiresAt > Date.now())
   );
 
   return {
@@ -479,84 +497,175 @@ export const LalaoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 // Determine authentication status early to safely query user data
 const { isAuthenticated } = useAuth();
 // Guard the current user query to avoid errors when not logged in
-const currentUserQuery = useQuery(api.users.getCurrentUser, {}, isAuthenticated ? {} : "skip");
-const featureFlags = useQuery(api.platformSettings.getFeatureFlags) || { communityEnabled: false, ralliesEnabled: true, cyclesEnabled: true, roomyEnabled: true };
-const pushEnabledQuery = useQuery(api.push.hasActivePushToken, currentUserQuery ? {} : "skip");
-const upsertWebPushSubscription = useMutation(api.push.upsertWebPushSubscription);
-const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
-  const toggleFollowUserMutation = useMutation(api.social.toggleFollowUser);
-  const toggleFollowPageMutation = useMutation(api.pages.toggleFollowPage);
-  const toggleRepostPostMutation = useMutation(api.social.toggleRepost);
-  const deletePostMutation = useMutation(api.social.deletePost);
-  const createPostMutation = useMutation(api.social.createPost);
-  const addCommentToPostMutation = useMutation(api.social.addCommentToPost);
-  const toggleLikeCommentMutation = useMutation(api.social.toggleLikeComment);
-  const saveDraftMutation = useMutation(api.social.saveDraft);
-  const deleteDraftMutation = useMutation(api.social.deleteDraft);
+const { data: currentUserQuery } = useCurrentUserQuery();
+const featureFlags = useBackendQuery<any>(
+  api.platformSettings.getFeatureFlags,
+  'app-user',
+  'getFeatureFlags',
+  {},
+  { unauthenticatedFallback: { communityEnabled: false, ralliesEnabled: true, cyclesEnabled: true, roomyEnabled: true } },
+) || { communityEnabled: false, ralliesEnabled: true, cyclesEnabled: true, roomyEnabled: true };
+const { data: pushEnabledQuery } = useSocialBackendQuery<boolean>(
+  api.push.hasActivePushToken,
+  'hasActivePushToken',
+  currentUserQuery ? {} : 'skip',
+  0,
+  isSupabaseNotificationsBackendEnabled(),
+);
+const upsertWebPushSubscription = useSocialBackendMutation(
+  api.push.upsertWebPushSubscription,
+  'upsertWebPushSubscription',
+  'app-social',
+  isSupabaseNotificationsBackendEnabled(),
+);
+const toggleLikePostMutation = useSocialBackendMutation(
+  api.social.toggleLikePost,
+  'toggleLikePost',
+  'app-social',
+  isSupabaseSocialInteractionsBackendEnabled(),
+);
+  const toggleFollowUserMutation = useUserBackendMutation(
+    api.social.toggleFollowUser,
+    'toggleFollowUser',
+    'app-social',
+  );
+  const toggleFollowPageMutation = useBackendMutation(api.pages.toggleFollowPage, 'app-social', 'toggleFollowPage');
+  const toggleRepostPostMutation = useSocialBackendMutation(
+    api.social.toggleRepost,
+    'toggleRepost',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const deletePostMutation = useSocialBackendMutation(
+    api.social.deletePost,
+    'deletePost',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const createPostMutation = useSocialBackendMutation(
+    api.social.createPost,
+    'createPost',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const addCommentToPostMutation = useSocialBackendMutation(
+    api.social.addCommentToPost,
+    'addCommentToPost',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const toggleLikeCommentMutation = useSocialBackendMutation(
+    api.social.toggleLikeComment,
+    'toggleLikeComment',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const saveDraftMutation = useBackendMutation(api.social.saveDraft, 'app-social', 'saveDraft');
+  const deleteDraftMutation = useBackendMutation(api.social.deleteDraft, 'app-social', 'deleteDraft');
   
   // ---- Rallies ----
-  const createRallyMutation = useMutation(api.rallies.createRally);
-  const toggleJoinRallyMutation = useMutation(api.rallies.toggleJoinRally);
-  const activeRalliesQuery = useQuery(api.rallies.listActiveRallies) || [];
+  const createRallyMutation = useBackendMutation(api.rallies.createRally, 'app-social', 'createRally');
+  const toggleJoinRallyMutation = useBackendMutation(api.rallies.toggleJoinRally, 'app-social', 'toggleJoinRally');
+  const activeRalliesQuery = useBackendQuery<any[]>(api.rallies.listActiveRallies, 'app-social', 'listActiveRallies', {}, { unauthenticatedFallback: [] }) || [];
 
   // ---- Topics / Home Feed Preferences ----
-  const activeTopics = useQuery(api.topics.listActiveTopics) ?? [];
-  const updateHomePreferenceMutation = useMutation(api.topics.updateUserHomePreference);
+  const activeTopics = useBackendQuery<any[]>(api.topics.listActiveTopics, 'app-social', 'listActiveTopics', {}, { unauthenticatedFallback: [] }) ?? [];
+  const updateHomePreferenceMutation = useBackendMutation(api.topics.updateUserHomePreference, 'app-social', 'updateUserHomePreference');
   const updateHomePreference = (slug: string, enabled: boolean) => {
-    updateHomePreferenceMutation({ slug, enabled });
+    void updateHomePreferenceMutation({ slug, topicSlug: slug, enabled, preference: enabled ? 'interested' : 'reduced' });
   };
 
   // ---- Profile Update ----
-  const updateUserProfileMutation = useMutation(api.users.updateUserProfile);
-  const updateUserProfile = async (args: {
-    name?: string;
-    username?: string;
-    bio?: string;
-    locationName?: string;
-    avatarUrl?: string;
-    avatarStorageId?: any;
-    publicIdentityType?: "display_name" | "username";
-    dateOfBirth?: string;
-    birthDateVisibility?: "public" | "age_only" | "private";
-  }) => {
-    return await updateUserProfileMutation(args);
-  };
+  const updateUserProfile = useUserBackendMutation(api.users.updateUserProfile, 'updateUserProfile');
 
   // ---- Cloudinary Signature ----
-  const generateCloudinarySignatureAction = useAction(api.cloudinary.generateSignature);
+  const generateCloudinarySignatureAction = useBackendAction(api.cloudinary.generateSignature, 'app-user', 'generateCloudinarySignature');
   const generateCloudinarySignature = async (folder?: string) => {
     return await generateCloudinarySignatureAction({ folder });
   };
   
   // ---- Page Mutations ----
-  const createPageMutation = useMutation(api.pages.createPage);
-  const updatePageMutation = useMutation(api.pages.updatePage);
-  const deletePageMutation = useMutation(api.pages.deletePage);
-  const createPageEventMutation = useMutation(api.pageEvents.createPageEvent);
+  const createPageMutation = useBackendMutation(api.pages.createPage, 'app-social', 'createPage');
+  const updatePageMutation = useBackendMutation(api.pages.updatePage, 'app-social', 'updatePage');
+  const deletePageMutation = useBackendMutation(api.pages.deletePage, 'app-social', 'deletePage');
+  const createPageEventMutation = useBackendMutation(api.pageEvents.createPageEvent, 'app-social', 'createPageEvent');
   
   // ---- Cycles / Stories Mutations ----
-  const postCycleStoryMutation = useMutation(api.cycles.postCycleStory);
-  const viewStoryMutation = useMutation(api.cycles.viewStory);
-  const toggleLikeStoryMutation = useMutation(api.cycles.toggleLikeStory);
-  const replyToStoryMutation = useMutation(api.cycles.replyToStory);
-  const deleteStoryItemMutation = useMutation(api.cycles.deleteStoryItem);
+  const postCycleStoryMutation = useBackendMutation(api.cycles.postCycleStory, 'app-social', 'createStory');
+  const viewStoryMutation = useBackendMutation(api.cycles.viewStory, 'app-social', 'recordStoryInteraction');
+  const toggleLikeStoryMutation = useBackendMutation(api.cycles.toggleLikeStory, 'app-social', 'recordStoryInteraction');
+  const replyToStoryMutation = useBackendMutation(api.cycles.replyToStory, 'app-social', 'recordStoryInteraction');
+  const deleteStoryItemMutation = useBackendMutation(api.cycles.deleteStoryItem, 'app-social', 'deleteStory');
 
   // ---- Ecommerce / Cart Mutations ----
-  const cartQuery = useQuery(api.ecommerce.getCart) || [];
-  const addToCartMutation = useMutation(api.ecommerce.addToCart);
-  const updateCartQuantityMutation = useMutation(api.ecommerce.updateCartQuantity);
-  const removeFromCartMutation = useMutation(api.ecommerce.removeFromCart);
-  const clearCartMutation = useMutation(api.ecommerce.clearCart);
+  const cartQuery = useBackendQuery<any[]>(api.ecommerce.getCart, 'app-social', 'getCart', {}, { unauthenticatedFallback: [] }) || [];
+  const addToCartMutation = useBackendMutation(api.ecommerce.addToCart, 'app-social', 'addToCart');
+  const updateCartQuantityMutation = useBackendMutation(api.ecommerce.updateCartQuantity, 'app-social', 'updateCartQuantity');
+  const removeFromCartMutation = useBackendMutation(api.ecommerce.removeFromCart, 'app-social', 'removeFromCart');
+  const clearCartMutation = useBackendMutation(api.ecommerce.clearCart, 'app-social', 'clearCart');
 
-  const messageContactsQuery = useQuery(api.social.getMessageContacts);
-  const sendMessageMutation = useMutation(api.social.sendMessage);
-  const editMessageMutation = useMutation(api.social.editMessage);
-  const deleteMessageMutation = useMutation(api.social.deleteMessage);
-  const markConversationReadMutation = useMutation(api.social.markConversationRead);
-  const getOrCreateConversationMutation = useMutation(api.social.getOrCreateConversation);
-  const markAllNotificationsReadMutation = useMutation(api.social.markAllNotificationsRead);
-  const markNotificationReadMutation = useMutation(api.social.markNotificationRead);
-  const backendNotifications = useQuery(api.social.listNotifications) as unknown as NotificationItem[] | undefined;
+  const messageContactsQuery = useSocialBackendQuery<User[]>(
+    api.social.getMessageContacts,
+    'getMessageContacts',
+    {},
+    0,
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const sendMessageMutation = useSocialBackendMutation(
+    api.social.sendMessage,
+    'sendMessage',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const editMessageMutation = useSocialBackendMutation(
+    api.social.editMessage,
+    'editMessage',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const deleteMessageMutation = useSocialBackendMutation(
+    api.social.deleteMessage,
+    'deleteMessage',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const markConversationReadMutation = useSocialBackendMutation(
+    api.social.markConversationRead,
+    'markConversationRead',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const getOrCreateConversationMutation = useSocialBackendMutation(
+    api.social.getOrCreateConversation,
+    'getOrCreateConversation',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const startPageConversationMutation = useSocialBackendMutation(
+    api.social.startPageConversation,
+    'startPageConversation',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const markAllNotificationsReadMutation = useSocialBackendMutation(
+    api.social.markAllNotificationsRead,
+    'markAllNotificationsRead',
+    'app-social',
+    isSupabaseNotificationsBackendEnabled(),
+  );
+  const markNotificationReadMutation = useSocialBackendMutation(
+    api.social.markNotificationRead,
+    'markNotificationRead',
+    'app-social',
+    isSupabaseNotificationsBackendEnabled(),
+  );
+  const { data: backendNotifications } = useSocialBackendQuery<NotificationItem[]>(
+    api.social.listNotifications,
+    'listNotifications',
+    {},
+    30_000,
+    isSupabaseNotificationsBackendEnabled(),
+  );
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
 
   useEffect(() => {
@@ -652,7 +761,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         console.warn('[LalaoContext] Failed to associate OneSignal user:', err);
       });
 
-      // Automatically sync native Web Push subscription to Convex if permission is already granted
+      // Re-associate the active Web Push subscription with the current account.
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         getOrRequestWebPushSubscription().then((sub) => {
           if (sub) {
@@ -732,19 +841,28 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     }
   });
 
-  const feedPostsQuery = useQuery(api.social.listFeedPosts, {
+  const useSupabaseFeed = isSupabaseHomeFeedBackendEnabled()
+    && isAuthenticated
+    && feedTab !== 'community';
+  const feedPostsQuery = useSocialBackendQuery<Post[]>(
+    api.social.listFeedPosts,
+    'listFeedPosts',
+    {
     feedType: feedTab,
     latitude: location.latitude,
     longitude: location.longitude,
     radiusKm: location.radiusKm,
     locationName: location.name,
-  });
+    },
+    0,
+    useSupabaseFeed,
+  );
 
-  const activeCyclesQuery = useQuery(api.cycles.listActiveCycles, {
+  const activeCyclesQuery = useBackendQuery<any[]>(api.cycles.listActiveCycles, 'app-social', 'listActiveCycles', {
     locationName: location.name,
     latitude: location.latitude,
     longitude: location.longitude,
-  });
+  }, { unauthenticatedFallback: [] });
 
   const [locationPrivacy, setLocationPrivacy] = useState<LocationPrivacySettings>(() => {
     try {
@@ -756,13 +874,12 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
   });
 
   const [posts, setPosts] = useState<Post[]>(EMPTY_POSTS);
-
   const rallies = (activeRalliesQuery as unknown as Rally[]) || EMPTY_RALLIES;
 
   const [pages, setPages] = useState<Page[]>(EMPTY_PAGES);
 
-  // Fetch live discoverable pages from Convex and sync with local state
-  const backendPages = useQuery(api.pages.listDiscoverablePages);
+  // Fetch live discoverable pages from Supabase (with Convex fallback) and sync with local state
+  const backendPages = useBackendQuery<any[]>(api.pages.listDiscoverablePages, 'app-social', 'listDiscoverablePages', {}, { unauthenticatedFallback: [] });
   useEffect(() => {
     if (backendPages && backendPages.length > 0) {
       const userCoords = {
@@ -802,7 +919,13 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     }
   }, [activeCyclesQuery]);
 
-  const backendConversations = useQuery(api.social.listConversations);
+  const backendConversations = useSocialBackendQuery<any[]>(
+    api.social.listConversations,
+    'listConversations',
+    {},
+    5_000,
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
   const [conversations, setConversations] = useState<Conversation[]>(EMPTY_CONVERSATIONS);
 
   const prevUnreadMessagesCount = React.useRef<number | null>(null);
@@ -836,11 +959,11 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
   };
 
   useEffect(() => {
-    if (backendConversations) {
-      setConversations(backendConversations as any);
+    if (backendConversations?.data) {
+      setConversations(backendConversations.data);
 
       // Total unread messages across all conversations
-      const totalUnread = (backendConversations as any[]).reduce(
+      const totalUnread = (backendConversations.data as any[]).reduce(
         (sum, conv) => sum + (conv.unreadCount || 0),
         0
       );
@@ -856,7 +979,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
 
         if (desktopAllowed) {
           // Process all newly arrived messages across active conversations
-          for (const conv of backendConversations as any[]) {
+          for (const conv of backendConversations.data as any[]) {
             if (conv.unreadCount > 0 && conv.id !== activeChatId) {
               const unreadMsgs = (conv.messages || []).filter(
                 (m: any) => !m.isMine && !seenConversationMessageIds.current.has(m.id)
@@ -921,10 +1044,10 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
   const [messageContacts, setMessageContacts] = useState<User[]>([]);
 
   useEffect(() => {
-    if (messageContactsQuery !== undefined) {
-      setMessageContacts(messageContactsQuery as User[]);
+    if (messageContactsQuery.data !== undefined) {
+      setMessageContacts(messageContactsQuery.data);
     }
-  }, [messageContactsQuery]);
+  }, [messageContactsQuery.data]);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>(EMPTY_NOTIFICATIONS);
 
@@ -932,7 +1055,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
   const initialLoadDone = React.useRef(false);
 
   useEffect(() => {
-    if (backendNotifications) {
+    if (backendNotifications !== undefined) {
       // Social notifications feed strictly excludes chat messages
       const socialNotifications = backendNotifications.filter((n) => n.type !== 'message');
       setNotifications(socialNotifications);
@@ -1005,14 +1128,20 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
       }
 
       initialLoadDone.current = true;
+    } else {
+      seenNotificationIds.current.clear();
+      initialLoadDone.current = false;
+      setNotifications(EMPTY_NOTIFICATIONS);
     }
   }, [backendNotifications, currentUser?.id]);
 
   useEffect(() => {
-    if (feedPostsQuery) {
-      setPosts(feedPostsQuery as Post[]);
-    }
-  }, [feedPostsQuery]);
+    if (feedPostsQuery.data !== undefined) setPosts(feedPostsQuery.data);
+  }, [feedPostsQuery.data]);
+
+  useEffect(() => {
+    if (feedPostsQuery.error) console.warn('Home Feed request failed:', feedPostsQuery.error);
+  }, [feedPostsQuery.error]);
 
   const deletePost = async (postId: string) => {
     if (!currentUser) return;
@@ -1158,8 +1287,8 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
   const [isCreatorSubscriptionOpen, setIsCreatorSubscriptionOpen] = useState(false);
   const [creatorSubscriptionInitialTier, setCreatorSubscriptionInitialTier] = useState<VerificationTier | undefined>(undefined);
 
-  const backendSubscription = useQuery(api.creators.getMyCreatorSubscription);
-  const cancelSubscriptionMutation = useMutation(api.creators.cancelSubscription);
+  const backendSubscription = useBackendQuery<any>(api.creators.getMyCreatorSubscription, 'app-user', 'getMyCreatorSubscription');
+  const cancelSubscriptionMutation = useBackendMutation(api.creators.cancelSubscription, 'app-user', 'cancelSubscription');
 
   // Local subscription cache
   const [localSubscriptionState, setLocalSubscriptionState] = useState<UserSubscription | null>(() => {
@@ -1192,11 +1321,11 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
       return {
         status: 'active',
         tier,
-        startDate,
+        startDate: backendSubscription.trial?.startedAt || startDate,
         nextBillingDate,
-        price: backendSubscription.subscription?.price || defaultPrice,
+        price: backendSubscription.isTrial ? 0 : backendSubscription.subscription?.price || defaultPrice,
         currency: backendSubscription.subscription?.currency || 'NGN',
-        paymentMethod: backendSubscription.subscription?.paymentMethod || 'bachs',
+        paymentMethod: backendSubscription.isTrial ? 'trial' : backendSubscription.subscription?.paymentMethod || 'bachs',
         cancelAtPeriodEnd: backendSubscription.cancelAtPeriodEnd ?? false,
       };
     }
@@ -1244,19 +1373,22 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
 
   // Effective current user enriched with active subscription status
   const effectiveCurrentUser = useMemo<User>(() => {
-    const isSubActive = subscription.status === 'active' && subscription.tier !== 'none';
-    const subTier = (subscription.tier === 'creator_premium' ? 'creator' : subscription.tier) as VerificationTier;
+    const subTier = subscription.tier === 'creator_premium' ? 'creator' : subscription.tier;
+    const hasActiveSub =
+      subscription.status === 'active' &&
+      Boolean(subTier && subTier !== 'none');
 
-    if (isSubActive) {
+    if (hasActiveSub) {
       return {
         ...currentUser,
         isVerified: true,
-        verificationTier: subTier,
+        verificationTier: subTier as VerificationTier,
         verificationStatus: 'active',
-        verificationExpiresAt: subscription.nextBillingDate || currentUser.verificationExpiresAt,
+        verificationExpiresAt: subscription.nextBillingDate ?? currentUser.verificationExpiresAt,
         subscription,
       };
     }
+
     return {
       ...currentUser,
       subscription,
@@ -1594,6 +1726,33 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     }
   });
 
+  const supabaseWalletData = useWalletBackendData();
+
+  useEffect(() => {
+    if (supabaseWalletData.wallet && typeof supabaseWalletData.wallet.balance === 'number') {
+      const mappedTx: WalletTransaction[] = Array.isArray(supabaseWalletData.transactions)
+        ? supabaseWalletData.transactions.map((t: any) => ({
+            id: t._id || t.id,
+            type: t.type === 'deposit' || t.type === 'funding' || t.type === 'credit' ? 'deposit' : 'tournament_fee',
+            amount: Number(t.amount) || 0,
+            description: t.description || 'Wallet Transaction',
+            reference: t.reference || String(t._id || ''),
+            status: t.status === 'completed' || t.status === 'paid' ? 'successful' : (t.status || 'pending'),
+            date: t.createdAt ? new Date(Number(t.createdAt)).toISOString() : new Date().toISOString(),
+            paymentMethod: t.paymentProvider || 'bachs',
+          }))
+        : [];
+      setWallet((prev) => ({
+        ...prev,
+        balance: Number(supabaseWalletData.wallet.balance) || 0,
+        currency: supabaseWalletData.wallet.currency || 'NGN',
+        accountNumber: supabaseWalletData.wallet.accountNumber || prev.accountNumber || '',
+        bankName: supabaseWalletData.wallet.bankName || prev.bankName || '',
+        transactions: mappedTx.length > 0 ? mappedTx : prev.transactions,
+      }));
+    }
+  }, [supabaseWalletData.wallet, supabaseWalletData.transactions]);
+
   useEffect(() => {
     try {
       localStorage.setItem(`lalao_wallet_${currentUser.id}`, JSON.stringify(wallet));
@@ -1648,13 +1807,18 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
   const [purchasingEvent, setPurchasingEvent] = useState<OrgEvent | null>(null);
 
   const openHonorOfKingsPage = () => {
-    setPages((prev) => {
-      if (!prev.some((p) => p.id === 'page_honorofkings')) {
-        return [HOK_ORGANIZATION_PAGE, ...prev];
-      }
-      return prev;
+    // Development-only demo virtual page (Honor of Kings). Disabled in
+    // production and in default dev builds; opt-in via VITE_DEMO_ESPORTS=true.
+    if (!(import.meta.env.DEV && import.meta.env.VITE_DEMO_ESPORTS === 'true')) return;
+    void import('../data/honorOfKingsData').then(({ HOK_ORGANIZATION_PAGE }) => {
+      setPages((prev) => {
+        if (!prev.some((p) => p.id === 'page_honorofkings')) {
+          return [HOK_ORGANIZATION_PAGE, ...prev];
+        }
+        return prev;
+      });
+      setActivePageId('page_honorofkings');
     });
-    setActivePageId('page_honorofkings');
   };
 
   // Helper to quickly adjust radius
@@ -1870,6 +2034,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         return post;
       })
     );
+    toggleRepostPostMutation({ postId: postId as any }).catch(console.error);
     triggerShareToast('Reposted to your local feed');
   }, 'Sign in to repost this');
 
@@ -1922,6 +2087,9 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     mediaType?: 'image' | 'video';
     mediaWidth?: number;
     mediaHeight?: number;
+    muxUploadId?: string;
+    muxPlaybackId?: string;
+    mediaStatus?: 'uploading' | 'processing' | 'ready' | 'failed';
     location?: string;
     latitude?: number;
     longitude?: number;
@@ -1976,6 +2144,11 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         mediaUrl: args.mediaUrl,
         mediaStorageId: args.mediaStorageId as any,
         mediaType: args.mediaType as 'image' | 'video' | undefined,
+        mediaWidth: args.mediaWidth,
+        mediaHeight: args.mediaHeight,
+        muxUploadId: args.muxUploadId,
+        muxPlaybackId: args.muxPlaybackId,
+        mediaStatus: args.mediaStatus,
         location: resolvedLocation,
         latitude: args.latitude,
         longitude: args.longitude,
@@ -2007,7 +2180,10 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         authorUsername: currentUser?.username,
       });
 
-      const postIdStr = typeof response === 'object' && response !== null ? response.id : response;
+      const postIdStr = typeof response === 'object' && response !== null ? (response.id ?? response.postId) : response;
+      if (typeof postIdStr !== 'string' || !postIdStr.trim()) {
+        throw new Error('Post creation was not confirmed by the server.');
+      }
       const resolvedMediaUrl = resolvePostMediaUrl({
         mediaUrl: response.mediaUrl ?? args.mediaUrl,
         mediaStorageId: response.mediaStorageId ?? args.mediaStorageId,
@@ -2302,7 +2478,6 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         badge: targetPage.badge,
         followersCount: targetPage.followersCount || 0,
         followingCount: 0,
-        isVerified: true,
         location: targetPage.location,
       },
       text: postData.text,
@@ -2535,6 +2710,10 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderAvatar: currentUser.avatar,
+      senderIsVerified: currentUser.isVerified,
+      senderVerificationTier: currentUser.verificationTier,
+      senderVerificationStatus: currentUser.verificationStatus,
+      senderVerificationExpiresAt: currentUser.verificationExpiresAt,
       text: text.trim(),
       timestamp: 'Just now',
       isMine: true,
@@ -2566,7 +2745,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     const targetCycle = cycles.find((c) => c.id === cycleId);
     const storyItem = targetCycle?.items?.[itemIndex];
     if (storyItem && !storyItem.id.startsWith('si_') && !storyItem.id.startsWith('item_')) {
-      viewStoryMutation({ storyId: storyItem.id as any }).catch(console.error);
+      viewStoryMutation({ storyId: storyItem.id as any, type: 'view' }).catch(console.error);
     }
   };
 
@@ -2684,7 +2863,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     triggerShareToast(`Reacted ${emoji} to status`);
 
     if (!itemId.startsWith('si_') && !itemId.startsWith('item_')) {
-      toggleLikeStoryMutation({ storyId: itemId as any }).catch(console.error);
+      toggleLikeStoryMutation({ storyId: itemId as any, type: 'like' }).catch(console.error);
     }
   };
 
@@ -2728,14 +2907,17 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
     );
 
     if (!itemId.startsWith('si_') && !itemId.startsWith('item_')) {
-      replyToStoryMutation({ storyId: itemId as any, replyText: messageText.trim() }).catch(console.error);
+      replyToStoryMutation({ storyId: itemId as any, type: 'reply', replyText: messageText.trim() }).catch(console.error);
     }
 
     // Route through backend: get or create a real conversation, then send the message
     if (targetUser.id && !targetUser.id.startsWith('user_')) {
       getOrCreateConversationMutation({ otherUserId: targetUser.id as any })
-        .then((convId) => {
-          sendMessageMutation({ conversationId: convId, text: dmText, pageSenderId: undefined }).catch(console.error);
+        .then((convRes) => {
+          const convId = typeof convRes === 'string' ? convRes : convRes?.conversationId;
+          if (convId) {
+            sendMessageMutation({ conversationId: convId, text: dmText, pageSenderId: undefined }).catch(console.error);
+          }
         })
         .catch(console.error);
     } else {
@@ -2790,7 +2972,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
 
     // Always send through the backend — the reactive useQuery(listConversations)
     // will automatically deliver the message to both sender and recipient.
-    if (!conversationId.startsWith('conv_') && !conversationId.startsWith('mock_')) {
+    if (!conversationId.startsWith('mock_')) {
       sendMessageMutation({
         conversationId: conversationId as any,
         text: msgText,
@@ -2818,9 +3000,13 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
 
   const markConversationRead = (conversationId: string) => {
     // Call the backend mutation to mark messages and notifications as read
-    if (!conversationId.startsWith('conv_') && !conversationId.startsWith('mock_')) {
+    if (!conversationId.startsWith('mock_')) {
       markConversationReadMutation({ conversationId: conversationId as any }).catch(console.error);
     }
+  };
+
+  const startPageConversation = (pageId: string) => {
+    startPageConversationMutation({ pageId: pageId as any }).catch(console.error);
   };
 
   const markNotificationsAsRead = () => {
@@ -2854,10 +3040,13 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
 
     // Create or find the conversation via backend mutation
     try {
-      const convId = await getOrCreateConversationMutation({ otherUserId: user.id as any });
-      setActiveChatId(convId as string);
-      if (initialMessage) {
-        sendDirectMessage(convId as string, initialMessage);
+      const convRes = await getOrCreateConversationMutation({ otherUserId: user.id as any });
+      const convId = typeof convRes === 'string' ? convRes : convRes?.conversationId;
+      if (convId) {
+        setActiveChatId(convId as string);
+        if (initialMessage) {
+          sendDirectMessage(convId as string, initialMessage);
+        }
       }
       setActiveTab('messages');
     } catch (err) {
@@ -2895,7 +3084,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         setNearbySort,
         detectGpsLocation,
         isDetectingGps,
-        isFeedLoading: feedPostsQuery === undefined,
+        isFeedLoading: isAuthenticated && feedPostsQuery.data === undefined && feedPostsQuery.error === null,
         posts,
         rallies,
         pages,
@@ -2955,6 +3144,7 @@ const toggleLikePostMutation = useMutation(api.social.toggleLikePost);
         editMessage,
         deleteMessage,
         markConversationRead,
+        startPageConversation,
         markNotificationsAsRead,
         markAllNotificationsRead,
         markNotificationRead,
