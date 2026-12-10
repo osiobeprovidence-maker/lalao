@@ -2,6 +2,13 @@ import { getFcmServiceAccount, mintFcmAccessToken, sendFcmV1Message } from './fc
 
 export const SOCIAL_RECOVERY_OPERATIONS = [
   'getActiveCall',
+  'initiateCall',
+  'acceptCall',
+  'declineCall',
+  'cancelCall',
+  'endCall',
+  'checkCallTimeout',
+  'generateRtcToken',
   'getCampaignById',
   'togglePauseCampaign',
   'getPageMembers',
@@ -64,6 +71,7 @@ export async function handleSocialRecoveryOperation(params: {
       ...call,
       id: call._id,
       isCaller,
+      myUid: isCaller ? call.callerUid : call.recipientUid,
       otherUser: otherUserRow
         ? {
             id: otherUserRow._id,
@@ -73,6 +81,110 @@ export async function handleSocialRecoveryOperation(params: {
           }
         : null,
     });
+  }
+
+  if (operation === 'initiateCall') {
+    const recipientId = typeof payload.recipientId === 'string' ? payload.recipientId.trim() : '';
+    const callType = payload.type === 'video' ? 'video' : 'voice';
+    const conversationId = typeof payload.conversationId === 'string' && payload.conversationId.trim()
+      ? payload.conversationId.trim()
+      : null;
+    if (!recipientId || recipientId === userId) {
+      return Response.json({ success: false, reason: 'Invalid call recipient.' }, { status: 400 });
+    }
+    const activeStatuses = ['calling', 'ringing', 'connected'];
+    const { data: busyCalls } = await admin
+      .from('calls')
+      .select('_id')
+      .in('status', activeStatuses)
+      .or(`callerId.eq.${userId},recipientId.eq.${userId},callerId.eq.${recipientId},recipientId.eq.${recipientId}`)
+      .limit(1);
+    if (Array.isArray(busyCalls) && busyCalls.length > 0) {
+      return Response.json({ success: false, reason: 'User is currently on another call.' });
+    }
+    const callId = `call_${crypto.randomUUID().replaceAll('-', '')}`;
+    const channelName = `lalao_call_${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
+    const callerUid = Math.floor(100000 + Math.random() * 899999);
+    const recipientUid = Math.floor(100000 + Math.random() * 899999);
+    const { error: insertErr } = await admin.from('calls').insert({
+      _id: callId,
+      _creationTime: now,
+      callerId: userId,
+      recipientId,
+      conversationId,
+      type: callType,
+      status: 'ringing',
+      channelName,
+      callerUid,
+      recipientUid,
+      startedAt: now,
+    });
+    if (insertErr) {
+      return Response.json({ success: false, reason: 'Could not start call.' }, { status: 500 });
+    }
+    return Response.json({ success: true, callId, channelName });
+  }
+
+  if (operation === 'acceptCall' || operation === 'declineCall' || operation === 'cancelCall' || operation === 'endCall' || operation === 'checkCallTimeout' || operation === 'generateRtcToken') {
+    const callId = typeof payload.callId === 'string' ? payload.callId.trim() : '';
+    if (!callId) return Response.json({ error: 'Call ID is required.' }, { status: 400 });
+    const { data: call } = await admin
+      .from('calls')
+      .select('*')
+      .eq('_id', callId)
+      .maybeSingle();
+    if (!call) return Response.json({ error: 'Call not found.' }, { status: 404 });
+
+    const isCaller = String(call.callerId) === userId;
+    const isRecipient = String(call.recipientId) === userId;
+    if (!isCaller && !isRecipient) {
+      return Response.json({ error: 'Not authorized to access this call.' }, { status: 403 });
+    }
+
+    if (operation === 'acceptCall') {
+      if (!isRecipient) return Response.json({ error: 'Only the recipient can accept a call.' }, { status: 403 });
+      await admin.from('calls').update({ status: 'connected', connectedAt: now }).eq('_id', callId);
+      return Response.json({ ok: true, status: 'connected' });
+    }
+
+    if (operation === 'declineCall') {
+      if (!isRecipient) return Response.json({ error: 'Only the recipient can decline a call.' }, { status: 403 });
+      await admin.from('calls').update({ status: 'declined', endedAt: now, endReason: 'declined' }).eq('_id', callId);
+      return Response.json({ ok: true, status: 'declined' });
+    }
+
+    if (operation === 'cancelCall') {
+      if (!isCaller) return Response.json({ error: 'Only the caller can cancel a call.' }, { status: 403 });
+      await admin.from('calls').update({ status: 'canceled', endedAt: now, endReason: 'canceled' }).eq('_id', callId);
+      return Response.json({ ok: true, status: 'canceled' });
+    }
+
+    if (operation === 'endCall') {
+      const duration = call.connectedAt ? Math.max(0, Math.floor((now - Number(call.connectedAt)) / 1000)) : 0;
+      await admin.from('calls').update({ status: 'completed', endedAt: now, duration, endReason: 'ended' }).eq('_id', callId);
+      return Response.json({ ok: true, status: 'completed', duration });
+    }
+
+    if (operation === 'checkCallTimeout') {
+      const isRinging = call.status === 'calling' || call.status === 'ringing';
+      if (isRinging && now - Number(call.startedAt || 0) >= 45_000) {
+        await admin.from('calls').update({ status: 'missed', endedAt: now, endReason: 'timeout' }).eq('_id', callId);
+        return Response.json({ timedOut: true, status: 'missed' });
+      }
+      return Response.json({ timedOut: false, status: call.status });
+    }
+
+    if (operation === 'generateRtcToken') {
+      const runtimeEnv = (globalThis as { Deno?: { env?: { get(k: string): string | undefined } } }).Deno?.env;
+      const appId = (runtimeEnv?.get('AGORA_APP_ID') || '').trim();
+      const expectedUid = isCaller ? Number(call.callerUid) : Number(call.recipientUid);
+      return Response.json({
+        appId,
+        channelName: call.channelName,
+        uid: expectedUid,
+        token: null,
+      });
+    }
   }
 
   if (operation === 'getCampaignById') {

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { useQuery, useMutation, useAction } from 'convex/react';
 import { api } from '../../convex/_generated/api';
+import { useBackendAction, useBackendMutation, useBackendQuery } from '../hooks/useSupabaseBackend';
 import { CallSession, User } from '../types';
 import { agoraRtcService } from '../services/agora/agoraRtcService';
 import { callRingtoneService } from '../services/audio/callRingtone';
@@ -45,16 +45,22 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const { currentUser } = useLalao();
   const userId = currentUser?.id && currentUser.id !== 'local-user' ? currentUser.id : undefined;
 
-  // Reactive query from Convex backend for the current user's call session
-  const activeCallData = useQuery(api.calls.getActiveCall, { userId });
+  // Reactive query from Supabase backend for the current user's call session
+  const activeCallData = useBackendQuery<any>(
+    api.calls.getActiveCall,
+    'app-social',
+    'getActiveCall',
+    userId ? { userId } : 'skip',
+    { unauthenticatedFallback: null },
+  );
 
-  const initiateCallMutation = useMutation(api.calls.initiateCall);
-  const acceptCallMutation = useMutation(api.calls.acceptCall);
-  const declineCallMutation = useMutation(api.calls.declineCall);
-  const cancelCallMutation = useMutation(api.calls.cancelCall);
-  const endCallMutation = useMutation(api.calls.endCall);
-  const checkTimeoutMutation = useMutation(api.calls.checkCallTimeout);
-  const generateTokenAction = useAction(api.callActions.generateRtcToken);
+  const initiateCallMutation = useBackendMutation(api.calls.initiateCall, 'app-social', 'initiateCall');
+  const acceptCallMutation = useBackendMutation(api.calls.acceptCall, 'app-social', 'acceptCall');
+  const declineCallMutation = useBackendMutation(api.calls.declineCall, 'app-social', 'declineCall');
+  const cancelCallMutation = useBackendMutation(api.calls.cancelCall, 'app-social', 'cancelCall');
+  const endCallMutation = useBackendMutation(api.calls.endCall, 'app-social', 'endCall');
+  const checkTimeoutMutation = useBackendMutation(api.calls.checkCallTimeout, 'app-social', 'checkCallTimeout');
+  const generateTokenAction = useBackendAction(api.callActions.generateRtcToken, 'app-social', 'generateRtcToken');
 
   const [activeCall, setActiveCall] = useState<CallSession | null>(null);
   const [isMuted, setIsMuted] = useState(false);
