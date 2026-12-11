@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'theme/app_theme.dart';
+import 'screens/auth/login_screen.dart';
 import 'screens/main/main_navigation_screen.dart';
 import 'services/auth_session_service.dart';
 
@@ -7,16 +8,20 @@ final GlobalKey<NavigatorState> lalaoNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  AuthSession? restoredSession;
   try {
-    await AuthSessionService().restoreSession();
+    restoredSession = await AuthSessionService().restoreSession();
   } catch (_) {
     // Graceful startup: missing native config or offline state never crashes launch.
+    restoredSession = null;
   }
-  runApp(const LalaoApp());
+  runApp(LalaoApp(isAuthenticated: restoredSession != null));
 }
 
 class LalaoApp extends StatelessWidget {
-  const LalaoApp({super.key});
+  final bool isAuthenticated;
+
+  const LalaoApp({super.key, this.isAuthenticated = false});
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +32,7 @@ class LalaoApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: ThemeMode.system,
-      home: const MainNavigationScreen(),
+      home: isAuthenticated ? const MainNavigationScreen() : const LoginScreen(),
     );
   }
 }

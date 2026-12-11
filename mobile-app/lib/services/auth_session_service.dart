@@ -85,6 +85,30 @@ class AuthSessionService {
     return session;
   }
 
+  static bool isValidEmail(String email) {
+    final trimmed = email.trim();
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(trimmed);
+  }
+
+  static bool isValidOtp(String otp) {
+    return RegExp(r'^\d{6}$').hasMatch(otp.trim());
+  }
+
+  Future<AuthSession?> switchAccount({
+    required String token,
+    required LalaoAuthProvider provider,
+    String? previousFcmToken,
+  }) async {
+    final trimmed = token.trim();
+    if (trimmed.isEmpty) return null;
+    final exp = parseJwtExpiry(trimmed);
+    final candidate = AuthSession(token: trimmed, provider: provider, expiresAt: exp);
+    if (candidate.isExpired) return null;
+
+    await signOut(fcmToken: previousFcmToken);
+    return establishSession(token: trimmed, provider: provider);
+  }
+
   Future<void> signOut({String? fcmToken}) async {
     if (fcmToken != null && fcmToken.isNotEmpty) {
       await _backend.invokeFunction('app-social', 'deactivateWebPushSubscription', {
