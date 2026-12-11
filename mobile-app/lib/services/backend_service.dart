@@ -187,4 +187,57 @@ class BackendService {
     );
     return res is Map<String, dynamic> ? res : null;
   }
+
+  // ── Supabase Operation Router (replaces legacy Convex query/mutation/action) ─
+
+  String _resolveEdgeFunction(String modulePrefix) {
+    switch (modulePrefix.toLowerCase()) {
+      case 'wallet':
+      case 'payments':
+      case 'clubkonnect':
+      case 'bachs':
+        return 'app-wallet';
+      case 'search':
+      case 'discover':
+        return 'app-search';
+      case 'users':
+      case 'auth':
+      case 'mux':
+        return 'app-user';
+      default:
+        return 'app-social';
+    }
+  }
+
+  Future<Map<String, dynamic>?> _routeLegacyCall(
+    String functionPath,
+    Map<String, dynamic> args,
+  ) async {
+    final parts = functionPath.split(':');
+    final modulePrefix = parts.length > 1 ? parts.first : 'social';
+    final operation = parts.length > 1 ? parts.last : functionPath;
+    final fn = _resolveEdgeFunction(modulePrefix);
+    final res = await invokeFunction(fn, operation, args);
+    if (res is Map<String, dynamic>) return res;
+    if (res != null) return {'data': res};
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> query(
+    String functionPath, [
+    Map<String, dynamic> args = const {},
+  ]) =>
+      _routeLegacyCall(functionPath, args);
+
+  Future<Map<String, dynamic>?> mutation(
+    String functionPath, [
+    Map<String, dynamic> args = const {},
+  ]) =>
+      _routeLegacyCall(functionPath, args);
+
+  Future<Map<String, dynamic>?> action(
+    String functionPath, [
+    Map<String, dynamic> args = const {},
+  ]) =>
+      _routeLegacyCall(functionPath, args);
 }
