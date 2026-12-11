@@ -49,7 +49,7 @@ class _LikedPostsScreenState extends State<LikedPostsScreen> {
                     itemBuilder: (_, i) {
                       final p = _posts[i];
                       return ListTile(
-                        leading: const Icon(LucideIcons.thumbs_up),
+                        leading: const Icon(Icons.arrow_upward_rounded, color: Colors.blue),
                         title: Text(p.author.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                         subtitle: Text(p.text, maxLines: 2, overflow: TextOverflow.ellipsis),
                         onTap: () => Navigator.push(
