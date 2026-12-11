@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'backend_service.dart';
+import 'fcm_token_service.dart';
 
 enum LalaoAuthProvider { firebase, playsole }
 
@@ -80,6 +81,16 @@ class AuthSessionService {
         : LalaoAuthProvider.firebase;
     final session = AuthSession(token: token, provider: provider, expiresAt: exp);
     if (session.isExpired) {
+      if (provider == LalaoAuthProvider.firebase) {
+        try {
+          final refreshed = await fb_auth.FirebaseAuth.instance.currentUser?.getIdToken(true);
+          if (refreshed != null && refreshed.isNotEmpty) {
+            return establishSession(token: refreshed, provider: LalaoAuthProvider.firebase);
+          }
+        } catch (_) {
+          // Fall through to clean sign-out when native Firebase is unavailable or revoked.
+        }
+      }
       await signOut();
       return null;
     }
@@ -106,6 +117,7 @@ class AuthSessionService {
     final candidate = AuthSession(token: trimmed, provider: provider, expiresAt: exp);
     if (candidate.isExpired) return null;
 
+    await FcmTokenService(_backend).unregisterOnLogout();
     await signOut(fcmToken: previousFcmToken);
     return establishSession(token: trimmed, provider: provider);
   }

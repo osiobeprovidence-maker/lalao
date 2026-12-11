@@ -77,6 +77,7 @@ class FcmTokenService {
 
   Future<void> initializeMessaging({
     void Function(FcmNotificationRoute route)? onNotificationTap,
+    void Function(RemoteMessage message, FcmNotificationRoute route)? onForegroundMessage,
   }) async {
     try {
       final messaging = FirebaseMessaging.instance;
@@ -93,6 +94,12 @@ class FcmTokenService {
 
       messaging.onTokenRefresh.listen((newToken) {
         handleTokenRefresh(newToken);
+      });
+
+      FirebaseMessaging.onMessage.listen((message) {
+        if (onForegroundMessage != null) {
+          onForegroundMessage(message, parseNotificationRoute(message.data));
+        }
       });
 
       final initialMessage = await messaging.getInitialMessage();
