@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lalao_mobile/screens/main/feed_screen.dart';
 import 'package:lalao_mobile/screens/main/explore_screen.dart';
 import 'package:lalao_mobile/screens/main/notifications_screen.dart';
+import 'package:lalao_mobile/screens/main/messages_screen.dart';
+import 'package:lalao_mobile/screens/main/profile_screen.dart';
+import 'package:lalao_mobile/screens/main/wallet_screen.dart';
 import 'package:lalao_mobile/services/lalao_repository.dart';
 
 class _FakeLiveRepo extends LalaoRepository {
@@ -10,12 +13,20 @@ class _FakeLiveRepo extends LalaoRepository {
   final bool shouldThrow;
   final LiveSearchResult searchResult;
   final List<Map<String, dynamic>> notifications;
+  final List<Map<String, dynamic>> conversations;
+  final Map<String, dynamic>? currentUser;
+  final LiveWallet? wallet;
+  final List<Map<String, dynamic>> transactions;
 
   _FakeLiveRepo({
     this.feedPosts = const [],
     this.shouldThrow = false,
     this.searchResult = const LiveSearchResult(isEmpty: true),
     this.notifications = const [],
+    this.conversations = const [],
+    this.currentUser,
+    this.wallet,
+    this.transactions = const [],
   });
 
   @override
@@ -39,6 +50,30 @@ class _FakeLiveRepo extends LalaoRepository {
   Future<List<Map<String, dynamic>>> fetchNotifications() async {
     if (shouldThrow) throw Exception('notif error');
     return notifications;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchConversations() async {
+    if (shouldThrow) throw Exception('conv error');
+    return conversations;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> fetchCurrentUser() async {
+    if (shouldThrow) throw Exception('user error');
+    return currentUser;
+  }
+
+  @override
+  Future<LiveWallet?> fetchWallet() async {
+    if (shouldThrow) throw Exception('wallet error');
+    return wallet;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchTransactions() async {
+    if (shouldThrow) throw Exception('tx error');
+    return transactions;
   }
 }
 
@@ -97,5 +132,48 @@ void main() {
 
     expect(find.text('New Reply'), findsOneWidget);
     expect(find.text('Emerie replied to your post'), findsOneWidget);
+  });
+
+  testWidgets('MessagesScreen renders live conversations', (tester) async {
+    final repo = _FakeLiveRepo(
+      conversations: [
+        {'id': 'c1', 'name': 'Hey lalao', 'lastMessage': 'Welcome!'},
+      ],
+    );
+    await tester.pumpWidget(MaterialApp(home: MessagesScreen(repository: repo)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hey lalao'), findsOneWidget);
+    expect(find.text('Welcome!'), findsOneWidget);
+  });
+
+  testWidgets('ProfileScreen renders authenticated profile without fake counts', (tester) async {
+    final repo = _FakeLiveRepo(
+      currentUser: {
+        'name': 'Providence Osiobe',
+        'username': 'riderezzygmailcom',
+        'followersCount': 14,
+        'followingCount': 8,
+      },
+    );
+    await tester.pumpWidget(MaterialApp(home: ProfileScreen(repository: repo)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Providence Osiobe'), findsOneWidget);
+    expect(find.text('14'), findsOneWidget);
+  });
+
+  testWidgets('WalletScreen renders real balance and transaction history', (tester) async {
+    final repo = _FakeLiveRepo(
+      wallet: const LiveWallet(balanceCredits: 1500, hasPin: true),
+      transactions: [
+        {'description': 'Wallet Funding', 'status': 'completed', 'amount': 1500},
+      ],
+    );
+    await tester.pumpWidget(MaterialApp(home: WalletScreen(repository: repo)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1500 LC'), findsNWidgets(2));
+    expect(find.text('Wallet Funding'), findsOneWidget);
   });
 }
