@@ -4,7 +4,8 @@ import { useLalao } from '../../context/LalaoContext';
 import { useBackendQuery } from '../../hooks/useSupabaseBackend';
 import {
   X,
-  Heart,
+  ArrowBigUp,
+  ArrowBigDown,
   MessageCircle,
   Repeat,
   Bookmark,
@@ -394,15 +395,29 @@ const VideoFeedItem: React.FC<{
         )}
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-theme-divider pt-2.5 text-theme-secondary">
-          <button
-            type="button"
-            onClick={() => toggleLikePost(post.id)}
-            aria-label={`${post.isLiked ? 'Unlike' : 'Like'} video, ${post.likesCount || 0} likes`}
-            className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-1 transition hover:text-blue-600 ${post.isLiked ? 'text-blue-600' : ''}`}
-          >
-            <Heart className={`h-5 w-5 ${post.isLiked ? 'fill-blue-600 stroke-blue-600' : ''}`} />
-            <span className="text-sm font-semibold tabular-nums">{post.likesCount || 0}</span>
-          </button>
+          <div className="inline-flex items-center rounded-full border border-theme-divider bg-theme-base/80 px-1.5 py-0.5">
+            <button
+              type="button"
+              onClick={() => toggleLikePost(post.id)}
+              aria-label={`${post.isLiked ? 'Remove upvote' : 'Upvote'} video, ${post.likesCount || 0} votes`}
+              className={`inline-flex min-h-9 items-center justify-center rounded-full p-1.5 transition ${
+                post.isLiked ? 'text-blue-600 bg-blue-600/12' : 'hover:text-blue-600'
+              }`}
+            >
+              <ArrowBigUp className={`h-5 w-5 ${post.isLiked ? 'fill-blue-600' : ''}`} />
+            </button>
+            <span className={`px-1.5 text-sm font-bold tabular-nums ${post.isLiked ? 'text-blue-600' : ''}`}>
+              {post.likesCount || 0}
+            </span>
+            <button
+              type="button"
+              onClick={() => { if (post.isLiked) toggleLikePost(post.id); }}
+              aria-label="Downvote video"
+              className="inline-flex min-h-9 items-center justify-center rounded-full p-1.5 transition hover:text-amber-600"
+            >
+              <ArrowBigDown className="h-5 w-5" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setActiveCommentsPostId(post.id)}

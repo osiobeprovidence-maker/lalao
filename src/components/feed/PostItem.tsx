@@ -88,39 +88,54 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
   const [showEventModal, setShowEventModal] = useState(false);
   const [activeTopicSlug, setActiveTopicSlug] = useState<string | null>(null);
 
-  // Reddit-style Topic Post voting (strictly separate from Normal Post Like)
+  // Universal Reddit-style Upvote/Downvote state for ALL posts
+  // Existing Likes are preserved as upvotes (+1) via post.isLiked / toggleLikePost.
   const isTopicPost = Boolean(post?.contentTopics && post.contentTopics.length > 0);
   const primaryTopicSlug = isTopicPost ? String(post!.contentTopics![0]) : null;
-  const voteStorageKey = currentUser?.id ? `lalao_topic_votes_${currentUser.id}` : 'lalao_topic_votes_guest';
+  const downvoteStorageKey = currentUser?.id ? `lalao_post_downvotes_${currentUser.id}` : 'lalao_post_downvotes_guest';
 
-  const [topicVote, setTopicVote] = useState<-1 | 0 | 1>(() => {
-    if (!post?.id) return 0;
+  const [isDownvoted, setIsDownvoted] = useState<boolean>(() => {
+    if (!post?.id) return false;
     try {
-      const raw = localStorage.getItem(voteStorageKey);
-      if (!raw) return 0;
-      const map = JSON.parse(raw) as Record<string, number>;
-      const v = map[post.id];
-      return v === 1 ? 1 : v === -1 ? -1 : 0;
+      const raw = localStorage.getItem(downvoteStorageKey);
+      if (!raw) return false;
+      const map = JSON.parse(raw) as Record<string, boolean>;
+      return Boolean(map[post.id]);
     } catch {
-      return 0;
+      return false;
     }
   });
 
-  const handleTopicVote = (direction: 1 | -1) => {
-    if (!post?.id) return;
-    setTopicVote((prev) => {
-      const next: -1 | 0 | 1 = prev === direction ? 0 : direction;
-      try {
-        const raw = localStorage.getItem(voteStorageKey);
-        const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
-        if (next === 0) delete map[post.id];
-        else map[post.id] = next;
-        localStorage.setItem(voteStorageKey, JSON.stringify(map));
-      } catch {
-        // ignore storage errors
+  const persistDownvote = (postId: string, nextDownvoted: boolean) => {
+    setIsDownvoted(nextDownvoted);
+    try {
+      const raw = localStorage.getItem(downvoteStorageKey);
+      const map = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+      if (nextDownvoted) map[postId] = true;
+      else delete map[postId];
+      localStorage.setItem(downvoteStorageKey, JSON.stringify(map));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleUniversalVote = (direction: 1 | -1) => {
+    const targetId = associatedPost?.id;
+    if (!targetId) {
+      if (direction === 1) handleLike();
+      return;
+    }
+    if (direction === 1) {
+      if (isDownvoted) persistDownvote(targetId, false);
+      handleLike();
+    } else {
+      if (isDownvoted) {
+        persistDownvote(targetId, false);
+      } else {
+        if (isLiked) handleLike();
+        persistDownvote(targetId, true);
       }
-      return next;
-    });
+    }
   };
 
   // Local state for standalone rally likes
@@ -540,10 +555,6 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
                   {React.createElement(getTopicIcon(primaryTopicSlug), { className: 'w-3.5 h-3.5 shrink-0' })}
                   <span>{formatTopicDisplayName(primaryTopicSlug)}</span>
                 </button>
-                <span className="inline-flex items-center gap-1 rounded-full border border-theme-divider bg-theme-base px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-theme-secondary">
-                  <MessageSquareText className="w-3 h-3 text-[#5E43F3]" />
-                  Discussion
-                </span>
               </div>
 
               {post && post.text && (() => {
@@ -813,66 +824,54 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
 
           {/* Unified Action Row */}
           <div className="mt-3.5 flex items-center justify-between text-theme-tertiary text-xs">
-            {/* Left Social Interactions */}
+            {/* Left Social Interactions — Universal Upvote / Downvote for ALL posts */}
             <div className="flex items-center gap-1 sm:gap-2">
-              {isTopicPost ? (
-                /* Reddit-style Upvote / Downvote for Topic Posts */
-                <div className="inline-flex items-center rounded-full border border-theme-divider bg-theme-base/80 px-1 py-0.5">
-                  <button
-                    type="button"
-                    aria-label="Upvote discussion"
-                    aria-pressed={topicVote === 1}
-                    onClick={() => handleTopicVote(1)}
-                    className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
-                      topicVote === 1
-                        ? 'text-[#5E43F3] bg-[#5E43F3]/12'
-                        : 'text-theme-tertiary hover:text-[#5E43F3] hover:bg-[#5E43F3]/5'
-                    }`}
-                  >
-                    <ArrowBigUp className={`w-4 h-4 ${topicVote === 1 ? 'fill-[#5E43F3]' : ''}`} />
-                  </button>
-                  <span
-                    className={`px-1.5 text-xs font-bold tabular-nums ${
-                      topicVote === 1
-                        ? 'text-[#5E43F3]'
-                        : topicVote === -1
-                          ? 'text-blue-600'
-                          : 'text-theme-secondary'
-                    }`}
-                  >
-                    {Math.max(0, likesCount) + topicVote}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Downvote discussion"
-                    aria-pressed={topicVote === -1}
-                    onClick={() => handleTopicVote(-1)}
-                    className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
-                      topicVote === -1
-                        ? 'text-blue-600 bg-blue-600/12'
-                        : 'text-theme-tertiary hover:text-blue-600 hover:bg-blue-600/5'
-                    }`}
-                  >
-                    <ArrowBigDown className={`w-4 h-4 ${topicVote === -1 ? 'fill-blue-600' : ''}`} />
-                  </button>
-                </div>
-              ) : (
-                /* Normal Post Like (Blue active state) */
+              {(() => {
+                const activeVote: -1 | 0 | 1 = isLiked ? 1 : isDownvoted ? -1 : 0;
+                const netVoteCount = likesCount - (isDownvoted ? 1 : 0);
+                return (
+              <div className="inline-flex items-center rounded-full border border-theme-divider bg-theme-base/80 px-1 py-0.5">
                 <button
                   id={`btn-like-${itemId}`}
-                  onClick={handleLike}
-                  className={`flex items-center gap-1.5 py-1 px-2 rounded-lg transition-colors cursor-pointer group ${
-                    isLiked ? 'text-blue-600 font-semibold' : 'hover:text-blue-600'
+                  type="button"
+                  aria-label="Upvote post"
+                  aria-pressed={activeVote === 1}
+                  onClick={() => handleUniversalVote(1)}
+                  className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                    activeVote === 1
+                      ? 'text-blue-600 bg-blue-600/12'
+                      : 'text-theme-tertiary hover:text-blue-600 hover:bg-blue-600/5'
                   }`}
                 >
-                  <Heart
-                    className={`w-4 h-4 transition-transform group-active:scale-125 ${
-                      isLiked ? 'fill-blue-600 stroke-blue-600' : 'stroke-[1.8]'
-                    }`}
-                  />
-                  <span>{likesCount}</span>
+                  <ArrowBigUp className={`w-4 h-4 ${activeVote === 1 ? 'fill-blue-600' : ''}`} />
                 </button>
-              )}
+                <span
+                  className={`px-1.5 text-xs font-bold tabular-nums ${
+                    activeVote === 1
+                      ? 'text-blue-600'
+                      : activeVote === -1
+                        ? 'text-amber-600'
+                        : 'text-theme-secondary'
+                  }`}
+                >
+                  {netVoteCount}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Downvote post"
+                  aria-pressed={activeVote === -1}
+                  onClick={() => handleUniversalVote(-1)}
+                  className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                    activeVote === -1
+                      ? 'text-amber-600 bg-amber-600/12'
+                      : 'text-theme-tertiary hover:text-amber-600 hover:bg-amber-600/5'
+                  }`}
+                >
+                  <ArrowBigDown className={`w-4 h-4 ${activeVote === -1 ? 'fill-amber-600' : ''}`} />
+                </button>
+              </div>
+                );
+              })()}
 
               {/* Comment */}
               <button

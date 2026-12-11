@@ -100,7 +100,6 @@ function PostComposerInner({
     thumbnailUrl?: string;
     error?: string;
   } | null>(null);
-  const [composerMode, setComposerMode] = useState<'normal' | 'topic'>('normal');
   const [topicTitle, setTopicTitle] = useState('');
   const [customTopics, setCustomTopics] = useState<Array<{ slug: string; name: string }>>([]);
   const [isCreatingTopic, setIsCreatingTopic] = useState(false);
@@ -163,6 +162,7 @@ function PostComposerInner({
   const [selectedTopicSlugs, setSelectedTopicSlugs] = useState<string[]>([]);
   const [showTopicSelector, setShowTopicSelector] = useState(false);
   const [topicSearchQuery, setTopicSearchQuery] = useState('');
+  const isTopicPostMode = selectedTopicSlugs.length > 0;
   const [replyPermission, setReplyPermission] = useState('everyone');
   const [showReplyDropdown, setShowReplyDropdown] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
@@ -579,17 +579,17 @@ function PostComposerInner({
         }
       }
 
-      const composedText =
-        composerMode === 'topic' && topicTitle.trim()
-          ? (text.trim() ? `${topicTitle.trim()}\n\n${text.trim()}` : topicTitle.trim())
-          : text.trim();
-
-      if (composerMode === 'topic' && selectedTopicSlugs.length === 0) {
-        triggerShareToast('Please select or create a topic before publishing a Topic Post.');
+      if (isTopicPostMode && !topicTitle.trim()) {
+        triggerShareToast('Please enter a topic title before publishing.');
         setIsSubmitting(false);
         submitLockRef.current = false;
         return;
       }
+
+      const composedText =
+        isTopicPostMode && topicTitle.trim()
+          ? (text.trim() ? `${topicTitle.trim()}\n\n${text.trim()}` : topicTitle.trim())
+          : text.trim();
 
       const created = await createPost({
         text: composedText,
@@ -868,74 +868,16 @@ function PostComposerInner({
     }
   };
 
-  const canSubmitPost =
-    composerMode === 'topic'
-      ? selectedTopicSlugs.length > 0 &&
-        Boolean(topicTitle.trim() || text.trim() || selectedFile || mediaUrl || restoredMuxUploadId || pollQuestion.trim() || gifUrl)
-      : Boolean(text.trim() || selectedFile || mediaUrl || restoredMuxUploadId || pollQuestion.trim() || gifUrl);
+  const canSubmitPost = isTopicPostMode
+    ? Boolean(topicTitle.trim())
+    : Boolean(text.trim() || selectedFile || mediaUrl || restoredMuxUploadId || pollQuestion.trim() || gifUrl);
 
   return (
     <div className="mx-auto w-full max-w-[620px] px-3 py-4 sm:px-5 sm:py-6">
       <div className="overflow-hidden rounded-[28px] border border-theme-divider bg-theme-surface shadow-sm flex flex-col relative">
 
-        {/* POST TYPE TABS + DRAFTS + CLOSE */}
-        <div className="flex items-center justify-between gap-3 border-b border-theme-divider-light bg-theme-base/50 px-4 py-3 sm:px-5">
-          <div
-            role="tablist"
-            aria-label="Post type"
-            className="inline-flex items-center rounded-full bg-theme-surface p-1 border border-theme-divider shadow-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={composerMode === 'normal'}
-              onClick={() => setComposerMode('normal')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-[13px] font-bold transition-all ${
-                composerMode === 'normal'
-                  ? 'bg-[#5E43F3] text-white shadow-sm'
-                  : 'text-theme-secondary hover:text-theme-primary'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Normal Post</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={composerMode === 'topic'}
-              onClick={() => setComposerMode('topic')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-[13px] font-bold transition-all ${
-                composerMode === 'topic'
-                  ? 'bg-[#5E43F3] text-white shadow-sm'
-                  : 'text-theme-secondary hover:text-theme-primary'
-              }`}
-            >
-              <MessageSquareText className="h-3.5 w-3.5" />
-              <span>Topic Post</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowDraftsModal(true)}
-              className="text-xs sm:text-sm font-semibold text-[#5E43F3] hover:underline"
-            >
-              Drafts {hasDrafts && <span className="text-[11px] bg-[#5E43F3] text-white px-1.5 py-0.5 rounded-full ml-1">{draftsData?.length}</span>}
-            </button>
-            <button
-              type="button"
-              onClick={handleClose}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-theme-tertiary transition hover:bg-theme-surface-hover hover:text-theme-primary"
-              aria-label="Close composer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* USER PROFILE & AUDIENCE BAR */}
-        <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2 sm:px-5">
+        {/* TOP BAR: User Avatar, Name, Audience, Drafts, Close */}
+        <div className="flex items-center justify-between gap-3 border-b border-theme-divider-light px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-3 min-w-0">
             <Avatar src={currentUser.avatar} alt={currentUser.name} size="md" />
             <div className="min-w-0">
@@ -964,97 +906,76 @@ function PostComposerInner({
               </div>
             </div>
           </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowDraftsModal(true)}
+              className="text-xs sm:text-sm font-semibold text-[#5E43F3] hover:underline"
+            >
+              Drafts {hasDrafts && <span className="text-[11px] bg-[#5E43F3] text-white px-1.5 py-0.5 rounded-full ml-1">{draftsData?.length}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={handleClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-theme-tertiary transition hover:bg-theme-surface-hover hover:text-theme-primary"
+              aria-label="Close composer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {/* TOPIC POST SELECTOR (ONLY IN TOPIC POST MODE) */}
-        {composerMode === 'topic' && (
-          <div className="mx-4 sm:mx-5 mt-2 rounded-2xl border border-[#5E43F3]/20 bg-theme-base/60 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wide text-[#5E43F3] flex items-center gap-1.5">
-                <Hash className="h-3.5 w-3.5" />
-                Choose a Topic
-              </span>
-              {selectedTopicSlugs.length > 0 && (
-                <span className="text-[11px] font-semibold text-theme-secondary">
-                  {selectedTopicSlugs.length} selected
-                </span>
-              )}
-            </div>
-
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-theme-tertiary" />
+        {/* COMPOSER AREA */}
+        <div className="px-4 py-3.5 sm:px-5 min-h-[140px]">
+          {isTopicPostMode && (
+            <div className="mb-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedTopicSlugs.map((slug) => {
+                  const found = availableTopics.find((t) => t.slug === slug);
+                  return (
+                    <span
+                      key={slug}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#5E43F3]/10 px-2.5 py-0.5 text-xs font-bold text-[#5E43F3]"
+                    >
+                      #{found?.name || slug}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTopicSlugs((prev) => prev.filter((s) => s !== slug))}
+                        className="ml-0.5 hover:text-theme-primary"
+                        aria-label={`Remove topic ${slug}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
               <input
                 type="text"
-                value={topicSearchQuery}
-                onChange={(e) => setTopicSearchQuery(e.target.value)}
-                placeholder="Search topics or create a new one..."
-                className="w-full rounded-xl border border-theme-divider bg-theme-surface py-2 pl-9 pr-3 text-xs sm:text-sm text-theme-primary placeholder:text-theme-tertiary focus:border-[#5E43F3] focus:outline-none"
+                required
+                value={topicTitle}
+                onChange={(e) => setTopicTitle(e.target.value)}
+                maxLength={180}
+                placeholder="Topic title or question (required)..."
+                className="w-full rounded-xl border border-theme-divider bg-theme-base/60 px-3.5 py-2.5 text-[16px] font-bold text-theme-primary placeholder:text-theme-tertiary focus:border-[#5E43F3] focus:outline-none"
+                autoFocus
               />
             </div>
+          )}
 
-            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-              {filteredTopics.slice(0, 18).map((topic) => {
-                const isSelected = selectedTopicSlugs.includes(topic.slug);
-                return (
-                  <button
-                    key={topic.slug}
-                    type="button"
-                    onClick={() =>
-                      setSelectedTopicSlugs((prev) =>
-                        prev.includes(topic.slug)
-                          ? prev.filter((s) => s !== topic.slug)
-                          : [...prev, topic.slug],
-                      )
-                    }
-                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
-                      isSelected
-                        ? 'bg-[#5E43F3] text-white shadow-xs'
-                        : 'bg-theme-surface border border-theme-divider text-theme-secondary hover:border-[#5E43F3]/50 hover:text-theme-primary'
-                    }`}
-                  >
-                    <span>#{topic.name}</span>
-                  </button>
-                );
-              })}
-
-              {canCreateCustomTopic && (
-                <button
-                  type="button"
-                  disabled={isCreatingTopic}
-                  onClick={handleCreateCustomTopic}
-                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#5E43F3] bg-[#5E43F3]/10 px-3 py-1 text-xs font-bold text-[#5E43F3] hover:bg-[#5E43F3]/20 transition disabled:opacity-60"
-                >
-                  {isCreatingTopic ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                  <span>Create "#{topicSearchQuery.trim()}"</span>
-                </button>
-              )}
-            </div>
-
-            <input
-              type="text"
-              value={topicTitle}
-              onChange={(e) => setTopicTitle(e.target.value)}
-              maxLength={140}
-              placeholder="Discussion title or question (optional)"
-              className="w-full rounded-xl border border-theme-divider bg-theme-surface px-3.5 py-2.5 text-sm font-semibold text-theme-primary placeholder:text-theme-tertiary focus:border-[#5E43F3] focus:outline-none"
-            />
-          </div>
-        )}
-
-        {/* COMPOSER AREA */}
-        <div className="px-4 py-3 sm:px-5 min-h-[140px]">
           <textarea
             ref={textareaRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={4}
             placeholder={
-              composerMode === 'topic'
-                ? 'Start a discussion, ask a question, or share your thoughts on this topic...'
+              isTopicPostMode
+                ? 'Share your thoughts, context, or details (optional)...'
                 : (placeholder || "What's on your mind?")
             }
             className="w-full resize-none bg-transparent text-[16px] leading-relaxed text-theme-primary placeholder:text-theme-tertiary focus:outline-none"
-            autoFocus
+            autoFocus={!isTopicPostMode}
           />
 
           {text.length > 0 && (
@@ -1544,7 +1465,7 @@ function PostComposerInner({
             disabled={isSubmitting || !canSubmitPost}
             className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#5E43F3] px-5 py-2 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#4E34E0] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : composerMode === 'topic' ? 'Post Topic' : 'Post'}
+            {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Post'}
           </button>
         </div>
       </div>
