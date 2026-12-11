@@ -68,11 +68,13 @@ class MediaUploadService {
     required String fileName,
     required Uint8List bytes,
     String folder = 'posts',
+    void Function(double progress)? onProgress,
   }) async {
     final validationError = validateImageFile(fileName, bytes.length);
     if (validationError != null) {
       throw ArgumentError(validationError);
     }
+    onProgress?.call(0.05);
 
     final sigRes = await _backend.invokeFunction(
       'app-user',
@@ -80,6 +82,7 @@ class MediaUploadService {
       {'folder': folder},
     );
     if (sigRes is! Map<String, dynamic>) return null;
+    onProgress?.call(0.25);
 
     final cloudName = (sigRes['cloudName'] ?? '').toString();
     final apiKey = (sigRes['apiKey'] ?? '').toString();
@@ -104,6 +107,7 @@ class MediaUploadService {
     final secureUrl = (decoded['secure_url'] ?? '').toString();
     final publicId = (decoded['public_id'] ?? '').toString();
     if (secureUrl.isEmpty) return null;
+    onProgress?.call(1.0);
 
     return UploadedImageResult(
       secureUrl: secureUrl,
@@ -117,11 +121,13 @@ class MediaUploadService {
     required String fileName,
     required Uint8List bytes,
     String contentType = 'video/mp4',
+    void Function(double progress)? onProgress,
   }) async {
     final validationError = validateVideoFile(fileName, bytes.length);
     if (validationError != null) {
       throw ArgumentError(validationError);
     }
+    onProgress?.call(0.05);
 
     final uploadInit = await _backend.invokeFunction('app-user', 'createR2VideoUpload', {
       'fileName': fileName,
@@ -129,6 +135,7 @@ class MediaUploadService {
       'fileSize': bytes.length,
     });
     if (uploadInit is! Map<String, dynamic>) return null;
+    onProgress?.call(0.25);
 
     final uploadUrl = (uploadInit['uploadUrl'] ?? '').toString();
     final publicUrl = (uploadInit['publicUrl'] ?? '').toString();
@@ -141,6 +148,7 @@ class MediaUploadService {
       body: bytes,
     );
     if (putRes.statusCode < 200 || putRes.statusCode >= 300) return null;
+    onProgress?.call(1.0);
 
     return UploadedVideoResult(publicUrl: publicUrl, objectKey: objectKey);
   }
