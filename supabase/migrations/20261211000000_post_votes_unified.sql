@@ -6,7 +6,7 @@ ALTER TABLE public."likes"
   ADD COLUMN IF NOT EXISTS "voteValue" smallint NOT NULL DEFAULT 1
   CONSTRAINT likes_vote_value_check CHECK ("voteValue" IN (-1, 1));
 
--- Ensure one vote per user per post (prevents duplicate votes)
-CREATE UNIQUE INDEX IF NOT EXISTS likes_user_post_unique_idx
-  ON public."likes" ("userId", "postId")
-  WHERE "postId" IS NOT NULL;
+-- Ensure one vote per user per target post (prevents duplicate votes)
+CREATE UNIQUE INDEX IF NOT EXISTS likes_user_target_post_unique_idx
+  ON public."likes" ("userId", "targetType", "targetId")
+  WHERE "targetType" = 'post';
