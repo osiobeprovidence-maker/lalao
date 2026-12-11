@@ -426,7 +426,7 @@ export const DiscoverView: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={handleSearchKeyDown}
-              placeholder={`Search people, content, pages...`}
+              placeholder={`Search people, posts, topics...`}
               className="w-full pl-9 pr-9 py-2 rounded-full focus:ring-2 focus:ring-[#5E43F3]/20 focus:border-[#5E43F3] border transition-all outline-none bg-theme-surface-hover hover:bg-theme-surface-active/60 focus:bg-theme-surface border-transparent text-theme-primary placeholder:text-theme-tertiary"
             />
             {searchQuery && (
@@ -514,7 +514,7 @@ export const DiscoverView: React.FC = () => {
 
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-          {['ranking', 'pages', 'shop', 'events', 'videos', 'rooms'].map((filter) => (
+          {['ranking', 'shop', 'events', 'videos', 'rooms'].map((filter) => (
             <button
               key={filter}
               onClick={() => setActiveFilter(filter as any)}

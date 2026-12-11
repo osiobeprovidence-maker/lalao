@@ -537,21 +537,6 @@ const LalaoAppContent: React.FC = () => {
                 <RecentSearchesPage />
               </div>
             )}
-            {activeTab === 'create-page' && (
-              <div key="tab-create-page" className="animate-in fade-in duration-200 w-full bg-transparent pb-24">
-                <CreatePageView />
-              </div>
-            )}
-            {activeTab === 'my-pages' && (
-              <div key="tab-my-pages" className="animate-in fade-in duration-200 w-full bg-transparent pb-24">
-                <MyPagesView />
-              </div>
-            )}
-            {activeTab === 'plum' && (
-              <div key="tab-plum" className="animate-in fade-in duration-200 min-h-full w-full bg-transparent">
-                <PlumView />
-              </div>
-            )}
             {activeTab === 'messages' && (
               <div key="tab-messages" className="animate-in fade-in duration-200 flex min-h-[100dvh] w-full flex-col bg-transparent">
                 <MessagesView />

@@ -2567,6 +2567,15 @@ export default {
           return Response.json({ removed: true });
         }
 
+        if (
+          operation === 'createPage' ||
+          operation === 'updatePage' ||
+          operation === 'deletePage' ||
+          operation === 'toggleFollowPage'
+        ) {
+          return jsonError('Pages have been discontinued on Lalao.', 410);
+        }
+
         if (operation === 'createPage') {
           const name = typeof args.name === 'string' ? args.name.trim() : '';
           const username = typeof args.username === 'string' ? args.username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') : '';
