@@ -19,6 +19,9 @@ import {
   Music,
   Disc,
   TrendingUp,
+  ArrowBigUp,
+  ArrowBigDown,
+  MessageSquareText,
 } from 'lucide-react';
 import { Post, Rally, User } from '../../types';
 import { Avatar } from '../common/Avatar';
@@ -35,6 +38,7 @@ import { VideoPlayer } from './VideoPlayer';
 import { CommentThread } from '../common/CommentsModal';
 import { CommentComposer } from '../common/CommentComposer';
 import { ReportModal } from './ReportModal';
+import { TopicDiscussionsModal, formatTopicDisplayName } from './TopicDiscussionsModal';
 
 import { ExternalEvent } from '../../services/events/types';
 import { ExternalEventDetailModal } from '../events/ExternalEventDetailModal';
@@ -82,6 +86,42 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
   const [showReportModal, setShowReportModal] = useState(false);
   const [showInlineComments, setShowInlineComments] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
+  const [activeTopicSlug, setActiveTopicSlug] = useState<string | null>(null);
+
+  // Reddit-style Topic Post voting (strictly separate from Normal Post Like)
+  const isTopicPost = Boolean(post?.contentTopics && post.contentTopics.length > 0);
+  const primaryTopicSlug = isTopicPost ? String(post!.contentTopics![0]) : null;
+  const voteStorageKey = currentUser?.id ? `lalao_topic_votes_${currentUser.id}` : 'lalao_topic_votes_guest';
+
+  const [topicVote, setTopicVote] = useState<-1 | 0 | 1>(() => {
+    if (!post?.id) return 0;
+    try {
+      const raw = localStorage.getItem(voteStorageKey);
+      if (!raw) return 0;
+      const map = JSON.parse(raw) as Record<string, number>;
+      const v = map[post.id];
+      return v === 1 ? 1 : v === -1 ? -1 : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  const handleTopicVote = (direction: 1 | -1) => {
+    if (!post?.id) return;
+    setTopicVote((prev) => {
+      const next: -1 | 0 | 1 = prev === direction ? 0 : direction;
+      try {
+        const raw = localStorage.getItem(voteStorageKey);
+        const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+        if (next === 0) delete map[post.id];
+        else map[post.id] = next;
+        localStorage.setItem(voteStorageKey, JSON.stringify(map));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Local state for standalone rally likes
   const [standaloneLiked, setStandaloneLiked] = useState(false);
@@ -485,11 +525,58 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
             </div>
           </div>
 
-          {/* Normal Post Text if post exists */}
-          {post && post.text && (
-            <p className="mt-2 text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
-              {post.text}
-            </p>
+          {/* Reddit-style Topic Post Header & Title/Body */}
+          {isTopicPost && primaryTopicSlug ? (
+            <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveTopicSlug(primaryTopicSlug);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#5E43F3]/10 px-2.5 py-1 text-xs font-bold text-[#5E43F3] hover:bg-[#5E43F3]/20 transition cursor-pointer"
+                >
+                  {React.createElement(getTopicIcon(primaryTopicSlug), { className: 'w-3.5 h-3.5 shrink-0' })}
+                  <span>{formatTopicDisplayName(primaryTopicSlug)}</span>
+                </button>
+                <span className="inline-flex items-center gap-1 rounded-full border border-theme-divider bg-theme-base px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-theme-secondary">
+                  <MessageSquareText className="w-3 h-3 text-[#5E43F3]" />
+                  Discussion
+                </span>
+              </div>
+
+              {post && post.text && (() => {
+                const parts = post.text.split('\n\n');
+                const hasTitle = parts.length > 1 && parts[0].trim().length <= 160;
+                const discussionTitle = hasTitle ? parts[0].trim() : null;
+                const discussionBody = hasTitle ? parts.slice(1).join('\n\n').trim() : post.text;
+                return (
+                  <div className="space-y-1.5">
+                    {discussionTitle && (
+                      <h3
+                        onClick={handleComment}
+                        className="text-[17px] font-bold text-theme-primary leading-snug break-words hover:text-[#5E43F3] transition cursor-pointer"
+                      >
+                        {discussionTitle}
+                      </h3>
+                    )}
+                    {discussionBody && (
+                      <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                        {discussionBody}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            /* Normal Post Text if post exists */
+            post && post.text && (
+              <p className="mt-2 text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                {post.text}
+              </p>
+            )
           )}
 
           {/* Destination Badge if not general everyone */}
@@ -728,21 +815,64 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
           <div className="mt-3.5 flex items-center justify-between text-theme-tertiary text-xs">
             {/* Left Social Interactions */}
             <div className="flex items-center gap-1 sm:gap-2">
-              {/* Like */}
-              <button
-                id={`btn-like-${itemId}`}
-                onClick={handleLike}
-                className={`flex items-center gap-1.5 py-1 px-2 rounded-lg transition-colors cursor-pointer group ${
-                  isLiked ? 'text-rose-600 font-semibold' : 'hover:text-rose-600'
-                }`}
-              >
-                <Heart
-                  className={`w-4 h-4 transition-transform group-active:scale-125 ${
-                    isLiked ? 'fill-rose-600 stroke-rose-600' : 'stroke-[1.8]'
+              {isTopicPost ? (
+                /* Reddit-style Upvote / Downvote for Topic Posts */
+                <div className="inline-flex items-center rounded-full border border-theme-divider bg-theme-base/80 px-1 py-0.5">
+                  <button
+                    type="button"
+                    aria-label="Upvote discussion"
+                    aria-pressed={topicVote === 1}
+                    onClick={() => handleTopicVote(1)}
+                    className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                      topicVote === 1
+                        ? 'text-[#5E43F3] bg-[#5E43F3]/12'
+                        : 'text-theme-tertiary hover:text-[#5E43F3] hover:bg-[#5E43F3]/5'
+                    }`}
+                  >
+                    <ArrowBigUp className={`w-4 h-4 ${topicVote === 1 ? 'fill-[#5E43F3]' : ''}`} />
+                  </button>
+                  <span
+                    className={`px-1.5 text-xs font-bold tabular-nums ${
+                      topicVote === 1
+                        ? 'text-[#5E43F3]'
+                        : topicVote === -1
+                          ? 'text-blue-600'
+                          : 'text-theme-secondary'
+                    }`}
+                  >
+                    {Math.max(0, likesCount) + topicVote}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Downvote discussion"
+                    aria-pressed={topicVote === -1}
+                    onClick={() => handleTopicVote(-1)}
+                    className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                      topicVote === -1
+                        ? 'text-blue-600 bg-blue-600/12'
+                        : 'text-theme-tertiary hover:text-blue-600 hover:bg-blue-600/5'
+                    }`}
+                  >
+                    <ArrowBigDown className={`w-4 h-4 ${topicVote === -1 ? 'fill-blue-600' : ''}`} />
+                  </button>
+                </div>
+              ) : (
+                /* Normal Post Like (Blue active state) */
+                <button
+                  id={`btn-like-${itemId}`}
+                  onClick={handleLike}
+                  className={`flex items-center gap-1.5 py-1 px-2 rounded-lg transition-colors cursor-pointer group ${
+                    isLiked ? 'text-blue-600 font-semibold' : 'hover:text-blue-600'
                   }`}
-                />
-                <span>{likesCount}</span>
-              </button>
+                >
+                  <Heart
+                    className={`w-4 h-4 transition-transform group-active:scale-125 ${
+                      isLiked ? 'fill-blue-600 stroke-blue-600' : 'stroke-[1.8]'
+                    }`}
+                  />
+                  <span>{likesCount}</span>
+                </button>
+              )}
 
               {/* Comment */}
               <button
@@ -880,6 +1010,12 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
         <ExternalEventDetailModal 
           eventId={externalEvent.id}
           onClose={() => setShowEventModal(false)}
+        />
+      )}
+      {activeTopicSlug && (
+        <TopicDiscussionsModal
+          topicSlug={activeTopicSlug}
+          onClose={() => setActiveTopicSlug(null)}
         />
       )}
     </article>

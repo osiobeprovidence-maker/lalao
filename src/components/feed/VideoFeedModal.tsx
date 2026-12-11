@@ -398,9 +398,9 @@ const VideoFeedItem: React.FC<{
             type="button"
             onClick={() => toggleLikePost(post.id)}
             aria-label={`${post.isLiked ? 'Unlike' : 'Like'} video, ${post.likesCount || 0} likes`}
-            className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-1 transition hover:text-theme-primary ${post.isLiked ? 'text-[#5E43F3]' : ''}`}
+            className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-1 transition hover:text-blue-600 ${post.isLiked ? 'text-blue-600' : ''}`}
           >
-            <Heart className={`h-5 w-5 ${post.isLiked ? 'fill-current' : ''}`} />
+            <Heart className={`h-5 w-5 ${post.isLiked ? 'fill-blue-600 stroke-blue-600' : ''}`} />
             <span className="text-sm font-semibold tabular-nums">{post.likesCount || 0}</span>
           </button>
           <button

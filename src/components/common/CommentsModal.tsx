@@ -82,8 +82,8 @@ export const CommentThread = ({
             {!comment.isDeleted && (
               <>
                 <button onClick={() => onReply(comment.id, comment.author.username)} className="text-[10px] font-semibold text-theme-tertiary hover:text-theme-secondary">Reply</button>
-                <button onClick={() => onLike(postId, comment.id)} className="inline-flex items-center gap-1 text-[10px] font-medium text-theme-tertiary hover:text-rose-500">
-                  <Heart className={`h-3 w-3 ${comment.isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+                <button onClick={() => onLike(postId, comment.id)} className={`inline-flex items-center gap-1 text-[10px] font-medium transition-colors ${comment.isLiked ? 'text-blue-600 font-semibold' : 'text-theme-tertiary hover:text-blue-600'}`}>
+                  <Heart className={`h-3 w-3 ${comment.isLiked ? 'fill-blue-600 text-blue-600' : ''}`} />
                   {comment.likesCount > 0 ? comment.likesCount : 'Like'}
                 </button>
               </>

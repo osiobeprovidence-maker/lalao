@@ -14,17 +14,14 @@ import {
   Calendar,
   Hash,
   FileText,
-  Music,
-  Sliders,
-  Volume2,
-  VolumeX,
-  RefreshCw,
-  Disc,
   Briefcase,
   Tag,
+  Search,
+  Plus,
+  MessageSquareText,
+  Sparkles,
 } from 'lucide-react';
 import { api } from '../../../convex/_generated/api';
-import { SoundPickerModal, SelectedSoundData } from '../sounds/SoundPickerModal';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { useBackendAction, useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
@@ -103,7 +100,15 @@ function PostComposerInner({
     thumbnailUrl?: string;
     error?: string;
   } | null>(null);
-  const [showRecentUploadsModal, setShowRecentUploadsModal] = useState(false);
+  const [composerMode, setComposerMode] = useState<'normal' | 'topic'>('normal');
+  const [topicTitle, setTopicTitle] = useState('');
+  const [customTopics, setCustomTopics] = useState<Array<{ slug: string; name: string }>>([]);
+  const [isCreatingTopic, setIsCreatingTopic] = useState(false);
+  const addCustomTopicMutation = useBackendMutation(
+    (api as any).topics?.addCustomTopic,
+    'app-social',
+    'addCustomTopic',
+  );
 
   useEffect(() => {
     if (!restoredMuxUploadId) {
@@ -180,49 +185,12 @@ function PostComposerInner({
   const [rallyCompensationType, setRallyCompensationType] = useState<'free' | 'paying' | 'charging' | 'other' | ''>('');
   const [rallyCompensationAmount, setRallyCompensationAmount] = useState('');
 
-  // Sounds & Music Integration
-  const [attachedSound, setAttachedSound] = useState<SelectedSoundData | null>(null);
-  const [showSoundPicker, setShowSoundPicker] = useState(false);
-  const [soundStartOffset, setSoundStartOffset] = useState<number>(0);
-  const [soundVolume, setSoundVolume] = useState<number>(0.8);
-  const [originalAudioVolume, setOriginalAudioVolume] = useState<number>(1.0);
-  const [showSoundSettings, setShowSoundSettings] = useState(false);
-
-  // Load pending sound if user clicked "Use this Sound" from Sound Details
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('lalao_pending_sound');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.id) {
-          setAttachedSound({
-            soundId: parsed.id,
-            title: parsed.title,
-            authorName: parsed.creatorName || 'Original',
-            audioUrl: parsed.audioUrl,
-            duration: parsed.duration || 15,
-          });
-          setMediaType('video');
-          localStorage.removeItem('lalao_pending_sound');
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
   // Data for audience
   const topicsData = useBackendQuery<any[]>(api.topics.listActiveTopics, 'app-social', 'listActiveTopics', currentUser ? {} : 'skip');
   const followedCommunities = useBackendQuery<any[]>(api.pages.getMyFollowedCommunities, 'app-social', 'getMyFollowedCommunities', currentUser ? {} : 'skip');
 
   // Real drafts check
   const draftsData = useBackendQuery<any[]>(api.social.getDrafts, 'app-social', 'getDrafts', currentUser ? {} : 'skip');
-  const recentUploadsData = useBackendQuery<Array<{ url: string; createdAt: number; source: string }>>(
-    api.social.getDrafts,
-    'app-social',
-    'getRecentUploads',
-    currentUser && showRecentUploadsModal ? { limit: 24 } : 'skip'
-  );
   const hasDrafts = Boolean(draftsData && draftsData.length > 0);
   const [showDraftsModal, setShowDraftsModal] = useState(false);
 
@@ -266,7 +234,8 @@ function PostComposerInner({
     setMediaUrl('');
     setMediaType('image');
     setRestoredMuxUploadId(null);
-    setShowRecentUploadsModal(false);
+    setTopicTitle('');
+    setTopicSearchQuery('');
     setAttachedLocation(null);
     setAudience(initialPageRefId ? 'page' : 'everyone');
     setSelectedPageRefId(initialPageRefId || null);
@@ -610,8 +579,20 @@ function PostComposerInner({
         }
       }
 
+      const composedText =
+        composerMode === 'topic' && topicTitle.trim()
+          ? (text.trim() ? `${topicTitle.trim()}\n\n${text.trim()}` : topicTitle.trim())
+          : text.trim();
+
+      if (composerMode === 'topic' && selectedTopicSlugs.length === 0) {
+        triggerShareToast('Please select or create a topic before publishing a Topic Post.');
+        setIsSubmitting(false);
+        submitLockRef.current = false;
+        return;
+      }
+
       const created = await createPost({
-        text: text.trim(),
+        text: composedText,
         mediaUrl: finalMediaUrl || undefined,
         mediaStorageId: finalMediaStorageId,
         mediaType: selectedFile || finalMediaUrl || finalMuxUploadId ? mediaType : undefined,
@@ -639,14 +620,6 @@ function PostComposerInner({
         groupRefId: selectedGroupRefId || undefined,
         contentTopics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
         rallyData: rallyData as any,
-        // Sound attachment
-        soundId: attachedSound?.soundId as any,
-        soundTitle: attachedSound?.title,
-        soundAuthorName: attachedSound?.authorName,
-        soundAudioUrl: attachedSound?.audioUrl,
-        soundStartOffset: attachedSound ? soundStartOffset : undefined,
-        soundVolume: attachedSound ? soundVolume : undefined,
-        originalAudioVolume: attachedSound ? originalAudioVolume : undefined,
       });
 
       if (!created?.id) {
@@ -843,37 +816,112 @@ function PostComposerInner({
     }
   };
 
+  const availableTopics: Array<{ slug: string; name: string }> = React.useMemo(() => {
+    const map = new Map<string, { slug: string; name: string }>();
+    if (Array.isArray(topicsData)) {
+      for (const t of topicsData) {
+        const slug = String(t.slug || t.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const name = String(t.displayName || t.name || slug);
+        if (slug) map.set(slug, { slug, name });
+      }
+    }
+    for (const ct of customTopics) {
+      map.set(ct.slug, ct);
+    }
+    return Array.from(map.values());
+  }, [topicsData, customTopics]);
+
+  const filteredTopics = React.useMemo(() => {
+    const q = topicSearchQuery.trim().toLowerCase();
+    if (!q) return availableTopics;
+    return availableTopics.filter(
+      (t) => t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q),
+    );
+  }, [availableTopics, topicSearchQuery]);
+
+  const canCreateCustomTopic = React.useMemo(() => {
+    const q = topicSearchQuery.trim();
+    if (q.length < 2) return false;
+    const slug = q.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!slug) return false;
+    return !availableTopics.some((t) => t.slug === slug || t.name.toLowerCase() === q.toLowerCase());
+  }, [topicSearchQuery, availableTopics]);
+
+  const handleCreateCustomTopic = async () => {
+    const displayName = topicSearchQuery.trim();
+    if (!displayName || isCreatingTopic) return;
+    const slug = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!slug) return;
+    setIsCreatingTopic(true);
+    try {
+      await addCustomTopicMutation({ displayName });
+      setCustomTopics((prev) => [...prev, { slug, name: displayName }]);
+      setSelectedTopicSlugs((prev) => (prev.includes(slug) ? prev : [...prev, slug]));
+      setTopicSearchQuery('');
+    } catch {
+      // Fallback: still allow local selection so user isn't blocked
+      setCustomTopics((prev) => [...prev, { slug, name: displayName }]);
+      setSelectedTopicSlugs((prev) => (prev.includes(slug) ? prev : [...prev, slug]));
+      setTopicSearchQuery('');
+    } finally {
+      setIsCreatingTopic(false);
+    }
+  };
+
+  const canSubmitPost =
+    composerMode === 'topic'
+      ? selectedTopicSlugs.length > 0 &&
+        Boolean(topicTitle.trim() || text.trim() || selectedFile || mediaUrl || restoredMuxUploadId || pollQuestion.trim() || gifUrl)
+      : Boolean(text.trim() || selectedFile || mediaUrl || restoredMuxUploadId || pollQuestion.trim() || gifUrl);
+
   return (
-    <div className="mx-auto w-full max-w-[600px] px-3 py-4 sm:px-5 sm:py-6">
-      <div className="overflow-hidden rounded-[24px] border border-theme-divider bg-theme-surface shadow-sm flex flex-col relative">
-        
-        {/* TOP BAR: Avatar, Audience, Drafts, Close */}
-        <div className="flex items-center justify-between gap-3 border-b border-theme-divider-light px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Avatar src={currentUser.avatar} alt={currentUser.name} size="sm" />
-            <Popover
-              isOpen={showAudienceDropdown}
-              onClose={() => { setShowAudienceDropdown(false); setAudienceStep('main'); }}
-              width={256}
-              trigger={
-                <button 
-                  onClick={() => setShowAudienceDropdown(!showAudienceDropdown)}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-theme-divider text-sm font-semibold text-[#5E43F3] hover:bg-[#5E43F3]/5 transition max-w-[200px]"
-                >
-                  <span className="truncate">{getAudienceLabel()}</span>
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                </button>
-              }
-              content={renderAudienceSelector()}
-            />
+    <div className="mx-auto w-full max-w-[620px] px-3 py-4 sm:px-5 sm:py-6">
+      <div className="overflow-hidden rounded-[28px] border border-theme-divider bg-theme-surface shadow-sm flex flex-col relative">
+
+        {/* POST TYPE TABS + DRAFTS + CLOSE */}
+        <div className="flex items-center justify-between gap-3 border-b border-theme-divider-light bg-theme-base/50 px-4 py-3 sm:px-5">
+          <div
+            role="tablist"
+            aria-label="Post type"
+            className="inline-flex items-center rounded-full bg-theme-surface p-1 border border-theme-divider shadow-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={composerMode === 'normal'}
+              onClick={() => setComposerMode('normal')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-[13px] font-bold transition-all ${
+                composerMode === 'normal'
+                  ? 'bg-[#5E43F3] text-white shadow-sm'
+                  : 'text-theme-secondary hover:text-theme-primary'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Normal Post</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={composerMode === 'topic'}
+              onClick={() => setComposerMode('topic')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-[13px] font-bold transition-all ${
+                composerMode === 'topic'
+                  ? 'bg-[#5E43F3] text-white shadow-sm'
+                  : 'text-theme-secondary hover:text-theme-primary'
+              }`}
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+              <span>Topic Post</span>
+            </button>
           </div>
-          <div className="flex items-center gap-3">
+
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setShowDraftsModal(true)}
-              className="text-sm font-semibold text-[#5E43F3] hover:underline"
+              className="text-xs sm:text-sm font-semibold text-[#5E43F3] hover:underline"
             >
-              Drafts {hasDrafts && <span className="text-xs bg-[#5E43F3] text-white px-1.5 py-0.5 rounded-full ml-1">{draftsData?.length}</span>}
+              Drafts {hasDrafts && <span className="text-[11px] bg-[#5E43F3] text-white px-1.5 py-0.5 rounded-full ml-1">{draftsData?.length}</span>}
             </button>
             <button
               type="button"
@@ -886,17 +934,140 @@ function PostComposerInner({
           </div>
         </div>
 
+        {/* USER PROFILE & AUDIENCE BAR */}
+        <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2 sm:px-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <Avatar src={currentUser.avatar} alt={currentUser.name} size="md" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-bold text-theme-primary truncate">{currentUser.name}</span>
+                <span className="text-xs text-theme-tertiary truncate">@{currentUser.username}</span>
+              </div>
+              <div className="mt-1">
+                <Popover
+                  isOpen={showAudienceDropdown}
+                  onClose={() => { setShowAudienceDropdown(false); setAudienceStep('main'); }}
+                  width={256}
+                  trigger={
+                    <button
+                      type="button"
+                      onClick={() => setShowAudienceDropdown(!showAudienceDropdown)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#5E43F3]/30 bg-[#5E43F3]/5 text-xs font-semibold text-[#5E43F3] hover:bg-[#5E43F3]/10 transition max-w-[210px]"
+                    >
+                      <Globe className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{getAudienceLabel()}</span>
+                      <ChevronDown className="w-3 h-3 shrink-0" />
+                    </button>
+                  }
+                  content={renderAudienceSelector()}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* TOPIC POST SELECTOR (ONLY IN TOPIC POST MODE) */}
+        {composerMode === 'topic' && (
+          <div className="mx-4 sm:mx-5 mt-2 rounded-2xl border border-[#5E43F3]/20 bg-theme-base/60 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-[#5E43F3] flex items-center gap-1.5">
+                <Hash className="h-3.5 w-3.5" />
+                Choose a Topic
+              </span>
+              {selectedTopicSlugs.length > 0 && (
+                <span className="text-[11px] font-semibold text-theme-secondary">
+                  {selectedTopicSlugs.length} selected
+                </span>
+              )}
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-theme-tertiary" />
+              <input
+                type="text"
+                value={topicSearchQuery}
+                onChange={(e) => setTopicSearchQuery(e.target.value)}
+                placeholder="Search topics or create a new one..."
+                className="w-full rounded-xl border border-theme-divider bg-theme-surface py-2 pl-9 pr-3 text-xs sm:text-sm text-theme-primary placeholder:text-theme-tertiary focus:border-[#5E43F3] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+              {filteredTopics.slice(0, 18).map((topic) => {
+                const isSelected = selectedTopicSlugs.includes(topic.slug);
+                return (
+                  <button
+                    key={topic.slug}
+                    type="button"
+                    onClick={() =>
+                      setSelectedTopicSlugs((prev) =>
+                        prev.includes(topic.slug)
+                          ? prev.filter((s) => s !== topic.slug)
+                          : [...prev, topic.slug],
+                      )
+                    }
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      isSelected
+                        ? 'bg-[#5E43F3] text-white shadow-xs'
+                        : 'bg-theme-surface border border-theme-divider text-theme-secondary hover:border-[#5E43F3]/50 hover:text-theme-primary'
+                    }`}
+                  >
+                    <span>#{topic.name}</span>
+                  </button>
+                );
+              })}
+
+              {canCreateCustomTopic && (
+                <button
+                  type="button"
+                  disabled={isCreatingTopic}
+                  onClick={handleCreateCustomTopic}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#5E43F3] bg-[#5E43F3]/10 px-3 py-1 text-xs font-bold text-[#5E43F3] hover:bg-[#5E43F3]/20 transition disabled:opacity-60"
+                >
+                  {isCreatingTopic ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                  <span>Create "#{topicSearchQuery.trim()}"</span>
+                </button>
+              )}
+            </div>
+
+            <input
+              type="text"
+              value={topicTitle}
+              onChange={(e) => setTopicTitle(e.target.value)}
+              maxLength={140}
+              placeholder="Discussion title or question (optional)"
+              className="w-full rounded-xl border border-theme-divider bg-theme-surface px-3.5 py-2.5 text-sm font-semibold text-theme-primary placeholder:text-theme-tertiary focus:border-[#5E43F3] focus:outline-none"
+            />
+          </div>
+        )}
+
         {/* COMPOSER AREA */}
-        <div className="px-4 py-3 min-h-[120px]">
+        <div className="px-4 py-3 sm:px-5 min-h-[140px]">
           <textarea
             ref={textareaRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={4}
-            placeholder={placeholder || "What’s on your mind?"}
+            placeholder={
+              composerMode === 'topic'
+                ? 'Start a discussion, ask a question, or share your thoughts on this topic...'
+                : (placeholder || "What's on your mind?")
+            }
             className="w-full resize-none bg-transparent text-[16px] leading-relaxed text-theme-primary placeholder:text-theme-tertiary focus:outline-none"
             autoFocus
           />
+
+          {text.length > 0 && (
+            <div className="mt-1 flex justify-end">
+              <span
+                className={`text-[11px] font-semibold ${
+                  text.length > MAX_CHARS ? 'text-amber-500' : 'text-theme-tertiary'
+                }`}
+              >
+                {text.length}/{MAX_CHARS}
+              </span>
+            </div>
+          )}
 
           {showPoll && (
             <div className="mt-2 rounded-xl border border-theme-divider p-3 space-y-2 relative">
@@ -1215,16 +1386,6 @@ function PostComposerInner({
               {mediaType === 'video' ? (
                 <div className="relative">
                   <video src={mediaUrl} controls className="max-h-[360px] w-full object-cover" />
-                  {/* Floating Add Sound button on video */}
-                  <button
-                    type="button"
-                    onClick={() => setShowSoundPicker(true)}
-                    className="absolute top-3 left-3 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md text-white text-xs font-bold border border-white/20 shadow-lg cursor-pointer transition-all active:scale-95"
-                    title={attachedSound ? 'Change attached audio' : 'Add sound to video'}
-                  >
-                    <Music className="w-3.5 h-3.5 text-[#5E43F3]" />
-                    <span className="truncate max-w-[160px] sm:max-w-xs">{attachedSound ? attachedSound.title : 'Add Sound'}</span>
-                  </button>
                 </div>
               ) : (
                 <img src={mediaUrl} alt="Post attachment" className="max-h-[360px] w-full object-cover" />
@@ -1241,125 +1402,6 @@ function PostComposerInner({
               >
                 <X className="h-4 w-4" />
               </button>
-            </div>
-          )}
-
-          {/* Attached Sound Pill & Audio Controls */}
-          {attachedSound && (
-            <div className="mt-3 p-3 rounded-2xl border border-[#5E43F3]/30 bg-[#5E43F3]/10 space-y-2.5 animate-in fade-in">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-[#5E43F3] text-white flex items-center justify-center shrink-0 shadow-sm">
-                    <Disc className="w-4 h-4 animate-spin [animation-duration:4s]" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-theme-primary truncate">
-                      {attachedSound.title}
-                    </div>
-                    <div className="text-[10px] text-theme-secondary truncate">
-                      by {attachedSound.authorName} • {attachedSound.duration}s
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowSoundPicker(true)}
-                    className="p-1.5 rounded-lg bg-theme-surface hover:bg-theme-surface-hover text-theme-primary text-xs flex items-center gap-1 border border-theme-divider transition-colors"
-                    title="Replace with another sound"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#5E43F3]" />
-                    <span className="text-[11px] font-semibold hidden sm:inline">Replace</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowSoundSettings(!showSoundSettings)}
-                    className="p-1.5 rounded-lg bg-theme-surface hover:bg-theme-surface-hover text-theme-primary text-xs flex items-center gap-1 border border-theme-divider transition-colors"
-                    title="Audio Settings"
-                  >
-                    <Sliders className="w-3.5 h-3.5 text-[#5E43F3]" />
-                    <span className="text-[11px] font-semibold hidden sm:inline">Mix Audio</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedSound(null)}
-                    className="p-1.5 rounded-lg text-theme-tertiary hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                    title="Remove sound"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Collapsible Audio Mixer & Offset Trimming */}
-              {showSoundSettings && (
-                <div className="pt-2 border-t border-[#5E43F3]/20 space-y-2.5 text-xs">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-theme-secondary mb-1">
-                      <span>Sound Start Offset: {soundStartOffset.toFixed(1)}s</span>
-                      <span className="text-[#5E43F3] font-mono">Max {attachedSound.duration}s</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(0, attachedSound.duration - 1)}
-                      step={0.5}
-                      value={soundStartOffset}
-                      onChange={(e) => setSoundStartOffset(parseFloat(e.target.value))}
-                      className="w-full accent-[#5E43F3]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <div className="flex justify-between text-[11px] text-theme-secondary mb-1">
-                        <span>Sound Volume</span>
-                        <span>{Math.round(soundVolume * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={soundVolume}
-                        onChange={(e) => setSoundVolume(parseFloat(e.target.value))}
-                        className="w-full accent-[#5E43F3]"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[11px] text-theme-secondary mb-1">
-                        <span>Video Audio</span>
-                        <span>{Math.round(originalAudioVolume * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={originalAudioVolume}
-                        onChange={(e) => setOriginalAudioVolume(parseFloat(e.target.value))}
-                        className="w-full accent-[#5E43F3]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setOriginalAudioVolume((prev) => prev > 0 ? 0 : 1.0)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                        originalAudioVolume === 0
-                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-500'
-                          : 'bg-theme-surface border-theme-divider text-theme-secondary hover:text-theme-primary'
-                      }`}
-                    >
-                      {originalAudioVolume === 0 ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                      <span>{originalAudioVolume === 0 ? 'Video Audio Muted' : 'Mute Video Audio'}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -1403,31 +1445,11 @@ function PostComposerInner({
             </button>
             <button
               type="button"
-              onClick={() => setShowRecentUploadsModal(true)}
-              className="flex h-9 items-center justify-center rounded-full px-2.5 text-xs font-semibold text-[#5E43F3] hover:bg-[#5E43F3]/10 transition"
-              title="Recent Uploads"
-            >
-              Recent
-            </button>
-            <button
-              type="button"
               onClick={() => videoInputRef.current?.click()}
               className="flex h-9 w-9 items-center justify-center rounded-full text-[#5E43F3] hover:bg-[#5E43F3]/10 transition"
               title="Video"
             >
               <Video className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSoundPicker(true)}
-              className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-                attachedSound
-                  ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/30'
-                  : 'text-[#5E43F3] hover:bg-[#5E43F3]/10'
-              }`}
-              title="Add Music / Sound"
-            >
-              <Music className="h-5 w-5" />
             </button>
             <Popover
               isOpen={showGifPicker}
@@ -1519,10 +1541,10 @@ function PostComposerInner({
             id="single-post-submit"
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || (!text.trim() && !selectedFile && !mediaUrl && !restoredMuxUploadId && !pollQuestion.trim() && !gifUrl)}
+            disabled={isSubmitting || !canSubmitPost}
             className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#5E43F3] px-5 py-2 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#4E34E0] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Post'}
+            {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : composerMode === 'topic' ? 'Post Topic' : 'Post'}
           </button>
         </div>
       </div>
@@ -1615,68 +1637,6 @@ function PostComposerInner({
           </div>
         </div>
       )}
-      {showRecentUploadsModal && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-theme-surface p-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-theme-divider-light pb-3 mb-3">
-              <h3 className="font-bold text-theme-primary">Recent Uploads</h3>
-              <button
-                type="button"
-                onClick={() => setShowRecentUploadsModal(false)}
-                className="text-theme-tertiary hover:text-theme-primary"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            {recentUploadsData === undefined ? (
-              <div className="flex items-center justify-center py-8 text-theme-tertiary">
-                <Loader2 className="h-5 w-5 animate-spin mr-2" />
-                <span className="text-sm">Loading recent uploads...</span>
-              </div>
-            ) : !Array.isArray(recentUploadsData) || recentUploadsData.length === 0 ? (
-              <div className="text-center py-8 text-sm text-theme-tertiary">
-                No recent image uploads yet.
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2 max-h-72 overflow-y-auto">
-                {recentUploadsData.map((item) => (
-                  <button
-                    key={item.url}
-                    type="button"
-                    onClick={() => {
-                      if (mediaUrl.startsWith('blob:')) {
-                        URL.revokeObjectURL(mediaUrl);
-                      }
-                      setSelectedFile(null);
-                      setRestoredMuxUploadId(null);
-                      setMediaType('image');
-                      setMediaUrl(item.url);
-                      setShowRecentUploadsModal(false);
-                    }}
-                    className="group relative aspect-square overflow-hidden rounded-xl border border-theme-divider bg-theme-base hover:ring-2 hover:ring-[#5E43F3]"
-                  >
-                    <img
-                      src={item.url}
-                      alt="Recent upload"
-                      className="h-full w-full object-cover transition group-hover:scale-105"
-                      loading="lazy"
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-      {/* Sound Picker Modal */}
-      <SoundPickerModal
-        isOpen={showSoundPicker}
-        onClose={() => setShowSoundPicker(false)}
-        onSelectSound={(sound) => {
-          setAttachedSound(sound);
-          setMediaType('video');
-        }}
-      />
     </div>
   );
 }

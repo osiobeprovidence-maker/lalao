@@ -729,13 +729,13 @@ export const CycleStoryViewerModal: React.FC = () => {
                   id="btn-cycle-story-heart-like"
                   type="button"
                   onClick={handleLikeToggle}
-                  className="p-2 text-white hover:text-[#5E43F3] active:scale-125 transition-transform cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3] rounded-full"
+                  className="p-2 text-white hover:text-blue-500 active:scale-125 transition-transform cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-full"
                   title={currentItem.isLiked ? 'Unlike' : 'Like'}
                 >
                   <Heart
                     className={`w-6 h-6 transition-colors ${
                       currentItem.isLiked
-                        ? 'fill-[#5E43F3] text-[#5E43F3] scale-110 drop-shadow-[0_0_8px_rgba(94,67,243,0.6)]'
+                        ? 'fill-blue-500 text-blue-500 scale-110 drop-shadow-[0_0_8px_rgba(59,130,246,0.6)]'
                         : 'text-white'
                     }`}
                   />
