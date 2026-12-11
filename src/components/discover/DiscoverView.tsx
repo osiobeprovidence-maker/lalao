@@ -161,11 +161,13 @@ export const DiscoverView: React.FC = () => {
     }
   }, [discoverSearchQuery, setDiscoverSearchQuery]);
 
-  // Actual backend search query
-  const searchResults = useBackendQuery<any>(null, 'app-search', 'globalSearch', {
-    query: debouncedQuery,
-    filter: activeFilter === 'rooms' ? 'pages' : activeFilter,
-  });
+  // Universal backend search query (no category selection required)
+  const searchResults = useBackendQuery<any>(
+    null,
+    'app-search',
+    'globalSearch',
+    debouncedQuery.trim() ? { query: debouncedQuery, filter: 'all' } : 'skip',
+  );
 
   // Recent searches integration
   const { data: recentSearches, recordSearch, removeSearch } = useRecentSearches(10);
@@ -641,72 +643,118 @@ export const DiscoverView: React.FC = () => {
               <div className="flex justify-center p-8">
                 <div className="w-6 h-6 border-2 border-[#5E43F3] border-t-transparent rounded-full animate-spin"></div>
               </div>
-            ) : (searchResults.people.length === 0 && searchResults.content.length === 0 && searchResults.pages.length === 0) ? (
+            ) : searchResults.isEmpty ? (
               <div className="px-4 py-8 text-center space-y-2">
                 <p className="text-sm font-bold text-theme-primary">No results found for "{debouncedQuery}".</p>
-                <p className="text-xs text-theme-tertiary">Try searching for a different name, username, or keyword.</p>
+                <p className="text-xs text-theme-tertiary">Try searching for a different name, username, topic, location, or keyword.</p>
               </div>
             ) : (
               <>
-                {/* Search Results: Pages & Shop */}
-                {(activeFilter === 'pages' || activeFilter === 'shop') && searchResults.pages.length > 0 && (
+                {/* 1. People */}
+                {Array.isArray(searchResults.people) && searchResults.people.length > 0 && (
                   <section className="px-4">
-                    <div className="flex items-center gap-1.5 mb-3">
-                      <Building className="w-4 h-4 text-[#5E43F3]" />
-                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">Pages & Businesses</h2>
+                    <div className="flex items-center gap-1.5 mb-2.5">
+                      <Users className="w-4 h-4 text-[#5E43F3]" />
+                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">People</h2>
+                      <span className="text-xs text-theme-tertiary">({searchResults.people.length})</span>
                     </div>
-                    <div className="divide-y divide-neutral-200/80">
-                      {searchResults.pages
-                        .filter((page: any) => {
-                          const slug = String(page.username || page.name || '').trim().toLowerCase();
-                          return slug !== 'plum' && slug !== 'vomi';
-                        })
-                        .map((page: any) => (
-                        <div 
-                          key={page.id} 
-                          className="py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-theme-base/50 transition-colors"
-                          onClick={() => handleSelectPage(page)}
+                    <div className="divide-y divide-theme-divider-light rounded-2xl border border-theme-divider/70 bg-theme-surface overflow-hidden">
+                      {searchResults.people.map((person: any) => (
+                        <div
+                          key={person.id}
+                          onClick={() => setActiveUserProfile(person)}
+                          className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-theme-base/60 transition-colors"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <Avatar src={page?.avatar} alt={page?.name || 'Page'} size="md" />
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Avatar src={person.avatar} alt={person.name} size="md" />
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <h3 className="font-bold text-sm text-theme-primary truncate">{page.name}</h3>
-                                {page.badge && <Badge type={page.badge} />}
-                              </div>
-                              <p className="text-xs text-theme-tertiary truncate">@{page.username}</p>
-                              {page.category && <p className="text-[11px] text-[#5E43F3] mt-0.5">{page.category}</p>}
+                              <UserIdentity user={person} className="text-sm font-bold text-theme-primary truncate" badgeSize="xs" />
+                              <p className="text-xs text-theme-tertiary truncate">
+                                @{person.username}{person.location ? ` · ${person.location}` : ''}
+                              </p>
+                              {person.bio && <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">{person.bio}</p>}
                             </div>
                           </div>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleFollowPage(page.id);
-                            }}
-                            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                              page.isFollowing
-                                ? 'border border-theme-divider-strong text-theme-secondary hover:bg-theme-surface-hover'
-                                : 'bg-[#5E43F3] text-white hover:bg-[#4E34E0]'
-                            }`}
-                          >
-                            {page.isFollowing ? 'Following' : 'Follow'}
-                          </button>
+                          {currentUser?.id !== person.id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleFollowUser(person.id);
+                              }}
+                              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                                person.isFollowing
+                                  ? 'border border-theme-divider-strong text-theme-secondary hover:bg-theme-surface-hover'
+                                  : 'bg-[#5E43F3] text-white hover:bg-[#4E34E0]'
+                              }`}
+                            >
+                              {person.isFollowing ? 'Following' : 'Follow'}
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
                   </section>
                 )}
 
-                {/* Search Results: Videos */}
-                {activeFilter === 'videos' && searchResults.content.length > 0 && (
+                {/* 2. Topics */}
+                {Array.isArray(searchResults.topics) && searchResults.topics.length > 0 && (
+                  <section className="px-4">
+                    <div className="flex items-center gap-1.5 mb-2.5">
+                      <TrendingUp className="w-4 h-4 text-[#5E43F3]" />
+                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">Topics</h2>
+                      <span className="text-xs text-theme-tertiary">({searchResults.topics.length})</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {searchResults.topics.map((topic: any) => (
+                        <button
+                          key={topic.id || topic.slug}
+                          type="button"
+                          onClick={() => setSearchQuery(topic.displayName)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#5E43F3]/30 bg-[#5E43F3]/10 px-3.5 py-1.5 text-xs font-bold text-[#5E43F3] hover:bg-[#5E43F3]/20 transition cursor-pointer"
+                        >
+                          <span>{topic.icon || '#'}</span>
+                          <span>{topic.displayName}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* 3. Locations */}
+                {Array.isArray(searchResults.locations) && searchResults.locations.length > 0 && (
+                  <section className="px-4">
+                    <div className="flex items-center gap-1.5 mb-2.5">
+                      <MapPin className="w-4 h-4 text-[#5E43F3]" />
+                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">Locations</h2>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {searchResults.locations.map((loc: any) => (
+                        <button
+                          key={loc.name}
+                          type="button"
+                          onClick={() => setSearchQuery(loc.name)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-theme-divider bg-theme-surface px-3.5 py-1.5 text-xs font-semibold text-theme-primary hover:border-[#5E43F3]/50 transition cursor-pointer"
+                        >
+                          <MapPin className="w-3.5 h-3.5 text-[#5E43F3]" />
+                          <span>{loc.name}</span>
+                          <span className="text-theme-tertiary">({loc.count})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* 4. Videos */}
+                {Array.isArray(searchResults.videos) && searchResults.videos.length > 0 && (
                   <section className="px-4">
                     <div className="flex items-center gap-1.5 mb-3">
                       <Play className="w-4 h-4 text-[#5E43F3]" />
                       <h2 className="text-sm font-bold text-theme-primary tracking-tight">Videos</h2>
-                      <span className="text-xs text-theme-tertiary">({searchResults.content.length})</span>
+                      <span className="text-xs text-theme-tertiary">({searchResults.videos.length})</span>
                     </div>
                     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,_10rem),_1fr))] gap-3 xl:grid-cols-4">
-                      {searchResults.content.map((post: any) => {
+                      {searchResults.videos.map((post: any) => {
                         const thumbnailUrl = post.muxPlaybackId
                           ? `https://image.mux.com/${post.muxPlaybackId}/thumbnail.jpg?time=0`
                           : post.mediaUrl;
@@ -740,16 +788,82 @@ export const DiscoverView: React.FC = () => {
                                 </div>
                               )}
                               {post.text && <p className="text-[11px] text-white/80 line-clamp-2 leading-tight mb-1 font-normal">{post.text}</p>}
-                              <div className="flex items-center gap-3 text-[10px] text-white/75 font-medium">
-                                <div className="flex items-center gap-1">
-                                  <Heart className="w-3 h-3 fill-white/60 text-white/60" />
-                                  <span>{post.likesCount || 0}</span>
-                                </div>
-                              </div>
                             </div>
                           </div>
                         );
                       })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 5. Posts & Discussions */}
+                {Array.isArray(searchResults.content) && searchResults.content.length > 0 && (
+                  <section className="px-4">
+                    <div className="flex items-center gap-1.5 mb-3">
+                      <Compass className="w-4 h-4 text-[#5E43F3]" />
+                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">Posts</h2>
+                      <span className="text-xs text-theme-tertiary">({searchResults.content.length})</span>
+                    </div>
+                    <div className="space-y-3">
+                      {searchResults.content.map((post: any) => (
+                        <PostItem key={post.id} post={post} />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* 6. Communities & Rooms */}
+                {Array.isArray(searchResults.communities) && searchResults.communities.length > 0 && (
+                  <section className="px-4">
+                    <div className="flex items-center gap-1.5 mb-2.5">
+                      <Users className="w-4 h-4 text-[#5E43F3]" />
+                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">Communities</h2>
+                      <span className="text-xs text-theme-tertiary">({searchResults.communities.length})</span>
+                    </div>
+                    <div className="divide-y divide-theme-divider-light rounded-2xl border border-theme-divider/70 bg-theme-surface overflow-hidden">
+                      {searchResults.communities.map((room: any) => (
+                        <div
+                          key={room.id}
+                          onClick={() => openChatroom(room)}
+                          className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-theme-base/60 transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Avatar src={room.avatar} alt={room.name} size="md" />
+                            <div className="min-w-0">
+                              <h3 className="text-sm font-bold text-theme-primary truncate">{room.name}</h3>
+                              <p className="text-xs text-theme-tertiary truncate">
+                                {room.membersCount || 0} members · {room.category}
+                              </p>
+                              {room.description && <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">{room.description}</p>}
+                            </div>
+                          </div>
+                          <span className="px-3 py-1 rounded-full bg-[#5E43F3]/10 text-xs font-bold text-[#5E43F3] shrink-0">
+                            Open
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* 7. Events */}
+                {Array.isArray(searchResults.events) && searchResults.events.length > 0 && (
+                  <section className="px-4">
+                    <div className="flex items-center gap-1.5 mb-2.5">
+                      <Compass className="w-4 h-4 text-[#5E43F3]" />
+                      <h2 className="text-sm font-bold text-theme-primary tracking-tight">Events</h2>
+                      <span className="text-xs text-theme-tertiary">({searchResults.events.length})</span>
+                    </div>
+                    <div className="divide-y divide-theme-divider-light rounded-2xl border border-theme-divider/70 bg-theme-surface overflow-hidden">
+                      {searchResults.events.map((ev: any) => (
+                        <div key={ev.id} className="px-3.5 py-3 space-y-1">
+                          <h3 className="text-sm font-bold text-theme-primary">{ev.title}</h3>
+                          <p className="text-xs text-theme-tertiary">
+                            {ev.date}{ev.time ? ` · ${ev.time}` : ''}{ev.location ? ` · ${ev.location}` : ''}
+                          </p>
+                          {ev.description && <p className="text-xs text-theme-secondary line-clamp-2">{ev.description}</p>}
+                        </div>
+                      ))}
                     </div>
                   </section>
                 )}
