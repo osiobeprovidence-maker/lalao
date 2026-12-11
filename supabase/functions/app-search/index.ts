@@ -67,189 +67,243 @@ export default {
 
       if (operation === 'globalSearch') {
         const q = typeof payload.query === 'string' ? payload.query.trim() : '';
-        if (!q) return Response.json({ people: [], content: [], pages: [], events: [], products: [], isEmpty: true });
-        const filter = typeof payload.filter === 'string' && payload.filter.trim() ? payload.filter.trim().toLowerCase() : 'all';
+        if (!q) {
+          return Response.json({
+            people: [],
+            content: [],
+            videos: [],
+            topics: [],
+            communities: [],
+            events: [],
+            locations: [],
+            pages: [],
+            products: [],
+            isEmpty: true,
+          });
+        }
+        const qLower = q.toLowerCase();
         const safeLike = `%${q.replace(/[%_,()]/g, ' ').trim()}%`;
 
-        const followsRes = await admin.from('follows').select('followingId').eq('followerId', userId);
-        const followingIds = new Set((followsRes.data ?? []).map((f: any) => String(f.followingId)));
-
-        let peopleResults: any[] = [];
-        let contentResults: any[] = [];
-        let pageResults: any[] = [];
-        let eventResults: any[] = [];
-        let productResults: any[] = [];
-
-        if (filter === 'all' || filter === 'people' || filter === 'ranking') {
-          const { data: matchedUsers } = await admin.from('users')
+        const [
+          followsRes,
+          usersRes,
+          postsRes,
+          topicsRes,
+          groupsRes,
+          eventsRes,
+        ] = await Promise.all([
+          admin.from('follows').select('followingId').eq('followerId', userId),
+          admin
+            .from('users')
             .select('_id,name,username,avatarUrl,userType,locationName,latitude,longitude,bio,followersCount,followingCount,publicIdentityType,verificationTier,verificationStatus,verificationExpiresAt,suspended')
-            .or(`name.ilike.${safeLike},username.ilike.${safeLike}`)
-            .limit(25);
-          peopleResults = (matchedUsers ?? [])
-            .filter((u: any) => !u.suspended)
-            .map((u: any) => ({
-              id: u._id,
-              name: u.name || 'Unknown',
-              username: u.username || 'unknown',
-              ...verification(u),
-              avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
-              userType: u.userType || 'person',
-              location: u.locationName || '',
-              latitude: u.latitude,
-              longitude: u.longitude,
-              bio: u.bio || '',
-              followersCount: u.followersCount ?? 0,
-              followingCount: u.followingCount ?? 0,
-              isFollowing: u._id !== userId && followingIds.has(String(u._id)),
-              publicIdentityType: u.publicIdentityType || 'display_name',
-            }));
-        }
-
-        if (filter === 'all' || filter === 'content' || filter === 'video' || filter === 'videos') {
-          const { data: matchedPosts } = await admin.from('posts')
-            .select('_id,authorId,text,mediaUrl,mediaType,muxPlaybackId,location,createdAt,likesCount,commentsCount,repostsCount,audience,replyPermission,gifUrl,pollQuestion,pollOptions,rallyRefId,pageRefId,moderationStatus')
-            .ilike('text', safeLike)
-            .neq('moderationStatus', 'removed')
+            .or(`name.ilike.${safeLike},username.ilike.${safeLike},bio.ilike.${safeLike},locationName.ilike.${safeLike}`)
+            .limit(30),
+          admin
+            .from('posts')
+            .select('_id,authorId,text,mediaUrl,mediaType,muxPlaybackId,location,locationCity,locationState,contentTopics,createdAt,likesCount,commentsCount,repostsCount,audience,replyPermission,gifUrl,pollQuestion,pollOptions,rallyRefId,pageRefId,moderationStatus')
+            .or(`text.ilike.${safeLike},location.ilike.${safeLike},locationCity.ilike.${safeLike},locationState.ilike.${safeLike}`)
+            .or('moderationStatus.is.null,moderationStatus.neq.removed')
             .order('createdAt', { ascending: false })
-            .limit(25);
-          const filteredPosts = (matchedPosts ?? []).filter((p: any) => {
-            if ((p.audience === 'closeFriends' || p.audience === 'community') && p.authorId !== userId) return false;
-            const isVideo = p.mediaType === 'video' || Boolean(p.muxPlaybackId);
-            if ((filter === 'video' || filter === 'videos') && !isVideo) return false;
-            return true;
-          });
-          const authorIds = [...new Set(filteredPosts.map((p: any) => String(p.authorId)))];
-          const postIds = filteredPosts.map((p: any) => String(p._id));
-          const [authorsRes, likesRes] = await Promise.all([
-            authorIds.length ? admin.from('users').select('_id,name,username,avatarUrl,userType,followersCount,followingCount,verificationTier,verificationStatus,verificationExpiresAt').in('_id', authorIds) : Promise.resolve({ data: [] }),
-            postIds.length ? admin.from('likes').select('targetId').eq('userId', userId).eq('targetType', 'post').in('targetId', postIds) : Promise.resolve({ data: [] }),
-          ]);
-          const authorsMap = new Map<string, Record<string, any>>((authorsRes.data ?? []).map((a: any) => [String(a._id), a]));
-          const likedIds = new Set((likesRes.data ?? []).map((l: any) => String(l.targetId)));
-          contentResults = filteredPosts.flatMap((p: any) => {
-            const author = authorsMap.get(String(p.authorId));
-            if (!author) return [];
-            return [{
-              id: p._id,
-              text: p.text,
-              mediaUrl: p.mediaUrl || undefined,
-              mediaType: p.mediaType,
-              muxPlaybackId: p.muxPlaybackId,
-              location: p.location,
-              createdAt: formatRelative(p.createdAt),
-              likesCount: p.likesCount ?? 0,
-              commentsCount: p.commentsCount ?? 0,
-              repostsCount: p.repostsCount ?? 0,
-              isLiked: likedIds.has(String(p._id)),
-              isReposted: false,
-              audience: p.audience ?? 'everyone',
-              replyPermission: p.replyPermission ?? 'everyone',
-              gifUrl: p.gifUrl,
-              poll: p.pollQuestion ? { question: p.pollQuestion, options: p.pollOptions || [] } : undefined,
-              rallyRefId: p.rallyRefId,
-              pageRefId: p.pageRefId,
-              author: {
-                id: author._id,
-                name: author.name || 'Unknown',
-                username: author.username || 'unknown',
-                ...verification(author),
-                avatar: sanitizeAvatarUrl(author.avatarUrl) || sanitizeAvatarUrl(author.avatar) || '',
-                userType: author.userType || 'person',
-                followersCount: author.followersCount ?? 0,
-                followingCount: author.followingCount ?? 0,
-                isFollowing: author._id !== userId && followingIds.has(String(author._id)),
-              },
-              comments: [],
-            }];
-          });
-        }
-
-        if (filter === 'all' || filter === 'pages' || filter === 'shop') {
-          const { data: matchedPages } = await admin.from('pages')
-            .select('*')
-            .or(`name.ilike.${safeLike},username.ilike.${safeLike},category.ilike.${safeLike}`)
-            .limit(20);
-          const pageIds = (matchedPages ?? []).map((p: any) => String(p._id));
-          const pageFollowsRes = pageIds.length
-            ? await admin.from('pageFollowers').select('pageId').eq('userId', userId).in('pageId', pageIds)
-            : { data: [] };
-          const followedPages = new Set((pageFollowsRes.data ?? []).map((pf: any) => String(pf.pageId)));
-          pageResults = (matchedPages ?? [])
-            .filter((p: any) => {
-              if (filter === 'pages' && p.type === 'business') return false;
-              if (filter === 'shop' && p.type !== 'business') return false;
-              return true;
-            })
-            .map((p: any) => ({
-              id: p._id,
-              ownerId: p.ownerId,
-              name: p.name,
-              username: p.username,
-              type: p.type,
-              badge: p.badge,
-              description: p.description || '',
-              location: p.location || '',
-              avatar: p.avatar || '',
-              coverImage: p.coverImage || '',
-              category: p.category || '',
-              followersCount: p.followersCount ?? 0,
-              isFollowing: followedPages.has(String(p._id)),
-              globalDiscoveryStatus: p.globalDiscoveryStatus ?? 'global',
-              serviceAreas: p.serviceAreas ?? [],
-              isOnlineBusiness: p.isOnlineBusiness ?? false,
-            }));
-        }
-
-        if (filter === 'all' || filter === 'events') {
-          const { data: matchedEvents } = await admin.from('pageEvents')
+            .limit(40),
+          admin
+            .from('topics')
+            .select('_id,slug,displayName,description,category,icon,active')
+            .eq('active', true)
+            .or(`displayName.ilike.${safeLike},slug.ilike.${safeLike},description.ilike.${safeLike}`)
+            .limit(12),
+          admin
+            .from('groups')
+            .select('_id,name,username,description,category,avatar,coverImage,membersCount,privacy,isChatroom')
+            .or(`name.ilike.${safeLike},username.ilike.${safeLike},description.ilike.${safeLike},category.ilike.${safeLike}`)
+            .limit(15),
+          admin
+            .from('pageEvents')
             .select('*')
             .or(`title.ilike.${safeLike},description.ilike.${safeLike},location.ilike.${safeLike}`)
-            .limit(20);
-          eventResults = (matchedEvents ?? []).map((e: any) => ({
-            id: e._id,
-            pageId: e.pageId,
-            title: e.title,
-            type: e.type,
-            coverImage: e.coverImage || '',
-            date: e.date,
-            time: e.time,
-            location: e.location,
-            isOnline: Boolean(e.isOnline),
-            registrationStatus: e.registrationStatus,
-            isTicketed: Boolean(e.isTicketed),
-            ticketPrice: e.ticketPrice,
-            description: e.description || '',
-          }));
-        }
+            .limit(15),
+        ]);
 
-        if (filter === 'all' || filter === 'shop') {
-          const { data: matchedProducts } = await admin.from('products')
-            .select('*')
-            .or(`name.ilike.${safeLike},description.ilike.${safeLike},category.ilike.${safeLike}`)
-            .eq('status', 'active')
-            .limit(20);
-          productResults = (matchedProducts ?? []).map((pr: any) => ({
-            id: pr._id,
-            pageId: pr.pageId,
-            name: pr.name,
-            description: pr.description || '',
-            price: pr.price,
-            currency: pr.currency || 'NGN',
-            category: pr.category || '',
-            image: pr.image || '',
-            images: pr.images || [],
-            inStock: pr.inStock !== false,
-            stockQuantity: pr.stockQuantity,
+        const followingIds = new Set((followsRes.data ?? []).map((f: any) => String(f.followingId)));
+
+        // 1. People (ranked: exact username/name > prefix > partial > bio/location)
+        const peopleResults = (usersRes.data ?? [])
+          .filter((u: any) => !u.suspended && !String(u.username || '').includes('_merged_'))
+          .map((u: any) => {
+            const uname = String(u.username || '').toLowerCase();
+            const dname = String(u.name || '').toLowerCase();
+            let score = 0;
+            if (uname === qLower || dname === qLower) score += 100;
+            else if (uname.startsWith(qLower) || dname.startsWith(qLower)) score += 60;
+            else if (uname.includes(qLower) || dname.includes(qLower)) score += 35;
+            else score += 15;
+            score += Math.min(10, Math.log1p(u.followersCount ?? 0) * 2);
+            return {
+              score,
+              item: {
+                id: u._id,
+                name: u.name || 'Unknown',
+                username: u.username || 'unknown',
+                ...verification(u),
+                avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+                userType: u.userType || 'person',
+                location: u.locationName || '',
+                latitude: u.latitude,
+                longitude: u.longitude,
+                bio: u.bio || '',
+                followersCount: u.followersCount ?? 0,
+                followingCount: u.followingCount ?? 0,
+                isFollowing: u._id !== userId && followingIds.has(String(u._id)),
+                publicIdentityType: u.publicIdentityType || 'display_name',
+              },
+            };
+          })
+          .sort((a: any, b: any) => b.score - a.score)
+          .slice(0, 20)
+          .map((x: any) => x.item);
+
+        // 2. Posts & Videos (respecting privacy and NULL-safe moderation)
+        const filteredPosts = (postsRes.data ?? []).filter((p: any) => {
+          if (p.moderationStatus === 'removed') return false;
+          if ((p.audience === 'closeFriends' || p.audience === 'community') && p.authorId !== userId) return false;
+          return true;
+        });
+
+        const authorIds = [...new Set(filteredPosts.map((p: any) => String(p.authorId)))];
+        const postIds = filteredPosts.map((p: any) => String(p._id));
+        const [authorsRes, likesRes] = await Promise.all([
+          authorIds.length
+            ? admin
+                .from('users')
+                .select('_id,name,username,avatarUrl,userType,followersCount,followingCount,verificationTier,verificationStatus,verificationExpiresAt')
+                .in('_id', authorIds)
+            : Promise.resolve({ data: [] }),
+          postIds.length
+            ? admin.from('likes').select('targetId').eq('userId', userId).eq('targetType', 'post').in('targetId', postIds)
+            : Promise.resolve({ data: [] }),
+        ]);
+
+        const authorsMap = new Map<string, Record<string, any>>(
+          (authorsRes.data ?? []).map((a: any) => [String(a._id), a]),
+        );
+        const likedIds = new Set((likesRes.data ?? []).map((l: any) => String(l.targetId)));
+
+        const allMatchedContent = filteredPosts.flatMap((p: any) => {
+          const author = authorsMap.get(String(p.authorId));
+          if (!author) return [];
+          return [{
+            id: p._id,
+            text: p.text,
+            mediaUrl: p.mediaUrl || undefined,
+            mediaType: p.mediaType,
+            muxPlaybackId: p.muxPlaybackId,
+            location: p.location,
+            contentTopics: p.contentTopics || [],
+            createdAt: formatRelative(p.createdAt),
+            likesCount: p.likesCount ?? 0,
+            commentsCount: p.commentsCount ?? 0,
+            repostsCount: p.repostsCount ?? 0,
+            isLiked: likedIds.has(String(p._id)),
+            isReposted: false,
+            audience: p.audience ?? 'everyone',
+            replyPermission: p.replyPermission ?? 'everyone',
+            gifUrl: p.gifUrl,
+            poll: p.pollQuestion ? { question: p.pollQuestion, options: p.pollOptions || [] } : undefined,
+            rallyRefId: p.rallyRefId,
+            pageRefId: p.pageRefId,
+            author: {
+              id: author._id,
+              name: author.name || 'Unknown',
+              username: author.username || 'unknown',
+              ...verification(author),
+              avatar: sanitizeAvatarUrl(author.avatarUrl) || sanitizeAvatarUrl(author.avatar) || '',
+              userType: author.userType || 'person',
+              followersCount: author.followersCount ?? 0,
+              followingCount: author.followingCount ?? 0,
+              isFollowing: author._id !== userId && followingIds.has(String(author._id)),
+            },
+            comments: [],
+          }];
+        });
+
+        const videoResults = allMatchedContent.filter(
+          (p: any) => p.mediaType === 'video' || Boolean(p.muxPlaybackId),
+        );
+        const contentResults = allMatchedContent;
+
+        // 3. Topics
+        const topicResults = (topicsRes.data ?? []).map((t: any) => ({
+          id: t._id,
+          slug: t.slug,
+          displayName: t.displayName || t.slug,
+          description: t.description || '',
+          icon: t.icon || '#',
+          category: t.category || 'Community',
+        }));
+
+        // 4. Communities / Rooms (exclude secret rooms)
+        const communityResults = (groupsRes.data ?? [])
+          .filter((g: any) => g.privacy !== 'secret')
+          .map((g: any) => ({
+            id: g._id,
+            name: g.name,
+            username: g.username || '',
+            description: g.description || '',
+            category: g.category || 'Community',
+            avatar: g.avatar || g.coverImage || '',
+            membersCount: g.membersCount ?? 0,
+            isChatroom: Boolean(g.isChatroom),
           }));
-        }
+
+        // 5. Events
+        const eventResults = (eventsRes.data ?? []).map((e: any) => ({
+          id: e._id,
+          pageId: e.pageId,
+          title: e.title,
+          type: e.type,
+          coverImage: e.coverImage || '',
+          date: e.date,
+          time: e.time,
+          location: e.location,
+          isOnline: Boolean(e.isOnline),
+          registrationStatus: e.registrationStatus,
+          isTicketed: Boolean(e.isTicketed),
+          ticketPrice: e.ticketPrice,
+          description: e.description || '',
+        }));
+
+        // 6. Locations (derived strictly from real matched user/post/event locations)
+        const locationCounts = new Map<string, number>();
+        const addLoc = (loc: unknown) => {
+          if (typeof loc !== 'string') return;
+          const clean = loc.trim();
+          if (!clean || !clean.toLowerCase().includes(qLower)) return;
+          locationCounts.set(clean, (locationCounts.get(clean) || 0) + 1);
+        };
+        for (const u of peopleResults) addLoc(u.location);
+        for (const p of contentResults) addLoc(p.location);
+        for (const e of eventResults) addLoc(e.location);
+        const locationResults = Array.from(locationCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 8)
+          .map(([name, count]) => ({ name, count }));
 
         return Response.json({
           people: peopleResults,
           content: contentResults,
-          pages: pageResults,
+          videos: videoResults,
+          topics: topicResults,
+          communities: communityResults,
           events: eventResults,
-          products: productResults,
-          isEmpty: !peopleResults.length && !contentResults.length && !pageResults.length && !eventResults.length && !productResults.length,
+          locations: locationResults,
+          pages: [],
+          products: [],
+          isEmpty:
+            !peopleResults.length &&
+            !contentResults.length &&
+            !topicResults.length &&
+            !communityResults.length &&
+            !eventResults.length &&
+            !locationResults.length,
         });
       }
 

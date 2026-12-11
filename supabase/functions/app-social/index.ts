@@ -2692,6 +2692,24 @@ export default {
           return Response.json((data ?? []).map((e: any) => ({ ...e, id: e._id })));
         }
 
+        if (operation === 'listAllProducts' || operation === 'getCart') {
+          return Response.json([]);
+        }
+
+        if (
+          operation === 'addToCart' ||
+          operation === 'removeFromCart' ||
+          operation === 'updateCartQuantity' ||
+          operation === 'clearCart' ||
+          operation === 'createProduct' ||
+          operation === 'updateProduct' ||
+          operation === 'deleteProduct' ||
+          operation === 'createOrder' ||
+          operation === 'updateOrderStatus'
+        ) {
+          return jsonError('Shop and Marketplace have been discontinued on Lalao.', 410);
+        }
+
         if (operation === 'listAllProducts') {
           const { data } = await admin.from('products').select('*').eq('status', 'active').order('createdAt', { ascending: false }).limit(100);
           return Response.json((data ?? []).map((p: any) => ({ ...p, id: p._id })));

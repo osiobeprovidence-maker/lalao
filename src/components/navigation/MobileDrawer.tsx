@@ -42,7 +42,6 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
 
   const accountItems = [
     { id: 'wallet', label: 'Wallet', icon: Wallet },
-    { id: 'orders', label: 'Order History', icon: ShoppingBag },
     ...(!isInstalled ? [{ id: 'install-app', label: 'Install App', icon: Download }] : []),
   ] as const;
 

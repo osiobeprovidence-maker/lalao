@@ -1,6 +1,7 @@
 
 import React, { useState, useRef, useCallback } from 'react';
 import { useLalao, FeedTab } from '../../context/LalaoContext';
+import { filterFollowingPosts, filterNearbyPosts } from '../../utils/feedFilters';
 import { PostItem } from './PostItem';
 import {
   MapPin,
@@ -196,38 +197,27 @@ const FeedSkeleton: React.FC = () => {
   const hasJoinedCommunities = joinedCommunityIds.length > 0;
 
   // Filter posts according to feed tab
-  const filteredPosts = posts
-    .filter((post) => {
-      if (feedTab === 'following') {
-        const isFollowedPersonOrPage = post.author.isFollowing || post.author.id === currentUser?.id;
-        
-        if (!isFollowedPersonOrPage) return false;
-
-        if (followingSubTab !== 'All') {
-          const postTopics = post.contentTopics || [];
-          return postTopics.includes(followingSubTab);
-        }
-        
-        return true;
+  const filteredPosts = (() => {
+    if (feedTab === 'following') {
+      return filterFollowingPosts(posts, followingSubTab);
+    }
+    if (feedTab === 'nearby') {
+      if (!location.isGpsDetected || permissions.location !== 'granted') {
+        return [];
       }
-      if (feedTab === 'nearby') {
-        const maxMeters = location.radiusKm * 1000;
-        return (post.distanceMeters ?? 0) <= maxMeters;
-      }
-      if (feedTab === 'community') {
-        // Handled separately, but if we render posts here just in case:
-        return post.pageRefId !== undefined;
-      }
-      
-      // For 'for_you', the backend already filtered the posts
-      return true;
-    })
-    .sort((a, b) => {
-      if (feedTab === 'nearby' && nearbySort === 'closest') {
-        return (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0);
-      }
-      return 0; // preserve original chronological order
-    });
+      return filterNearbyPosts(
+        posts,
+        location.latitude,
+        location.longitude,
+        location.radiusKm || 25,
+        nearbySort === 'closest' ? 'closest' : 'recent',
+      );
+    }
+    if (feedTab === 'community') {
+      return posts.filter((post) => post.pageRefId !== undefined);
+    }
+    return posts;
+  })();
 
   const activeTopicTabs = (currentUser?.interests || []).map((t: string) => ({
     id: t,
@@ -570,10 +560,28 @@ const FeedSkeleton: React.FC = () => {
                 <div className="w-11 h-11 rounded-full bg-theme-surface-hover text-theme-tertiary flex items-center justify-center">
                   <Compass className="w-5 h-5" />
                 </div>
-                {feedTab === 'nearby' && (!location.isGpsDetected || permissions.location !== 'granted') ? (
+                {feedTab === 'following' ? (
                   <>
                     <h3 className="font-bold text-theme-primary text-sm leading-snug">
-                      Enable GPS to Browse Nearby
+                      No posts yet. Follow people to see their updates here.
+                    </h3>
+                    <p className="text-[11px] text-theme-tertiary leading-relaxed">
+                      Explore Lalao to discover creators and friends whose updates you want to follow.
+                    </p>
+                    <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('discover')}
+                        className="px-4 py-2 rounded-full bg-[#5E43F3] text-[12px] font-bold text-white hover:bg-[#4E34E0] cursor-pointer"
+                      >
+                        Discover People
+                      </button>
+                    </div>
+                  </>
+                ) : feedTab === 'nearby' && (!location.isGpsDetected || permissions.location !== 'granted') ? (
+                  <>
+                    <h3 className="font-bold text-theme-primary text-sm leading-snug">
+                      Enable your device location to discover posts around you.
                     </h3>
                     <p className="text-[11px] text-theme-tertiary leading-relaxed">
                       Nearby discovery requires your physical device location to find authentic updates in your immediate radius.
@@ -597,18 +605,20 @@ const FeedSkeleton: React.FC = () => {
                 ) : (
                   <>
                     <h3 className="font-bold text-theme-primary text-sm leading-snug">
-                      No posts found within {location.radiusKm} km of {location.name}
+                      No posts found within your selected radius. Try expanding your discovery radius.
                     </h3>
                     <p className="text-[11px] text-theme-tertiary leading-relaxed">
-                      Try expanding your discovery radius to 10 km or 25 km, or share the first update from this neighborhood.
+                      Currently searching within {location.radiusKm || 25} km{location.name ? ` of ${location.name}` : ''}.
                     </p>
                     <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        onClick={() => updateRadius(Math.min(50, (location.radiusKm || 5) * 2))}
-                        className="px-3.5 py-2 rounded-full border border-theme-divider-strong text-[11px] font-semibold text-theme-secondary hover:bg-theme-surface-hover cursor-pointer"
-                      >
-                        Expand Radius ({Math.min(50, (location.radiusKm || 5) * 2)} km)
-                      </button>
+                      {(location.radiusKm || 25) < 50 && (
+                        <button
+                          onClick={() => updateRadius(Math.min(50, (location.radiusKm || 10) * 2))}
+                          className="px-3.5 py-2 rounded-full border border-theme-divider-strong text-[11px] font-semibold text-theme-secondary hover:bg-theme-surface-hover cursor-pointer"
+                        >
+                          Expand Radius ({Math.min(50, (location.radiusKm || 10) * 2)} km)
+                        </button>
+                      )}
                       <button
                         onClick={() => {
                           setCreateFlowType(null);
