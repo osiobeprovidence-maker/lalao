@@ -1,5 +1,6 @@
 import { withLalaoAuth } from '../_shared/withLalaoAuth.ts';
 import { ADMIN_WALLET_OPERATIONS, handleAdminWalletOperation } from '../_shared/adminWalletHandlers.ts';
+import { loadCustomerServiceSettings } from '../_shared/customerServiceSettings.ts';
 import { JOINTHEQ_HEARTBEAT_OPERATIONS, handleJointheQHeartbeatOperation } from '../_shared/jointheqHeartbeatHandlers.ts';
 import { WALLET_RECOVERY_OPERATIONS, handleWalletRecoveryOperation } from '../_shared/walletRecoveryHandlers.ts';
 
@@ -125,7 +126,7 @@ export default {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return jsonError('Invalid request.', 400);
     const input = body as { operation?: unknown; payload?: unknown };
     const supportedOperations = [
-      'getWallet', 'getTransactions', 'initializeFunding', 'verifyFunding',
+      'getWallet', 'getTransactions', 'getCustomerServiceSettings', 'initializeFunding', 'verifyFunding',
       'createWalletPin', 'changeWalletPin', 'verifyWalletPin',
       'requestPinResetOtp', 'resetPinWithOtp',
       'transferCredits', 'marketPurchase',
@@ -171,6 +172,12 @@ export default {
         currentUser: user,
       });
       if (walletRecoveryResult) return walletRecoveryResult;
+
+      /* ---------------- getCustomerServiceSettings ---------------- */
+      if (input.operation === 'getCustomerServiceSettings') {
+        const settings = await loadCustomerServiceSettings(admin);
+        return Response.json(settings);
+      }
 
       /* -------------------------- getWallet -------------------------- */
       if (input.operation === 'getWallet') {
