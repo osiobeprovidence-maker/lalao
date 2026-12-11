@@ -1,7 +1,31 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import {defineConfig, loadEnv, type Plugin} from 'vite';
+
+const BUILD_VERSION =
+  (process.env.CF_PAGES_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 12) ||
+  `build-${Date.now().toString(36)}`;
+
+const appVersionAndSwStampPlugin = (version: string): Plugin => ({
+  name: 'lalao-app-version-and-sw-stamp',
+  apply: 'build',
+  generateBundle() {
+    this.emitFile({
+      type: 'asset',
+      fileName: 'version.json',
+      source: JSON.stringify({ version, builtAt: new Date().toISOString() }, null, 2),
+    });
+  },
+  closeBundle() {
+    const swDistPath = path.resolve(__dirname, 'dist', 'sw.js');
+    if (fs.existsSync(swDistPath)) {
+      const content = fs.readFileSync(swDistPath, 'utf8');
+      fs.writeFileSync(swDistPath, content.replaceAll('__BUILD_VERSION__', version), 'utf8');
+    }
+  },
+});
 
 /**
  * Emits /firebase-messaging-sw.js from the build environment so that each
@@ -97,7 +121,10 @@ console.info("[fcm-sw] Firebase not configured for this deployment; push disable
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), firebaseMessagingSwPlugin()],
+    define: {
+      __APP_VERSION__: JSON.stringify(BUILD_VERSION),
+    },
+    plugins: [react(), tailwindcss(), firebaseMessagingSwPlugin(), appVersionAndSwStampPlugin(BUILD_VERSION)],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
