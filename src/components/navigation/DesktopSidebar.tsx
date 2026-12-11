@@ -152,11 +152,6 @@ export const DesktopSidebar: React.FC = () => {
     },
   ];
 
-  const myPagesNav = [
-    { id: 'my-pages', label: 'My Pages', icon: Building2 },
-    { id: 'create-page', label: 'Create Page', icon: Plus },
-  ] as const;
-
   // Items that live only in the hamburger menu
   const discoverNav = [
     { id: 'following', label: 'Following', icon: Users },
@@ -382,33 +377,6 @@ export const DesktopSidebar: React.FC = () => {
             </button>
           </div>
         )}
-
-        {/* ── MY PAGES ── */}
-        <div className="space-y-1">
-          <div className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-theme-tertiary">
-            My Pages
-          </div>
-          {myPagesNav.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setActiveTab(id);
-                const mainEl = document.querySelector('main');
-                if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'instant' });
-              }}
-              className={`flex w-full items-center gap-3 rounded-full px-3 py-2 text-left transition cursor-pointer ${
-                activeTab === id
-                  ? 'bg-[#5E43F3]/10 text-[#5E43F3]'
-                  : 'text-theme-secondary hover:bg-theme-base hover:text-theme-primary'
-              }`}
-            >
-              <Icon className="h-4 w-4 stroke-[1.8]" />
-              <span className="text-[14px] font-medium">{label}</span>
-            </button>
-          ))}
-        </div>
-
 
         {/* ── USER FOOTER ── */}
         <div className="mt-auto pt-4 border-t border-black/[0.06] dark:border-white/[0.06]">

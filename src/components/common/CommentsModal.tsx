@@ -1,6 +1,9 @@
 // @ts-nocheck
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Send, Heart, CornerDownRight, Pin, CheckCircle, Search, Smile, Image as ImageIcon, Play, Pause, Volume2, VolumeX, Mic, Square, MoreHorizontal, Trash2 } from 'lucide-react';
+import { X, Send, Heart, CornerDownRight, Pin, CheckCircle, Search, Smile, Image as ImageIcon, Play, Pause, Volume2, VolumeX, Mic, Square, MoreHorizontal, Trash2, ArrowBigUp, ArrowBigDown, MessageCircle, Share2 } from 'lucide-react';
+import { splitTopicPostText } from '../../utils/postPreview';
+import { extractSearchableKeywords } from '../../utils/keywordExtractor';
+import { formatTopicDisplayName } from '../feed/TopicDiscussionsModal';
 import { CommentComposer } from './CommentComposer';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from './Avatar';
@@ -21,6 +24,7 @@ export const CommentThread = ({
   onLike,
   onDelete,
   setActiveUserProfile,
+  onSearchKeyword,
   currentUser,
 }: {
   comment: any;
@@ -31,6 +35,7 @@ export const CommentThread = ({
   onLike: (postId: string, commentId: string) => void;
   onDelete: (commentId: string) => void;
   setActiveUserProfile: (u: any) => void;
+  onSearchKeyword?: (keyword: string) => void;
   currentUser: any;
 }) => {
   const isAuthor = comment.author.id === currentUser.id;
@@ -76,14 +81,42 @@ export const CommentThread = ({
             <span className="text-[10px] text-theme-tertiary">{comment.createdAt}</span>
           </div>
           {comment.text && <p className="mt-1 whitespace-pre-line text-[11px] leading-relaxed text-theme-primary">{comment.text}</p>}
+          {comment.text && (() => {
+            const kwList = extractSearchableKeywords(comment.text, 2);
+            if (kwList.length === 0) return null;
+            return (
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {kwList.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('lalao_pending_search_query', kw);
+                      } catch {
+                        // ignore
+                      }
+                      window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: kw } }));
+                      onSearchKeyword?.(kw);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-theme-base border border-theme-divider/60 px-2 py-0.5 text-[10px] font-medium text-theme-secondary hover:border-[#5E43F3]/40 hover:text-[#5E43F3] transition cursor-pointer"
+                    title={`Search "${kw}"`}
+                  >
+                    <Search className="w-2.5 h-2.5 text-[#5E43F3] shrink-0" />
+                    <span className="truncate max-w-[150px]">{kw}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
           {renderMedia()}
 
           <div className="mt-2 flex items-center gap-3">
             {!comment.isDeleted && (
               <>
                 <button onClick={() => onReply(comment.id, comment.author.username)} className="text-[10px] font-semibold text-theme-tertiary hover:text-theme-secondary">Reply</button>
-                <button onClick={() => onLike(postId, comment.id)} className="inline-flex items-center gap-1 text-[10px] font-medium text-theme-tertiary hover:text-rose-500">
-                  <Heart className={`h-3 w-3 ${comment.isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+                <button onClick={() => onLike(postId, comment.id)} className={`inline-flex items-center gap-1 text-[10px] font-medium transition-colors ${comment.isLiked ? 'text-blue-600 font-semibold' : 'text-theme-tertiary hover:text-blue-600'}`}>
+                  <Heart className={`h-3 w-3 ${comment.isLiked ? 'fill-blue-600 text-blue-600' : ''}`} />
                   {comment.likesCount > 0 ? comment.likesCount : 'Like'}
                 </button>
               </>
@@ -127,6 +160,7 @@ export const CommentThread = ({
                 onLike={onLike}
                 onDelete={onDelete}
                 setActiveUserProfile={setActiveUserProfile}
+                onSearchKeyword={onSearchKeyword}
                 currentUser={currentUser}
               />
             ))}
@@ -145,6 +179,9 @@ export const CommentsModal: React.FC = () => {
     addComment,
     deleteComment,
     toggleLikeComment,
+    toggleLikePost,
+    triggerShareToast,
+    setActiveTab,
     currentUser,
     setActiveUserProfile,
     generateUploadUrl
@@ -171,9 +208,17 @@ export const CommentsModal: React.FC = () => {
   useEffect(() => {
     if (activeCommentsPostId) {
       commentsListRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-      window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }, [activeCommentsPostId]);
+
+  useEffect(() => {
+    if (!activeCommentsPostId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveCommentsPostId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeCommentsPostId, setActiveCommentsPostId]);
 
   if (!activeCommentsPostId || !post) return null;
 
@@ -227,28 +272,148 @@ export const CommentsModal: React.FC = () => {
           <div className={`flex min-h-0 flex-1 flex-col bg-theme-surface ${mediaContent ? 'md:max-w-[460px]' : 'w-full'}`}>
             <div className="flex items-center justify-between border-b border-theme-divider-light bg-theme-surface px-4 py-3 shrink-0">
               <div className="flex items-center gap-2">
-                <button onClick={() => setActiveCommentsPostId(null)} className="flex h-8 w-8 items-center justify-center rounded-full text-theme-secondary hover:bg-theme-surface-hover">
+                <button
+                  onClick={() => setActiveCommentsPostId(null)}
+                  aria-label="Close post detail"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-theme-secondary hover:bg-theme-surface-hover"
+                >
                   <X className="h-4 w-4 stroke-[2.2]" />
                 </button>
                 <div>
-                  <h3 className="text-base font-bold text-theme-primary">{post.mediaUrl ? 'Comments' : 'Conversation'}</h3>
+                  <h3 className="text-base font-bold text-theme-primary">Post</h3>
                   <p className="text-[11px] font-medium text-theme-tertiary">{post.commentsCount} {post.commentsCount === 1 ? 'reply' : 'replies'}</p>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-start gap-2.5 border-b border-theme-divider-light bg-theme-base/80 px-4 py-2.5 shrink-0">
-              <Avatar src={post.author.avatar} alt={getPublicIdentityLabel(post.author)} size="xs" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <UserIdentity user={post.author} className="text-xs font-semibold text-theme-primary" badgeSize="xs" />
-                  <span className="text-[10px] text-theme-tertiary">· {post.createdAt}</span>
+            <div ref={commentsListRef} className="flex-1 overflow-y-auto bg-theme-surface px-4 py-4 space-y-4 min-h-0">
+              {/* Full Untruncated Post Detail */}
+              <div className="rounded-2xl border border-theme-divider-light bg-theme-base/60 p-4 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <Avatar src={post.author.avatar} alt={getPublicIdentityLabel(post.author)} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <UserIdentity user={post.author} className="text-sm font-bold text-theme-primary" badgeSize="xs" />
+                      <span className="text-xs text-theme-tertiary">· {post.createdAt}</span>
+                    </div>
+                  </div>
                 </div>
-                <p className="mt-0.5 line-clamp-2 text-xs text-theme-secondary leading-normal">{post.text}</p>
-              </div>
-            </div>
 
-            <div ref={commentsListRef} className="flex-1 overflow-y-auto bg-theme-surface px-4 py-3 space-y-4 min-h-0">
+                {Array.isArray(post.contentTopics) && post.contentTopics.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {post.contentTopics.map((slug) => (
+                      <span
+                        key={slug}
+                        className="inline-flex items-center rounded-full bg-[#5E43F3]/10 px-2.5 py-0.5 text-xs font-bold text-[#5E43F3]"
+                      >
+                        #{formatTopicDisplayName(String(slug))}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {post.text && (() => {
+                  const isTopic = Array.isArray(post.contentTopics) && post.contentTopics.length > 0;
+                  const { title, body } = isTopic ? splitTopicPostText(post.text) : { title: null, body: post.text };
+                  return (
+                    <div className="space-y-2">
+                      {title && (
+                        <h2 className="text-lg font-bold text-theme-primary leading-snug break-words">
+                          {title}
+                        </h2>
+                      )}
+                      {body && (
+                        <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                          {body}
+                        </p>
+                      )}
+                      {(() => {
+                        const kwList = extractSearchableKeywords(post.text, 3);
+                        if (kwList.length === 0) return null;
+                        return (
+                          <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                            {kwList.map((kw) => (
+                              <button
+                                key={kw}
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    sessionStorage.setItem('lalao_pending_search_query', kw);
+                                  } catch {
+                                    // ignore
+                                  }
+                                  window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: kw } }));
+                                  setActiveCommentsPostId(null);
+                                  setActiveTab('discover');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-theme-surface border border-theme-divider px-2.5 py-0.5 text-[11px] font-medium text-theme-secondary hover:border-[#5E43F3]/40 hover:text-[#5E43F3] transition cursor-pointer"
+                                title={`Search "${kw}"`}
+                              >
+                                <Search className="w-2.5 h-2.5 text-[#5E43F3] shrink-0" />
+                                <span className="truncate max-w-[180px]">{kw}</span>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  );
+                })()}
+
+                {post.gifUrl && (
+                  <div className="overflow-hidden rounded-xl border border-theme-divider">
+                    <img src={post.gifUrl} alt="GIF attachment" className="w-full max-h-[320px] object-contain bg-theme-surface-hover" />
+                  </div>
+                )}
+
+                {/* Universal Upvote / Downvote & Actions */}
+                <div className="flex items-center justify-between pt-2 border-t border-theme-divider-light text-xs text-theme-tertiary">
+                  <div className="flex items-center gap-3">
+                    <div className="inline-flex items-center rounded-full border border-theme-divider bg-theme-surface px-1 py-0.5">
+                      <button
+                        type="button"
+                        aria-label="Upvote post"
+                        onClick={() => toggleLikePost(post.id)}
+                        className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                          post.isLiked
+                            ? 'text-blue-600 bg-blue-600/12'
+                            : 'text-theme-tertiary hover:text-blue-600'
+                        }`}
+                      >
+                        <ArrowBigUp className={`w-4 h-4 ${post.isLiked ? 'fill-blue-600' : ''}`} />
+                      </button>
+                      <span className={`px-1.5 text-xs font-bold tabular-nums ${post.isLiked ? 'text-blue-600' : 'text-theme-secondary'}`}>
+                        {post.likesCount}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Downvote post"
+                        onClick={() => { if (post.isLiked) toggleLikePost(post.id); }}
+                        className="flex items-center justify-center p-1 rounded-full text-theme-tertiary hover:text-amber-600 transition-colors cursor-pointer"
+                      >
+                        <ArrowBigDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <MessageCircle className="w-4 h-4" />
+                      {post.commentsCount}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Share post"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`${window.location.origin}/app?post=${post.id}`).catch(() => {});
+                      triggerShareToast('Post link copied!');
+                    }}
+                    className="p-1.5 rounded-full hover:bg-theme-surface-hover hover:text-theme-primary transition cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Comments & Threaded Replies */}
               {!comments ? (
                 <div className="flex items-center justify-center py-8"><span className="text-sm text-theme-tertiary">Loading replies...</span></div>
               ) : comments.length > 0 ? (
@@ -263,6 +428,10 @@ export const CommentsModal: React.FC = () => {
                       onLike={toggleLikeComment}
                       onDelete={deleteComment}
                       setActiveUserProfile={setActiveUserProfile}
+                      onSearchKeyword={() => {
+                        setActiveCommentsPostId(null);
+                        setActiveTab('discover');
+                      }}
                       currentUser={currentUser}
                     />
                   ))}

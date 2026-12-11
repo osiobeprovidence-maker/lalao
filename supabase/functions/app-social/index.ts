@@ -1416,9 +1416,54 @@ export default {
         }
 
         if (operation === 'addCustomTopic') {
-          const displayName = typeof args.displayName === 'string' ? args.displayName.trim() : '';
-          if (!displayName) return jsonError('Topic name is required.', 400);
-          const slug = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const rawName = typeof args.displayName === 'string' ? args.displayName.trim().replace(/\s+/g, ' ') : '';
+          if (!rawName || rawName.length < 2) return jsonError('Topic name must be at least 2 characters.', 400);
+          if (rawName.length > 50) return jsonError('Topic name must be 50 characters or fewer.', 400);
+          const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          if (!slug) return jsonError('Topic name must contain letters or numbers.', 400);
+
+          const normalizedDisplayName = rawName
+            .split(' ')
+            .map((w) => (w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+            .join(' ');
+
+          // Reuse existing topic if one already exists with this canonical slug
+          const { data: existingTopic } = await admin
+            .from('topics')
+            .select('*')
+            .eq('slug', slug)
+            .maybeSingle();
+
+          let topicRecord = existingTopic;
+          let created = false;
+
+          if (!topicRecord) {
+            const newTopic = {
+              _id: `topic_${crypto.randomUUID().replaceAll('-', '')}`,
+              _creationTime: now,
+              slug,
+              displayName: normalizedDisplayName,
+              description: `Community discussions about ${normalizedDisplayName}`,
+              category: 'Community',
+              displayOrder: 1000,
+              defaultEnabled: false,
+              userSelectable: true,
+              homeEnabled: true,
+              icon: '#',
+              isSensitive: false,
+              requiresExplicitOptIn: false,
+              requiresCreatorConfirmation: false,
+              allowAutoSuggestion: true,
+              allowPublicAnalytics: true,
+              active: true,
+              createdAt: now,
+              updatedAt: now,
+            };
+            const { data: inserted } = await admin.from('topics').insert(newTopic).select('*').maybeSingle();
+            topicRecord = inserted || newTopic;
+            created = true;
+          }
+
           await admin.from('userTopicPreferences').delete().eq('userId', currentUser._id).eq('topicSlug', slug);
           await admin.from('userTopicPreferences').insert({
             _id: `utp_${crypto.randomUUID().replaceAll('-', '')}`,
@@ -1428,7 +1473,13 @@ export default {
             preference: 'interested',
             updatedAt: now,
           });
-          return Response.json({ slug, displayName });
+
+          return Response.json({
+            slug,
+            displayName: topicRecord.displayName || normalizedDisplayName,
+            created,
+            topic: { ...topicRecord, id: topicRecord._id },
+          });
         }
 
         if (operation === 'listActiveRallies') {
@@ -2514,6 +2565,15 @@ export default {
           const locationId = typeof args.locationId === 'string' ? args.locationId : '';
           if (locationId) await admin.from('pageLocations').delete().eq('_id', locationId);
           return Response.json({ removed: true });
+        }
+
+        if (
+          operation === 'createPage' ||
+          operation === 'updatePage' ||
+          operation === 'deletePage' ||
+          operation === 'toggleFollowPage'
+        ) {
+          return jsonError('Pages have been discontinued on Lalao.', 410);
         }
 
         if (operation === 'createPage') {

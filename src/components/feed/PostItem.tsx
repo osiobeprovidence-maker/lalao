@@ -19,6 +19,9 @@ import {
   Music,
   Disc,
   TrendingUp,
+  ArrowBigUp,
+  ArrowBigDown,
+  MessageSquareText,
 } from 'lucide-react';
 import { Post, Rally, User } from '../../types';
 import { Avatar } from '../common/Avatar';
@@ -35,6 +38,8 @@ import { VideoPlayer } from './VideoPlayer';
 import { CommentThread } from '../common/CommentsModal';
 import { CommentComposer } from '../common/CommentComposer';
 import { ReportModal } from './ReportModal';
+import { TopicDiscussionsModal, formatTopicDisplayName } from './TopicDiscussionsModal';
+import { buildPostPreview, splitTopicPostText } from '../../utils/postPreview';
 
 import { ExternalEvent } from '../../services/events/types';
 import { ExternalEventDetailModal } from '../events/ExternalEventDetailModal';
@@ -82,6 +87,57 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
   const [showReportModal, setShowReportModal] = useState(false);
   const [showInlineComments, setShowInlineComments] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
+  const [activeTopicSlug, setActiveTopicSlug] = useState<string | null>(null);
+
+  // Universal Reddit-style Upvote/Downvote state for ALL posts
+  // Existing Likes are preserved as upvotes (+1) via post.isLiked / toggleLikePost.
+  const isTopicPost = Boolean(post?.contentTopics && post.contentTopics.length > 0);
+  const primaryTopicSlug = isTopicPost ? String(post!.contentTopics![0]) : null;
+  const downvoteStorageKey = currentUser?.id ? `lalao_post_downvotes_${currentUser.id}` : 'lalao_post_downvotes_guest';
+
+  const [isDownvoted, setIsDownvoted] = useState<boolean>(() => {
+    if (!post?.id) return false;
+    try {
+      const raw = localStorage.getItem(downvoteStorageKey);
+      if (!raw) return false;
+      const map = JSON.parse(raw) as Record<string, boolean>;
+      return Boolean(map[post.id]);
+    } catch {
+      return false;
+    }
+  });
+
+  const persistDownvote = (postId: string, nextDownvoted: boolean) => {
+    setIsDownvoted(nextDownvoted);
+    try {
+      const raw = localStorage.getItem(downvoteStorageKey);
+      const map = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+      if (nextDownvoted) map[postId] = true;
+      else delete map[postId];
+      localStorage.setItem(downvoteStorageKey, JSON.stringify(map));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleUniversalVote = (direction: 1 | -1) => {
+    const targetId = associatedPost?.id;
+    if (!targetId) {
+      if (direction === 1) handleLike();
+      return;
+    }
+    if (direction === 1) {
+      if (isDownvoted) persistDownvote(targetId, false);
+      handleLike();
+    } else {
+      if (isDownvoted) {
+        persistDownvote(targetId, false);
+      } else {
+        if (isLiked) handleLike();
+        persistDownvote(targetId, true);
+      }
+    }
+  };
 
   // Local state for standalone rally likes
   const [standaloneLiked, setStandaloneLiked] = useState(false);
@@ -203,9 +259,19 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
 
   const isTextOnly = associatedPost && !associatedPost.mediaUrl && !linkedRally;
 
+  const handleOpenPostDetail = () => {
+    if (associatedPost) {
+      setActiveCommentsPostId(associatedPost.id);
+    } else if (linkedRally) {
+      triggerShareToast('Opening Rally thread...');
+    } else if (externalEvent) {
+      triggerShareToast('Opening Event thread...');
+    }
+  };
+
   const handleComment = () => {
     if (associatedPost) {
-      setShowInlineComments((prev) => !prev);
+      setActiveCommentsPostId(associatedPost.id);
     } else if (linkedRally) {
       triggerShareToast('Opening Rally thread...');
     } else if (externalEvent) {
@@ -485,11 +551,86 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
             </div>
           </div>
 
-          {/* Normal Post Text if post exists */}
-          {post && post.text && (
-            <p className="mt-2 text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
-              {post.text}
-            </p>
+          {/* Reddit-style Topic Post Header & Title/Body */}
+          {isTopicPost && primaryTopicSlug ? (
+            <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveTopicSlug(primaryTopicSlug);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#5E43F3]/10 px-2.5 py-1 text-xs font-bold text-[#5E43F3] hover:bg-[#5E43F3]/20 transition cursor-pointer"
+                >
+                  {React.createElement(getTopicIcon(primaryTopicSlug), { className: 'w-3.5 h-3.5 shrink-0' })}
+                  <span>{formatTopicDisplayName(primaryTopicSlug)}</span>
+                </button>
+              </div>
+
+              {post && post.text && (() => {
+                const { title: discussionTitle, body: discussionBody } = splitTopicPostText(post.text);
+                const preview = buildPostPreview(discussionBody);
+                return (
+                  <div className="space-y-1.5">
+                    {discussionTitle && (
+                      <h3
+                        onClick={handleOpenPostDetail}
+                        className="text-[17px] font-bold text-theme-primary leading-snug break-words hover:text-[#5E43F3] transition cursor-pointer"
+                      >
+                        {discussionTitle}
+                      </h3>
+                    )}
+                    {preview.previewText && (
+                      <div onClick={handleOpenPostDetail} className="cursor-pointer">
+                        <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                          {preview.previewText}
+                        </p>
+                        {preview.isTruncated && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenPostDetail();
+                            }}
+                            className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#5E43F3] hover:underline cursor-pointer"
+                          >
+                            Read more · {preview.totalWords} words
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            /* Normal Post Text if post exists (40-word feed preview) */
+            post && post.text && (() => {
+              const preview = buildPostPreview(post.text);
+              return (
+                <div
+                  onClick={preview.isTruncated ? handleOpenPostDetail : undefined}
+                  className={preview.isTruncated ? 'mt-2 cursor-pointer' : 'mt-2'}
+                >
+                  <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                    {preview.previewText}
+                  </p>
+                  {preview.isTruncated && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenPostDetail();
+                      }}
+                      className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#5E43F3] hover:underline cursor-pointer"
+                    >
+                      Read more · {preview.totalWords} words
+                    </button>
+                  )}
+                </div>
+              );
+            })()
           )}
 
           {/* Destination Badge if not general everyone */}
@@ -726,23 +867,54 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
 
           {/* Unified Action Row */}
           <div className="mt-3.5 flex items-center justify-between text-theme-tertiary text-xs">
-            {/* Left Social Interactions */}
+            {/* Left Social Interactions — Universal Upvote / Downvote for ALL posts */}
             <div className="flex items-center gap-1 sm:gap-2">
-              {/* Like */}
-              <button
-                id={`btn-like-${itemId}`}
-                onClick={handleLike}
-                className={`flex items-center gap-1.5 py-1 px-2 rounded-lg transition-colors cursor-pointer group ${
-                  isLiked ? 'text-rose-600 font-semibold' : 'hover:text-rose-600'
-                }`}
-              >
-                <Heart
-                  className={`w-4 h-4 transition-transform group-active:scale-125 ${
-                    isLiked ? 'fill-rose-600 stroke-rose-600' : 'stroke-[1.8]'
+              {(() => {
+                const activeVote: -1 | 0 | 1 = isLiked ? 1 : isDownvoted ? -1 : 0;
+                const netVoteCount = likesCount - (isDownvoted ? 1 : 0);
+                return (
+              <div className="inline-flex items-center rounded-full border border-theme-divider bg-theme-base/80 px-1 py-0.5">
+                <button
+                  id={`btn-like-${itemId}`}
+                  type="button"
+                  aria-label="Upvote post"
+                  aria-pressed={activeVote === 1}
+                  onClick={() => handleUniversalVote(1)}
+                  className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                    activeVote === 1
+                      ? 'text-blue-600 bg-blue-600/12'
+                      : 'text-theme-tertiary hover:text-blue-600 hover:bg-blue-600/5'
                   }`}
-                />
-                <span>{likesCount}</span>
-              </button>
+                >
+                  <ArrowBigUp className={`w-4 h-4 ${activeVote === 1 ? 'fill-blue-600' : ''}`} />
+                </button>
+                <span
+                  className={`px-1.5 text-xs font-bold tabular-nums ${
+                    activeVote === 1
+                      ? 'text-blue-600'
+                      : activeVote === -1
+                        ? 'text-amber-600'
+                        : 'text-theme-secondary'
+                  }`}
+                >
+                  {netVoteCount}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Downvote post"
+                  aria-pressed={activeVote === -1}
+                  onClick={() => handleUniversalVote(-1)}
+                  className={`flex items-center justify-center p-1 rounded-full transition-colors cursor-pointer ${
+                    activeVote === -1
+                      ? 'text-amber-600 bg-amber-600/12'
+                      : 'text-theme-tertiary hover:text-amber-600 hover:bg-amber-600/5'
+                  }`}
+                >
+                  <ArrowBigDown className={`w-4 h-4 ${activeVote === -1 ? 'fill-amber-600' : ''}`} />
+                </button>
+              </div>
+                );
+              })()}
 
               {/* Comment */}
               <button
@@ -880,6 +1052,12 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
         <ExternalEventDetailModal 
           eventId={externalEvent.id}
           onClose={() => setShowEventModal(false)}
+        />
+      )}
+      {activeTopicSlug && (
+        <TopicDiscussionsModal
+          topicSlug={activeTopicSlug}
+          onClose={() => setActiveTopicSlug(null)}
         />
       )}
     </article>

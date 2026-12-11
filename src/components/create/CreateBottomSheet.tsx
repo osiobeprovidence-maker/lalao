@@ -454,9 +454,5 @@ export const CreateBottomSheet: React.FC = () => {
     return <RallyComposerModal embedded={isDesktop} />;
   }
 
-  if (createFlowType === 'page') {
-    return <CreatePageView embedded={isDesktop} />;
-  }
-
   return renderCreateOptions();
 };
