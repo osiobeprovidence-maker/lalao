@@ -137,7 +137,7 @@ class AuthSessionService {
 
   Future<void> signOut({String? fcmToken}) async {
     if (fcmToken != null && fcmToken.isNotEmpty) {
-      await _backend.invokeFunction('app-social', 'deactivateWebPushSubscription', {
+      await _backend.invokeFunction('app-social', 'unregisterFcmToken', {
         'token': fcmToken,
       });
     }

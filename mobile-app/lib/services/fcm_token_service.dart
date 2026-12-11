@@ -123,7 +123,7 @@ class FcmTokenService {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_kRegisteredTokenKey);
     if (saved != null && saved.isNotEmpty) {
-      await _backend.invokeFunction('app-social', 'deactivateWebPushSubscription', {
+      await _backend.invokeFunction('app-social', 'unregisterFcmToken', {
         'token': saved,
       });
       await prefs.remove(_kRegisteredTokenKey);

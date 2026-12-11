@@ -62,6 +62,6 @@ void main() {
     expect(switched!.provider, LalaoAuthProvider.playsole);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('lalao_registered_fcm_token'), isNull);
-    expect(backend.calls, contains('app-social:deactivateWebPushSubscription'));
+    expect(backend.calls, contains('app-social:unregisterFcmToken'));
   });
 }
