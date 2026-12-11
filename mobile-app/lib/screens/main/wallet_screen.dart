@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../services/lalao_repository.dart';
+import '../../services/bachs_payment_service.dart';
 import '../../theme/app_theme.dart';
 
 class WalletScreen extends StatefulWidget {
@@ -98,6 +99,51 @@ class _WalletScreenState extends State<WalletScreen> {
                                 fontSize: 26,
                                 fontWeight: FontWeight.w900,
                               ),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              onPressed: () async {
+                                final ctrl = TextEditingController();
+                                final amount = await showDialog<int>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Fund Wallet (BACHS)'),
+                                    content: TextField(
+                                      controller: ctrl,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        hintText: 'Amount in NGN (₦100 – ₦500,000)',
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                                      ElevatedButton(
+                                        onPressed: () => Navigator.pop(ctx, int.tryParse(ctrl.text.trim())),
+                                        child: const Text('Continue'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (amount == null || !mounted) return;
+                                final err = BachsPaymentService.validateAmountNgn(amount);
+                                if (err != null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                                  return;
+                                }
+                                final init = await BachsPaymentService().initializeFunding(amount);
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      init != null
+                                          ? 'Funding initialized (Ref: ${init.reference})'
+                                          : 'Could not initialize BACHS funding. Please sign in.',
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(LucideIcons.plus_circle, size: 16),
+                              label: const Text('Fund Wallet'),
                             ),
                           ],
                         ),

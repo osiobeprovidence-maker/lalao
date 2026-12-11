@@ -1,111 +1,65 @@
 import 'package:flutter/material.dart';
-import '../../data/mock_repository.dart';
-import 'post_detail_screen.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
+import '../../services/lalao_repository.dart';
+import 'feed_screen.dart';
 
-class SavedPostsScreen extends StatelessWidget {
-  const SavedPostsScreen({super.key});
+class SavedPostsScreen extends StatefulWidget {
+  final LalaoRepository? repository;
+  const SavedPostsScreen({super.key, this.repository});
+
+  @override
+  State<SavedPostsScreen> createState() => _SavedPostsScreenState();
+}
+
+class _SavedPostsScreenState extends State<SavedPostsScreen> {
+  late final LalaoRepository _repo;
+  bool _loading = true;
+  List<LivePost> _posts = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = widget.repository ?? LalaoRepository();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final rows = await _repo.fetchFeed(feedTab: 'saved');
+    if (!mounted) return;
+    setState(() {
+      _posts = rows;
+      _loading = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final repo = MockRepository();
-    return AnimatedBuilder(
-      animation: repo,
-      builder: (context, _) {
-        final saved = repo.posts.where((p) => p.isBookmarked).toList();
-        return Scaffold(
-          appBar: AppBar(title: const Text('Saved Posts', style: TextStyle(fontWeight: FontWeight.w800))),
-          body: saved.isEmpty
+    return Scaffold(
+      appBar: AppBar(title: const Text('Saved Posts', style: TextStyle(fontWeight: FontWeight.w800))),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _posts.isEmpty
               ? const Center(child: Text('No saved posts yet.'))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: saved.length,
-                  itemBuilder: (context, idx) {
-                    final p = saved[idx];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        leading: CircleAvatar(backgroundImage: NetworkImage(p.author.avatarUrl)),
-                        title: Text(p.author.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(p.content, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PostDetailScreen(post: p))),
-                      ),
-                    );
-                  },
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView.separated(
+                    itemCount: _posts.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final p = _posts[i];
+                      return ListTile(
+                        leading: const Icon(LucideIcons.bookmark),
+                        title: Text(p.author.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text(p.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => LivePostDetailScreen(post: p, repository: _repo)),
+                        ),
+                      );
+                    },
+                  ),
                 ),
-        );
-      },
-    );
-  }
-}
-
-class LikedPostsScreen extends StatelessWidget {
-  const LikedPostsScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final repo = MockRepository();
-    return AnimatedBuilder(
-      animation: repo,
-      builder: (context, _) {
-        final liked = repo.posts.where((p) => p.isLiked).toList();
-        return Scaffold(
-          appBar: AppBar(title: const Text('Liked Posts', style: TextStyle(fontWeight: FontWeight.w800))),
-          body: liked.isEmpty
-              ? const Center(child: Text('No liked posts yet.'))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: liked.length,
-                  itemBuilder: (context, idx) {
-                    final p = liked[idx];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        leading: CircleAvatar(backgroundImage: NetworkImage(p.author.avatarUrl)),
-                        title: Text(p.author.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(p.content, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PostDetailScreen(post: p))),
-                      ),
-                    );
-                  },
-                ),
-        );
-      },
-    );
-  }
-}
-
-class FollowingScreen extends StatelessWidget {
-  const FollowingScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final repo = MockRepository();
-    return AnimatedBuilder(
-      animation: repo,
-      builder: (context, _) {
-        final following = repo.nearbyUsers.where((u) => u.isFollowing).toList();
-        return Scaffold(
-          appBar: AppBar(title: const Text('Following', style: TextStyle(fontWeight: FontWeight.w800))),
-          body: following.isEmpty
-              ? const Center(child: Text('You are not following anyone yet.'))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: following.length,
-                  itemBuilder: (context, idx) {
-                    final u = following[idx];
-                    return ListTile(
-                      leading: CircleAvatar(backgroundImage: NetworkImage(u.avatarUrl)),
-                      title: Text(u.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('@${u.username}'),
-                      trailing: OutlinedButton(
-                        onPressed: () => repo.toggleFollow(u.id),
-                        child: const Text('Following'),
-                      ),
-                    );
-                  },
-                ),
-        );
-      },
     );
   }
 }
