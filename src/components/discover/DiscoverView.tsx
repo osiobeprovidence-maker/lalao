@@ -75,7 +75,7 @@ export const DiscoverView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'ranking' | 'pages' | 'shop' | 'events' | 'videos' | 'rooms'>('ranking');
+  const [activeFilter, setActiveFilter] = useState<'ranking' | 'events' | 'videos' | 'rooms'>('ranking');
   const [chatroomCategory, setChatroomCategory] = useState<string>('All');
   const [locationMode, setLocationMode] = useState<'current' | 'selected' | 'global'>('current');
   const [isLocationModeMenuOpen, setIsLocationModeMenuOpen] = useState(false);
@@ -516,7 +516,7 @@ export const DiscoverView: React.FC = () => {
 
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-          {['ranking', 'shop', 'events', 'videos', 'rooms'].map((filter) => (
+          {['ranking', 'events', 'videos', 'rooms'].map((filter) => (
             <button
               key={filter}
               onClick={() => setActiveFilter(filter as any)}
@@ -877,115 +877,6 @@ export const DiscoverView: React.FC = () => {
           <>
 
 
-            {/* Local Pages or Shop */}
-            {(activeFilter === 'pages' || activeFilter === 'shop') && (
-              <section className="px-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-1.5">
-                    <Building className="w-4 h-4 text-[#5E43F3]" />
-                    <h2 className="text-sm font-bold text-theme-primary tracking-tight">
-                      {activeFilter === 'pages' ? 'Local Pages' : 'Local Shops & Businesses'}
-                    </h2>
-                    <span className="text-xs text-theme-tertiary">
-                      ({activeFilter === 'pages'
-                        ? filteredPages.filter((p: any) => !['plum', 'vomi'].includes(String(p.username || p.name || '').trim().toLowerCase())).length
-                        : filteredShop.length})
-                    </span>
-                  </div>
-                </div>
-
-                {(activeFilter === 'pages'
-                  ? filteredPages.filter((p: any) => !['plum', 'vomi'].includes(String(p.username || p.name || '').trim().toLowerCase())).length > 0
-                  : filteredShop.length > 0) ? (
-                  <div className="divide-y divide-neutral-200/80">
-                    {(activeFilter === 'pages'
-                      ? filteredPages.filter((p: any) => !['plum', 'vomi'].includes(String(p.username || p.name || '').trim().toLowerCase()))
-                      : filteredShop).map((page) => {
-                      const distFormatted =
-                        page.distanceMeters !== undefined
-                          ? formatDistance(page.distanceMeters, locationPrivacy?.approximateDistance)
-                          : null;
-                      const prox =
-                        page.distanceMeters !== undefined ? getProximityCategory(page.distanceMeters) : null;
-
-                      return (
-                        <div 
-                          key={page.id} 
-                          className="py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-theme-base/50 transition-colors"
-                          onClick={() => navigate('/app/page/' + page.id)}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <Avatar src={page?.avatar} alt={page?.name || 'Page'} size="md" />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <h3 className="font-bold text-sm text-theme-primary truncate">{page.name}</h3>
-                                {page.badge && <Badge type={page.badge} />}
-                              </div>
-                              <p className="text-xs text-theme-tertiary truncate">@{page.username}</p>
-                              <div className="flex items-center gap-1.5 text-[11px] text-theme-tertiary mt-0.5 flex-wrap">
-                                {prox && <span className={`w-1.5 h-1.5 rounded-full ${prox.dotColor}`} />}
-                                <MapPin className="w-3 h-3 text-[#5E43F3]" />
-                                <span>{page.location}</span>
-                                {distFormatted && <span>· {distFormatted}</span>}
-                              </div>
-                            </div>
-                          </div>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleFollowPage(page.id);
-                            }}
-                            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                              page.isFollowing
-                                ? 'border border-theme-divider-strong text-theme-secondary hover:bg-theme-surface-hover'
-                                : 'bg-[#5E43F3] text-white hover:bg-[#4E34E0]'
-                            }`}
-                          >
-                            {page.isFollowing ? 'Following' : 'Follow'}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="p-5 rounded-2xl bg-theme-base text-center border border-theme-divider-light space-y-4">
-                    <div className="mx-auto w-12 h-12 rounded-full bg-theme-surface flex items-center justify-center mb-1 border border-theme-divider-light shadow-sm">
-                      <Building className="w-5 h-5 text-[#5E43F3]" />
-                    </div>
-                    <div>
-                      <p className="text-[13px] font-bold text-theme-primary mb-1">
-                        No local {activeFilter === 'pages' ? 'Pages' : 'Shops'} found
-                      </p>
-                      <p className="text-[11px] text-theme-tertiary leading-relaxed max-w-[280px] mx-auto">
-                        No local {activeFilter === 'pages' ? 'Pages' : 'Shops'} found within {location.radiusKm} km of {location.name}.
-                        <br/><br/>
-                        Be the first to create one in your area and let people nearby discover you.
-                      </p>
-                    </div>
-                    
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('create-page');
-                        }}
-                        className="w-full max-w-[220px] mx-auto py-2.5 rounded-xl bg-[#5E43F3] text-white text-xs font-bold hover:bg-[#4E34E0] transition-colors"
-                      >
-                        Create a {activeFilter === 'pages' ? 'Page' : 'Shop'}
-                      </button>
-                    </div>
-                    
-                    <button
-                      type="button"
-                      onClick={() => setLocationMode('global')}
-                      className="block mx-auto text-[11px] font-bold text-[#5E43F3] hover:underline"
-                    >
-                      Show everywhere
-                    </button>
-                  </div>
-                )}
-              </section>
-            )}
             {/* CHATROOMS SECTION */}
             {activeFilter === 'rooms' && (
               <section className="px-4 space-y-4">

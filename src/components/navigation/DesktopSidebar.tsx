@@ -163,7 +163,6 @@ export const DesktopSidebar: React.FC = () => {
   const accountNav = [
     { id: 'ads', label: 'Lalao Ads', icon: Megaphone },
     { id: 'wallet', label: 'Wallet', icon: Wallet },
-    { id: 'orders', label: 'Order History', icon: ShoppingBag },
     ...(!isInstalled ? [{ id: 'install-app', label: 'Install App', icon: Download }] : []),
   ] as const;
 
