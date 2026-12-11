@@ -22,6 +22,7 @@ import {
   ArrowBigUp,
   ArrowBigDown,
   MessageSquareText,
+  Search,
 } from 'lucide-react';
 import { Post, Rally, User } from '../../types';
 import { Avatar } from '../common/Avatar';
@@ -39,6 +40,8 @@ import { CommentThread } from '../common/CommentsModal';
 import { CommentComposer } from '../common/CommentComposer';
 import { ReportModal } from './ReportModal';
 import { TopicDiscussionsModal, formatTopicDisplayName } from './TopicDiscussionsModal';
+import { buildPostPreview, splitTopicPostText } from '../../utils/postPreview';
+import { extractSearchableKeywords } from '../../utils/keywordExtractor';
 
 import { ExternalEvent } from '../../services/events/types';
 import { ExternalEventDetailModal } from '../events/ExternalEventDetailModal';
@@ -558,10 +561,8 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
               </div>
 
               {post && post.text && (() => {
-                const parts = post.text.split('\n\n');
-                const hasTitle = parts.length > 1 && parts[0].trim().length <= 160;
-                const discussionTitle = hasTitle ? parts[0].trim() : null;
-                const discussionBody = hasTitle ? parts.slice(1).join('\n\n').trim() : post.text;
+                const { title: discussionTitle, body: discussionBody } = splitTopicPostText(post.text);
+                const preview = buildPostPreview(discussionBody);
                 return (
                   <div className="space-y-1.5">
                     {discussionTitle && (
@@ -572,23 +573,88 @@ export const PostItem: React.FC<PostItemProps> = ({ post, rally: directRally, ex
                         {discussionTitle}
                       </h3>
                     )}
-                    {discussionBody && (
-                      <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
-                        {discussionBody}
-                      </p>
+                    {preview.previewText && (
+                      <div onClick={handleComment} className="cursor-pointer">
+                        <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                          {preview.previewText}
+                        </p>
+                        {preview.isTruncated && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleComment();
+                            }}
+                            className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#5E43F3] hover:underline cursor-pointer"
+                          >
+                            Read more · {preview.totalWords} words
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
               })()}
             </div>
           ) : (
-            /* Normal Post Text if post exists */
-            post && post.text && (
-              <p className="mt-2 text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
-                {post.text}
-              </p>
-            )
+            /* Normal Post Text if post exists (40-word feed preview) */
+            post && post.text && (() => {
+              const preview = buildPostPreview(post.text);
+              return (
+                <div
+                  onClick={preview.isTruncated ? handleComment : undefined}
+                  className={preview.isTruncated ? 'mt-2 cursor-pointer' : 'mt-2'}
+                >
+                  <p className="text-[15px] text-theme-primary leading-relaxed break-words whitespace-pre-line">
+                    {preview.previewText}
+                  </p>
+                  {preview.isTruncated && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleComment();
+                      }}
+                      className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#5E43F3] hover:underline cursor-pointer"
+                    >
+                      Read more · {preview.totalWords} words
+                    </button>
+                  )}
+                </div>
+              );
+            })()
           )}
+
+          {/* TikTok-style Searchable Keyword Indicators (subtle, auto-extracted) */}
+          {post?.text && (() => {
+            const keywords = extractSearchableKeywords(post.text, 3);
+            if (keywords.length === 0) return null;
+            return (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {keywords.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      try {
+                        sessionStorage.setItem('lalao_pending_search_query', kw);
+                      } catch {
+                        // ignore
+                      }
+                      window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: kw } }));
+                      setActiveTab('discover');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-theme-base/90 border border-theme-divider/70 px-2.5 py-0.5 text-[11px] font-medium text-theme-secondary hover:border-[#5E43F3]/40 hover:text-[#5E43F3] transition cursor-pointer"
+                    title={`Search "${kw}"`}
+                  >
+                    <Search className="w-2.5 h-2.5 text-[#5E43F3] shrink-0" />
+                    <span className="truncate max-w-[180px]">{kw}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Destination Badge if not general everyone */}
           {post?.audience && post.audience !== 'everyone' && (

@@ -121,6 +121,29 @@ export const DiscoverView: React.FC = () => {
   const [localPlumHidden, setLocalPlumHidden] = useState<boolean | null>(null);
   const isPlumHidden = localPlumHidden !== null ? localPlumHidden : !!plumHiddenPref?.isHidden;
 
+  // Listen for TikTok-style keyword clicks from feed posts
+  useEffect(() => {
+    try {
+      const pending = sessionStorage.getItem('lalao_pending_search_query');
+      if (pending) {
+        sessionStorage.removeItem('lalao_pending_search_query');
+        setSearchQuery(pending);
+        setDebouncedQuery(pending);
+      }
+    } catch {
+      // ignore
+    }
+    const onKeywordSearch = (e: Event) => {
+      const q = (e as CustomEvent<{ query?: string }>).detail?.query;
+      if (q) {
+        setSearchQuery(q);
+        setDebouncedQuery(q);
+      }
+    };
+    window.addEventListener('lalao:search-keyword', onKeywordSearch);
+    return () => window.removeEventListener('lalao:search-keyword', onKeywordSearch);
+  }, []);
+
   // Debounce search query
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -633,41 +656,12 @@ export const DiscoverView: React.FC = () => {
                       <h2 className="text-sm font-bold text-theme-primary tracking-tight">Pages & Businesses</h2>
                     </div>
                     <div className="divide-y divide-neutral-200/80">
-                      {/* Explicit Search Match for Plum */}
-                      {'plum'.includes(debouncedQuery.toLowerCase()) || 'dating'.includes(debouncedQuery.toLowerCase()) ? (
-                        <div 
-                          className="py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-theme-base/50 transition-colors"
-                          onClick={handleSelectPlum}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#7B1FA2] via-[#C2185B] to-[#FF4081] flex items-center justify-center text-white shrink-0 shadow-sm">
-                              <Flame className="w-5 h-5 stroke-[2.2]" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <h3 className="font-bold text-sm text-theme-primary truncate">Plum</h3>
-                                <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-pink-500/10 text-pink-500 border border-pink-500/20">
-                                  18+ DATING
-                                </span>
-                              </div>
-                              <p className="text-xs text-theme-tertiary truncate">@plum</p>
-                              <p className="text-[11px] text-[#5E43F3] mt-0.5">Dating & Connections</p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveTab('plum');
-                            }}
-                            className="px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer bg-[#5E43F3] text-white hover:bg-[#4E34E0]"
-                          >
-                            Enter
-                          </button>
-                        </div>
-                      ) : null}
-
-                      {searchResults.pages.map((page: any) => (
+                      {searchResults.pages
+                        .filter((page: any) => {
+                          const slug = String(page.username || page.name || '').trim().toLowerCase();
+                          return slug !== 'plum' && slug !== 'vomi';
+                        })
+                        .map((page: any) => (
                         <div 
                           key={page.id} 
                           className="py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-theme-base/50 transition-colors"
@@ -779,115 +773,20 @@ export const DiscoverView: React.FC = () => {
                       {activeFilter === 'pages' ? 'Local Pages' : 'Local Shops & Businesses'}
                     </h2>
                     <span className="text-xs text-theme-tertiary">
-                      ({activeFilter === 'pages' ? (filteredPages.length + (isPlumHidden ? 0 : 1)) : filteredShop.length})
+                      ({activeFilter === 'pages'
+                        ? filteredPages.filter((p: any) => !['plum', 'vomi'].includes(String(p.username || p.name || '').trim().toLowerCase())).length
+                        : filteredShop.length})
                     </span>
                   </div>
                 </div>
 
-                {/* FEATURED / RECOMMENDATION: PLUM DATING PAGE (when activeFilter is 'pages' and not hidden) */}
-                {activeFilter === 'pages' && !isPlumHidden && (
-                  <div className="mb-4 overflow-hidden rounded-2xl border border-pink-500/25 bg-gradient-to-br from-[#2a0845]/15 via-theme-surface to-theme-surface shadow-md hover:border-pink-500/40 transition-all">
-                    {/* Plum Card Banner */}
-                    <div 
-                      onClick={() => setActiveTab('plum')}
-                      className="relative h-28 sm:h-32 w-full cursor-pointer bg-gradient-to-r from-[#8E24AA] via-[#E91E63] to-[#FF4081] overflow-hidden"
-                    >
-                      <img
-                        src="https://images.unsplash.com/photo-1517841905240-472988babdf9?w=1200&auto=format&fit=crop&q=80"
-                        alt="Plum Dating Cover"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover opacity-80 hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent pointer-events-none" />
-
-                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-black/60 backdrop-blur-md text-pink-400 border border-pink-500/30">
-                          <Flame className="w-3 h-3 text-pink-400" /> 18+ Dating
-                        </span>
-
-                        {/* Three dot context menu for "I'm not interested" */}
-                        <div className="relative">
-                          <button
-                            id="btn-plum-card-more-menu"
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIsPlumMenuOpen((prev) => !prev);
-                            }}
-                            className="p-1.5 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-md shadow-sm transition-all cursor-pointer"
-                            title="Page options"
-                            aria-label="Plum options"
-                          >
-                            <MoreVertical className="w-3.5 h-3.5" />
-                          </button>
-
-                          {isPlumMenuOpen && (
-                            <div 
-                              onClick={(e) => e.stopPropagation()}
-                              className="absolute right-0 top-8 z-30 w-44 rounded-xl border border-theme-divider bg-theme-surface p-1 shadow-xl animate-in fade-in zoom-in-95"
-                            >
-                              <button
-                                id="btn-plum-not-interested"
-                                type="button"
-                                onClick={async () => {
-                                  setIsPlumMenuOpen(false);
-                                  setLocalPlumHidden(true);
-                                  try {
-                                    await setPageDiscoveryPref({ pageSlugOrId: 'plum', hidden: true });
-                                  } catch (e) {
-                                    console.error('Failed to hide Plum from recommendations', e);
-                                  }
-                                }}
-                                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer text-left"
-                              >
-                                <EyeOff className="w-3.5 h-3.5" />
-                                <span>I'm not interested</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Plum Card Info */}
-                    <div 
-                      onClick={() => setActiveTab('plum')}
-                      className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#7B1FA2] via-[#C2185B] to-[#FF4081] flex items-center justify-center text-white shadow-md shadow-pink-500/20 shrink-0 ring-2 ring-pink-500/20">
-                          <Flame className="w-6 h-6 stroke-[2.2]" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="font-black text-sm text-theme-primary truncate">Plum</h3>
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-pink-500/10 text-pink-500 border border-pink-500/20">
-                              PAGE
-                            </span>
-                          </div>
-                          <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">
-                            Meet genuine connections, date, and discover compatible partners in LaLao.
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveTab('plum');
-                        }}
-                        className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-[#8E24AA] via-[#E91E63] to-[#FF4081] shadow-md shadow-pink-500/20 hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
-                      >
-                        Enter Plum
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {(filteredPages.length > 0 || (activeFilter === 'pages' && !isPlumHidden)) ? (
+                {(activeFilter === 'pages'
+                  ? filteredPages.filter((p: any) => !['plum', 'vomi'].includes(String(p.username || p.name || '').trim().toLowerCase())).length > 0
+                  : filteredShop.length > 0) ? (
                   <div className="divide-y divide-neutral-200/80">
-                    {(activeFilter === 'pages' ? filteredPages : filteredShop).map((page) => {
+                    {(activeFilter === 'pages'
+                      ? filteredPages.filter((p: any) => !['plum', 'vomi'].includes(String(p.username || p.name || '').trim().toLowerCase()))
+                      : filteredShop).map((page) => {
                       const distFormatted =
                         page.distanceMeters !== undefined
                           ? formatDistance(page.distanceMeters, locationPrivacy?.approximateDistance)

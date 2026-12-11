@@ -1076,18 +1076,35 @@ function PostComposerInner({
                 type="text"
                 value={topicSearchQuery}
                 onChange={(e) => setTopicSearchQuery(e.target.value)}
-                placeholder="Search topics (e.g. Gaming, LGBTQ+, Tech, Anime)..."
+                placeholder="Search or create a topic (e.g. General, Nigerian Music, Tech)..."
                 className="w-full px-3 py-1.5 rounded-xl bg-theme-base border border-theme-divider-light text-theme-primary text-xs focus:outline-none focus:border-[#5E43F3]"
               />
 
+              {canCreateCustomTopic && (
+                <button
+                  type="button"
+                  disabled={isCreatingTopic}
+                  onClick={() => {
+                    if (selectedTopicSlugs.length >= 4) {
+                      triggerShareToast('You can select up to 4 topics per post');
+                      return;
+                    }
+                    void handleCreateCustomTopic();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-dashed border-[#5E43F3] bg-[#5E43F3]/10 text-xs font-bold text-[#5E43F3] hover:bg-[#5E43F3]/15 transition cursor-pointer disabled:opacity-60"
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    {isCreatingTopic ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Plus className="w-3.5 h-3.5 shrink-0" />}
+                    <span className="truncate">Create "{topicSearchQuery.trim()}" as a new topic</span>
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wide shrink-0">+ Create</span>
+                </button>
+              )}
+
               <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-1">
-                {(topicsData || [])
-                  .filter((t: any) =>
-                    !topicSearchQuery.trim() ||
-                    t.displayName.toLowerCase().includes(topicSearchQuery.toLowerCase()) ||
-                    t.slug.toLowerCase().includes(topicSearchQuery.toLowerCase())
-                  )
-                  .map((t: any) => {
+                {filteredTopics
+                  .map((t) => {
+                    const meta = (topicsData || []).find((row: any) => String(row.slug || '').toLowerCase() === t.slug);
                     const isSelected = selectedTopicSlugs.includes(t.slug);
                     return (
                       <button
@@ -1110,9 +1127,9 @@ function PostComposerInner({
                             : 'border-theme-divider-light bg-theme-base text-theme-secondary hover:text-theme-primary hover:border-[#5E43F3]/40'
                         }`}
                       >
-                        <span>{t.icon || '#'}</span>
-                        <span>{t.displayName}</span>
-                        {t.isSensitive && (
+                        <span>{meta?.icon || '#'}</span>
+                        <span>{t.name}</span>
+                        {meta?.isSensitive && (
                           <span className="text-[9px] px-1 py-0.2 rounded bg-black/20 text-white font-bold">
                             Opt-in
                           </span>
