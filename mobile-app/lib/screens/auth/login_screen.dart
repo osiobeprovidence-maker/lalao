@@ -3,6 +3,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../theme/app_theme.dart';
 import '../../services/auth_session_service.dart';
 import '../../services/backend_service.dart';
+import '../../services/fcm_token_service.dart';
 import '../main/main_navigation_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -48,11 +49,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _signInWithSessionToken() async {
     final rawToken = _tokenController.text.trim();
-    if (rawToken.isEmpty) {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
+    if (rawToken.isEmpty &&
+        (_selectedProvider != LalaoAuthProvider.firebase || email.isEmpty || password.isEmpty)) {
       setState(() {
         _error = _selectedProvider == LalaoAuthProvider.firebase
-            ? 'Native Firebase sign-in requires android/app/google-services.json (com.lalao.app). You may also paste a valid session JWT to verify against Supabase.'
-            : 'Paste a valid Playsole ID/access token to establish an authenticated session.';
+            ? 'Enter your email and password (or a valid Firebase ID token) to sign in.'
+            : 'Enter a valid Playsole token to establish an authenticated session.';
       });
       return;
     }
@@ -63,15 +68,20 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final session = await _auth.establishSession(
-        token: rawToken,
-        provider: _selectedProvider,
-      );
+      final session = rawToken.isNotEmpty
+          ? await _auth.establishSession(
+              token: rawToken,
+              provider: _selectedProvider,
+            )
+          : await _auth.signInWithFirebaseEmailPassword(
+              email: email,
+              password: password,
+            );
       if (session == null) {
         if (!mounted) return;
         setState(() {
           _submitting = false;
-          _error = 'Invalid or expired authentication token.';
+          _error = 'Invalid or expired authentication credentials.';
         });
         return;
       }
@@ -86,6 +96,8 @@ class _LoginScreenState extends State<LoginScreen> {
         });
         return;
       }
+
+      await FcmTokenService(_backend).initializeMessaging();
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(

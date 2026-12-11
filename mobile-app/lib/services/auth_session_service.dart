@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'backend_service.dart';
 
@@ -109,11 +110,29 @@ class AuthSessionService {
     return establishSession(token: trimmed, provider: provider);
   }
 
+  Future<AuthSession?> signInWithFirebaseEmailPassword({
+    required String email,
+    required String password,
+  }) async {
+    final cred = await fb_auth.FirebaseAuth.instance.signInWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+    final idToken = await cred.user?.getIdToken(true);
+    if (idToken == null || idToken.isEmpty) return null;
+    return establishSession(token: idToken, provider: LalaoAuthProvider.firebase);
+  }
+
   Future<void> signOut({String? fcmToken}) async {
     if (fcmToken != null && fcmToken.isNotEmpty) {
       await _backend.invokeFunction('app-social', 'deactivateWebPushSubscription', {
         'token': fcmToken,
       });
+    }
+    try {
+      await fb_auth.FirebaseAuth.instance.signOut();
+    } catch (_) {
+      // Safe no-op when Firebase is not initialized (e.g. unit tests or Playsole-only sessions).
     }
     await _backend.setAuthToken(null);
     final prefs = await SharedPreferences.getInstance();

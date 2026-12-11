@@ -1,3 +1,4 @@
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'backend_service.dart';
 
@@ -72,6 +73,41 @@ class FcmTokenService {
       return true;
     }
     return false;
+  }
+
+  Future<void> initializeMessaging({
+    void Function(FcmNotificationRoute route)? onNotificationTap,
+  }) async {
+    try {
+      final messaging = FirebaseMessaging.instance;
+      await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+
+      final token = await messaging.getToken();
+      if (token != null && token.isNotEmpty) {
+        await registerDeviceToken(token);
+      }
+
+      messaging.onTokenRefresh.listen((newToken) {
+        handleTokenRefresh(newToken);
+      });
+
+      final initialMessage = await messaging.getInitialMessage();
+      if (initialMessage != null && onNotificationTap != null) {
+        onNotificationTap(parseNotificationRoute(initialMessage.data));
+      }
+
+      FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        if (onNotificationTap != null) {
+          onNotificationTap(parseNotificationRoute(message.data));
+        }
+      });
+    } catch (_) {
+      // Safe no-op in non-native test environments.
+    }
   }
 
   Future<bool> handleTokenRefresh(String newToken) => registerDeviceToken(newToken);
