@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Send, Heart, CornerDownRight, Pin, CheckCircle, Search, Smile, Image as ImageIcon, Play, Pause, Volume2, VolumeX, Mic, Square, MoreHorizontal, Trash2, ArrowBigUp, ArrowBigDown, MessageCircle, Share2 } from 'lucide-react';
 import { splitTopicPostText } from '../../utils/postPreview';
+import { extractSearchableKeywords } from '../../utils/keywordExtractor';
 import { formatTopicDisplayName } from '../feed/TopicDiscussionsModal';
 import { CommentComposer } from './CommentComposer';
 import { useLalao } from '../../context/LalaoContext';
@@ -23,6 +24,7 @@ export const CommentThread = ({
   onLike,
   onDelete,
   setActiveUserProfile,
+  onSearchKeyword,
   currentUser,
 }: {
   comment: any;
@@ -33,6 +35,7 @@ export const CommentThread = ({
   onLike: (postId: string, commentId: string) => void;
   onDelete: (commentId: string) => void;
   setActiveUserProfile: (u: any) => void;
+  onSearchKeyword?: (keyword: string) => void;
   currentUser: any;
 }) => {
   const isAuthor = comment.author.id === currentUser.id;
@@ -78,6 +81,34 @@ export const CommentThread = ({
             <span className="text-[10px] text-theme-tertiary">{comment.createdAt}</span>
           </div>
           {comment.text && <p className="mt-1 whitespace-pre-line text-[11px] leading-relaxed text-theme-primary">{comment.text}</p>}
+          {comment.text && (() => {
+            const kwList = extractSearchableKeywords(comment.text, 2);
+            if (kwList.length === 0) return null;
+            return (
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {kwList.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('lalao_pending_search_query', kw);
+                      } catch {
+                        // ignore
+                      }
+                      window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: kw } }));
+                      onSearchKeyword?.(kw);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-theme-base border border-theme-divider/60 px-2 py-0.5 text-[10px] font-medium text-theme-secondary hover:border-[#5E43F3]/40 hover:text-[#5E43F3] transition cursor-pointer"
+                    title={`Search "${kw}"`}
+                  >
+                    <Search className="w-2.5 h-2.5 text-[#5E43F3] shrink-0" />
+                    <span className="truncate max-w-[150px]">{kw}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
           {renderMedia()}
 
           <div className="mt-2 flex items-center gap-3">
@@ -129,6 +160,7 @@ export const CommentThread = ({
                 onLike={onLike}
                 onDelete={onDelete}
                 setActiveUserProfile={setActiveUserProfile}
+                onSearchKeyword={onSearchKeyword}
                 currentUser={currentUser}
               />
             ))}
@@ -149,6 +181,7 @@ export const CommentsModal: React.FC = () => {
     toggleLikeComment,
     toggleLikePost,
     triggerShareToast,
+    setActiveTab,
     currentUser,
     setActiveUserProfile,
     generateUploadUrl
@@ -294,6 +327,35 @@ export const CommentsModal: React.FC = () => {
                           {body}
                         </p>
                       )}
+                      {(() => {
+                        const kwList = extractSearchableKeywords(post.text, 3);
+                        if (kwList.length === 0) return null;
+                        return (
+                          <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                            {kwList.map((kw) => (
+                              <button
+                                key={kw}
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    sessionStorage.setItem('lalao_pending_search_query', kw);
+                                  } catch {
+                                    // ignore
+                                  }
+                                  window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: kw } }));
+                                  setActiveCommentsPostId(null);
+                                  setActiveTab('discover');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-theme-surface border border-theme-divider px-2.5 py-0.5 text-[11px] font-medium text-theme-secondary hover:border-[#5E43F3]/40 hover:text-[#5E43F3] transition cursor-pointer"
+                                title={`Search "${kw}"`}
+                              >
+                                <Search className="w-2.5 h-2.5 text-[#5E43F3] shrink-0" />
+                                <span className="truncate max-w-[180px]">{kw}</span>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })()}
@@ -366,6 +428,10 @@ export const CommentsModal: React.FC = () => {
                       onLike={toggleLikeComment}
                       onDelete={deleteComment}
                       setActiveUserProfile={setActiveUserProfile}
+                      onSearchKeyword={() => {
+                        setActiveCommentsPostId(null);
+                        setActiveTab('discover');
+                      }}
                       currentUser={currentUser}
                     />
                   ))}
