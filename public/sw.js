@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lalao-shell-v3';
+const CACHE_NAME = 'lalao-shell-__BUILD_VERSION__';
 const STATIC_ASSETS = [
   '/index.html',
   '/manifest.json',
@@ -35,21 +35,31 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
   const isSameOrigin = url.origin === self.location.origin;
   const isPrivateRequest = url.hostname.includes('convex.cloud') ||
+    url.hostname.includes('supabase.co') ||
     url.hostname.includes('firebase') ||
     url.hostname.includes('google') ||
-    url.pathname.startsWith('/api/');
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/version.json' ||
+    url.pathname === '/sw.js' ||
+    url.pathname === '/firebase-messaging-sw.js';
 
   if (!isSameOrigin || isPrivateRequest || request.method !== 'GET') return;
   if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           if (response && response.ok && !response.bodyUsed) {
             try {
@@ -69,7 +79,14 @@ self.addEventListener('fetch', (event) => {
   if (request.destination === 'script' || request.destination === 'style' || request.destination === 'image') {
     event.respondWith(
       caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-        if (response && response.ok && !response.bodyUsed) {
+        const contentType = response?.headers?.get('content-type') || '';
+        const isHtmlFallback = contentType.includes('text/html');
+        const isSafeToCache =
+          response &&
+          response.ok &&
+          !response.bodyUsed &&
+          !(isHtmlFallback && (request.destination === 'script' || request.destination === 'style'));
+        if (isSafeToCache) {
           try {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});

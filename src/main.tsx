@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ApplicationProviders } from './RootProviders';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { isSupabaseConfigured } from './lib/supabase';
+import { attachServiceWorkerAutoUpdate } from './lib/appUpdater';
 import App from './App.tsx';
 import './index.css';
 
@@ -60,9 +61,10 @@ createRoot(document.getElementById('root')!).render(
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').then(
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(
         (registration) => {
           console.log('ServiceWorker registration successful with scope: ', registration.scope);
+          attachServiceWorkerAutoUpdate(registration);
         },
         (err) => {
           console.log('ServiceWorker registration failed: ', err);
