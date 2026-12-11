@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
 import 'theme/app_theme.dart';
 import 'screens/main/main_navigation_screen.dart';
-import 'data/mock_repository.dart';
+import 'services/auth_session_service.dart';
 
-void main() {
+final GlobalKey<NavigatorState> lalaoNavigatorKey = GlobalKey<NavigatorState>();
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await AuthSessionService().restoreSession();
+  } catch (_) {
+    // Graceful startup: missing native config or offline state never crashes launch.
+  }
   runApp(const LalaoApp());
 }
 
@@ -13,19 +20,14 @@ class LalaoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final repo = MockRepository();
-    return AnimatedBuilder(
-      animation: repo,
-      builder: (context, _) {
-        return MaterialApp(
-          title: 'Lalao',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          themeMode: repo.themeMode,
-          home: const MainNavigationScreen(),
-        );
-      },
+    return MaterialApp(
+      navigatorKey: lalaoNavigatorKey,
+      title: 'Lalao',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: ThemeMode.system,
+      home: const MainNavigationScreen(),
     );
   }
 }
