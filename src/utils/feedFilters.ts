@@ -97,3 +97,167 @@ export function filterNearbyPosts<
   }
   return eligible;
 }
+
+/**
+ * Curated Nigerian-first and international community topics for Lalao discovery.
+ */
+export const NIGERIAN_FIRST_TOPICS: readonly string[] = [
+  'Nigerian Entertainment',
+  'Music',
+  'Football',
+  'Nollywood',
+  'Politics & Current Affairs',
+  'Business & Entrepreneurship',
+  'Technology',
+  'Relationships',
+  'Campus Life',
+  'Comedy & Memes',
+  'Fashion & Lifestyle',
+  'Food & Culture',
+  'Travel',
+  'Sports',
+] as const;
+
+export interface TrendingTopicStat {
+  topic: string;
+  postCount: number;
+  engagementScore: number;
+}
+
+function normalizeTopicKey(topic: string): string {
+  return topic.trim().toLowerCase();
+}
+
+/**
+ * Computes trending topics dynamically from real post engagement (never hardcoded).
+ */
+export function computeTrendingTopics<
+  T extends Pick<Post, 'contentTopics' | 'likesCount' | 'commentsCount' | 'repostsCount'>,
+>(posts: T[], limit: number = 8): TrendingTopicStat[] {
+  const stats = new Map<string, TrendingTopicStat>();
+  for (const post of posts) {
+    const topics = post.contentTopics || [];
+    const engagement =
+      (post.likesCount || 0) + (post.commentsCount || 0) * 2 + (post.repostsCount || 0) * 3;
+    for (const rawTopic of topics) {
+      const cleaned = rawTopic.trim();
+      if (!cleaned) continue;
+      const key = normalizeTopicKey(cleaned);
+      const existing = stats.get(key);
+      if (existing) {
+        existing.postCount += 1;
+        existing.engagementScore += Math.max(1, engagement);
+      } else {
+        stats.set(key, {
+          topic: cleaned,
+          postCount: 1,
+          engagementScore: Math.max(1, engagement),
+        });
+      }
+    }
+  }
+  return Array.from(stats.values())
+    .sort((a, b) => b.engagementScore - a.engagementScore || b.postCount - a.postCount)
+    .slice(0, limit);
+}
+
+/**
+ * Filters posts for the Topics feed:
+ * - When a specific topic is selected, matches posts tagged with that topic or containing it in text/title.
+ * - When 'All' is selected and the user follows topics, prioritizes followed topics first while keeping topic discussions discoverable.
+ */
+export function filterTopicsPosts<
+  T extends Pick<Post, 'contentTopics' | 'content'> & { topicTitle?: string },
+>(
+  posts: T[],
+  selectedTopic: string = 'All',
+  followedTopics: string[] = [],
+): T[] {
+  const target = normalizeTopicKey(selectedTopic);
+  if (target !== 'all' && target.length > 0) {
+    return posts.filter((post) => {
+      const topics = (post.contentTopics || []).map(normalizeTopicKey);
+      if (topics.some((t) => t === target || t.includes(target) || target.includes(t))) {
+        return true;
+      }
+      const haystack = `${post.topicTitle || ''} ${post.content || ''}`.toLowerCase();
+      return haystack.includes(target);
+    });
+  }
+
+  const followedSet = new Set(followedTopics.map(normalizeTopicKey));
+  if (followedSet.size > 0) {
+    const matched: T[] = [];
+    const rest: T[] = [];
+    for (const post of posts) {
+      const topics = (post.contentTopics || []).map(normalizeTopicKey);
+      if (topics.some((t) => followedSet.has(t))) {
+        matched.push(post);
+      } else if (topics.length > 0) {
+        rest.push(post);
+      }
+    }
+    return matched.length > 0 ? [...matched, ...rest] : posts;
+  }
+
+  return posts;
+}
+
+export interface ForYouRankingContext {
+  followedTopics?: string[];
+  userLocationName?: string;
+}
+
+/**
+ * Nigerian-first personalized ranking for the For You feed:
+ * - Balances engagement quality, followed topic affinity, local relevance (without making location the sole factor),
+ *   and emerging creator discovery (creators with < 500 followers receive an exposure boost).
+ * - Deduplicates repeated post IDs.
+ */
+export function rankForYouPosts<
+  T extends Pick<
+    Post,
+    'id' | 'author' | 'contentTopics' | 'likesCount' | 'commentsCount' | 'repostsCount' | 'location'
+  >,
+>(posts: T[], context: ForYouRankingContext = {}): T[] {
+  const followedSet = new Set((context.followedTopics || []).map(normalizeTopicKey));
+  const userLoc = (context.userLocationName || '').trim().toLowerCase();
+
+  const seenIds = new Set<string>();
+  const scored: Array<{ post: T; score: number; index: number }> = [];
+
+  for (let i = 0; i < posts.length; i++) {
+    const post = posts[i];
+    if (seenIds.has(post.id)) continue;
+    seenIds.add(post.id);
+
+    const engagement =
+      (post.likesCount || 0) + (post.commentsCount || 0) * 2.5 + (post.repostsCount || 0) * 3;
+    const qualityScore = Math.log1p(Math.max(0, engagement)) * 10;
+
+    const topics = (post.contentTopics || []).map(normalizeTopicKey);
+    const topicBoost = topics.some((t) => followedSet.has(t)) ? 14 : 0;
+
+    const postLoc = (post.location || '').trim().toLowerCase();
+    const locationBoost =
+      userLoc.length >= 3 && postLoc.length >= 3 && (postLoc.includes(userLoc) || userLoc.includes(postLoc))
+        ? 8
+        : 0;
+
+    // Emerging creator boost: give smaller Nigerian creators (< 500 followers) real discovery exposure
+    const followers = post.author?.followersCount ?? 0;
+    const emergingCreatorBoost = followers < 500 ? 7 : 0;
+
+    // Freshness decay preserves recent posts near the top
+    const freshnessScore = Math.max(0, 20 - i * 0.4);
+
+    scored.push({
+      post,
+      score: qualityScore + topicBoost + locationBoost + emergingCreatorBoost + freshnessScore,
+      index: i,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.map((entry) => entry.post);
+}
