@@ -516,7 +516,7 @@ const upsertWebPushSubscription = useSocialBackendMutation(
   api.push.upsertWebPushSubscription,
   'upsertWebPushSubscription',
   'app-social',
-  isSupabaseNotificationsBackendEnabled(),
+  true,
 );
 const toggleLikePostMutation = useSocialBackendMutation(
   api.social.toggleLikePost,
