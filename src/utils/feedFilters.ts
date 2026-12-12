@@ -206,10 +206,12 @@ export function filterTopicsPosts<
 export interface ForYouRankingContext {
   followedTopics?: string[];
   userLocationName?: string;
+  currentUserId?: string;
 }
 
 /**
  * Nigerian-first personalized ranking for the For You feed:
+ * - Always keeps brand-new posts (< 10 min) and the current user's newly published posts at the top.
  * - Balances engagement quality, followed topic affinity, local relevance (without making location the sole factor),
  *   and emerging creator discovery (creators with < 500 followers receive an exposure boost).
  * - Deduplicates repeated post IDs.
@@ -218,10 +220,12 @@ export function rankForYouPosts<
   T extends Pick<
     Post,
     'id' | 'author' | 'contentTopics' | 'likesCount' | 'commentsCount' | 'repostsCount' | 'location'
-  >,
+  > & { createdAt?: number },
 >(posts: T[], context: ForYouRankingContext = {}): T[] {
   const followedSet = new Set((context.followedTopics || []).map(normalizeTopicKey));
   const userLoc = (context.userLocationName || '').trim().toLowerCase();
+  const now = Date.now();
+  const tenMinutesMs = 10 * 60 * 1000;
 
   const seenIds = new Set<string>();
   const scored: Array<{ post: T; score: number; index: number }> = [];
@@ -230,6 +234,12 @@ export function rankForYouPosts<
     const post = posts[i];
     if (seenIds.has(post.id)) continue;
     seenIds.add(post.id);
+
+    const isJustPosted =
+      typeof post.createdAt === 'number' && now - post.createdAt >= 0 && now - post.createdAt <= tenMinutesMs;
+    const isOwnRecentPost =
+      Boolean(context.currentUserId && post.author?.id === context.currentUserId) && i < 3;
+    const justPostedBoost = isJustPosted || isOwnRecentPost ? 120 : 0;
 
     const engagement =
       (post.likesCount || 0) + (post.commentsCount || 0) * 2.5 + (post.repostsCount || 0) * 3;
@@ -253,7 +263,7 @@ export function rankForYouPosts<
 
     scored.push({
       post,
-      score: qualityScore + topicBoost + locationBoost + emergingCreatorBoost + freshnessScore,
+      score: justPostedBoost + qualityScore + topicBoost + locationBoost + emergingCreatorBoost + freshnessScore,
       index: i,
     });
   }

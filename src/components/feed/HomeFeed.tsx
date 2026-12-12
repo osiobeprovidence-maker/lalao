@@ -255,6 +255,7 @@ const FeedSkeleton: React.FC = () => {
     return rankForYouPosts(posts, {
       followedTopics,
       userLocationName: location.name,
+      currentUserId: currentUser?.id,
     });
   })();
 
