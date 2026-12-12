@@ -20,7 +20,7 @@ void main() {
     await tester.pumpWidget(const LalaoApp(isAuthenticated: false));
     await tester.pump();
     expect(find.byType(LoginScreen), findsOneWidget);
-    expect(find.text('Welcome to Lalao'), findsOneWidget);
+    expect(find.text('Welcome back to Lalao'), findsOneWidget);
   });
 
   test('AuthSessionService.switchAccount cleanly replaces provider & token and rejects expired tokens', () async {
