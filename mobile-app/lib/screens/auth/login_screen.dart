@@ -1,391 +1,392 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../theme/app_theme.dart';
-import '../../data/mock_repository.dart';
+import '../../services/auth_session_service.dart';
+import '../../services/backend_service.dart';
+import '../../services/fcm_token_service.dart';
 import '../main/main_navigation_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final AuthSessionService? authService;
+  final BackendService? backendService;
+
+  const LoginScreen({
+    super.key,
+    this.authService,
+    this.backendService,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  // Modes: 'signin', 'signup', 'otp', 'forgot', 'onboarding'
-  String _mode = 'signin';
-  int _onboardingStep = 0;
+  late final AuthSessionService _auth;
+  late final BackendService _backend;
 
-  final _emailController = TextEditingController(text: 'providence@lalao.app');
-  final _passwordController = TextEditingController(text: '••••••••');
   final _nameController = TextEditingController();
-  final _handleController = TextEditingController();
-  final _phoneController = TextEditingController(text: '+234 803 000 0000');
-  final _otpController = TextEditingController(text: '482910');
-  String _selectedCity = 'Udu';
-  final Set<String> _selectedInterests = {'Afrobeats & Sounds', 'Streetwear & Shop', 'Tech & Startups'};
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
 
-  void _enterApp() {
+  bool _isSignUp = false;
+  bool _obscurePassword = true;
+  bool _submitting = false;
+  String? _error;
+  String? _info;
+
+  @override
+  void initState() {
+    super.initState();
+    _backend = widget.backendService ?? BackendService();
+    _auth = widget.authService ?? AuthSessionService(_backend);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _finalizeAuthenticatedSession(AuthSession? session) async {
+    if (session == null) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      return;
+    }
+
+    final user = await _backend.getCurrentUser();
+    if (user == null) {
+      await _auth.signOut();
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Could not verify your Lalao account. Please try again.';
+      });
+      return;
+    }
+
+    await FcmTokenService(_backend).initializeMessaging();
+
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
     );
   }
 
-  void _completeSignupAndOnboarding() {
-    final repo = MockRepository();
-    if (_nameController.text.trim().isNotEmpty) {
-      repo.updateCurrentUser(
-        name: _nameController.text.trim(),
-        handle: _handleController.text.trim().isEmpty
-            ? _nameController.text.trim().toLowerCase().replaceAll(' ', '_')
-            : _handleController.text.trim(),
-        location: _selectedCity,
-      );
+  Future<void> _handleGoogleSignIn() async {
+    setState(() {
+      _submitting = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final session = await _auth.signInWithGoogle();
+      if (session == null) {
+        if (!mounted) return;
+        setState(() => _submitting = false);
+        return; // User cancelled
+      }
+      await _finalizeAuthenticatedSession(session);
+    } catch (e) {
+      await _auth.signOut();
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Google sign-in failed. Please check Google Play Services and try again.';
+      });
     }
-    _enterApp();
+  }
+
+  Future<void> _handleEmailPasswordSubmit() async {
+    final name = _nameController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
+    if (_isSignUp && name.isEmpty) {
+      setState(() => _error = 'Please enter your full name.');
+      return;
+    }
+    if (!AuthSessionService.isValidEmail(email)) {
+      setState(() => _error = 'Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setState(() => _error = 'Password must be at least 6 characters.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+      _info = null;
+    });
+
+    try {
+      final session = _isSignUp
+          ? await _auth.registerWithFirebaseEmailPassword(
+              name: name,
+              email: email,
+              password: password,
+            )
+          : await _auth.signInWithFirebaseEmailPassword(
+              email: email,
+              password: password,
+            );
+      await _finalizeAuthenticatedSession(session);
+    } catch (e) {
+      await _auth.signOut();
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = _isSignUp
+            ? 'Could not create account. Please check your details and try again.'
+            : 'Invalid email or password. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _handleForgotPassword() async {
+    final email = _emailController.text.trim();
+    if (!AuthSessionService.isValidEmail(email)) {
+      setState(() => _error = 'Enter your email address first to reset your password.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await _auth.sendPasswordResetEmail(email);
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _info = 'Password reset link sent to $email.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Could not send password reset email. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _handlePlaysoleSignIn() async {
+    setState(() {
+      _error = null;
+      _info = null;
+    });
+    final uri = AuthSessionService.buildPlaysoleAuthUri();
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      setState(() {
+        _error = 'Could not open Playsole sign-in in your browser.';
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_mode == 'onboarding') {
-      return _buildOnboardingWizard();
-    }
-
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 28.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 16),
-              Center(
-                child: Container(
-                  width: 68,
-                  height: 68,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [AppTheme.primaryBrand, AppTheme.secondaryBrand],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [AppTheme.primaryBrand, AppTheme.secondaryBrand],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: const Icon(LucideIcons.flame, size: 34, color: Colors.white),
                     ),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppTheme.primaryBrand.withOpacity(0.3),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    _isSignUp ? 'Create your Lalao account' : 'Welcome back to Lalao',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _isSignUp
+                        ? 'Join your local community, discussions, and wallet.'
+                        : 'Sign in to continue to your Lalao account.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: AppTheme.textSecondaryLight, fontSize: 13),
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Native Continue with Google
+                  OutlinedButton.icon(
+                    onPressed: _submitting ? null : _handleGoogleSignIn,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: BorderSide(color: Colors.grey.shade300),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.g_mobiledata, size: 26, color: Color(0xFF4285F4)),
+                    label: const Text(
+                      'Continue with Google',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Sign in with Playsole (external OAuth flow — no raw JWT input)
+                  OutlinedButton.icon(
+                    onPressed: _submitting ? null : _handlePlaysoleSignIn,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: BorderSide(color: AppTheme.primaryBrand.withOpacity(0.4)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(LucideIcons.sparkles, size: 18, color: AppTheme.primaryBrand),
+                    label: const Text(
+                      'Sign in with Playsole',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                        color: AppTheme.primaryBrand,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      const Expanded(child: Divider()),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'or with email',
+                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                        ),
+                      ),
+                      const Expanded(child: Divider()),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  if (_isSignUp) ...[
+                    TextField(
+                      controller: _nameController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Full Name',
+                        prefixIcon: Icon(LucideIcons.user, size: 20),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  TextField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email Address',
+                      prefixIcon: Icon(LucideIcons.mail, size: 20),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _passwordController,
+                    obscureText: _obscurePassword,
+                    decoration: InputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: const Icon(LucideIcons.lock, size: 20),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                      ),
+                    ),
+                  ),
+
+                  if (!_isSignUp)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _submitting ? null : _handleForgotPassword,
+                        child: const Text('Forgot password?', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+
+                  if (_error != null) ...[
+                    const SizedBox(height: 6),
+                    Text(_error!, style: const TextStyle(color: AppTheme.errorColor, fontSize: 13)),
+                  ],
+                  if (_info != null) ...[
+                    const SizedBox(height: 6),
+                    Text(_info!, style: const TextStyle(color: AppTheme.primaryBrand, fontSize: 13)),
+                  ],
+
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: _submitting ? null : _handleEmailPasswordSubmit,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryBrand,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(
+                            _isSignUp ? 'Create Account' : 'Sign In',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                  ),
+
+                  const SizedBox(height: 14),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        _isSignUp ? 'Already have an account?' : "Don't have an account?",
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      TextButton(
+                        onPressed: _submitting
+                            ? null
+                            : () => setState(() {
+                                  _isSignUp = !_isSignUp;
+                                  _error = null;
+                                  _info = null;
+                                }),
+                        child: Text(
+                          _isSignUp ? 'Sign In' : 'Create Account',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
-                  child: const Icon(LucideIcons.flame, size: 36, color: Colors.white),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                _mode == 'signin'
-                    ? 'Welcome to Lalao'
-                    : (_mode == 'signup'
-                        ? 'Create Your Lalao Account'
-                        : (_mode == 'otp' ? 'Verify Your Phone / Email' : 'Reset Your Password')),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w900),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Hyper-local social, Rallies, Bachs Wallet, VTU & Creator Economy.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppTheme.textSecondaryLight),
-              ),
-              const SizedBox(height: 28),
-
-              if (_mode == 'signin') ...[
-                TextField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'Email, Phone or @Handle',
-                    prefixIcon: Icon(LucideIcons.mail, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Password',
-                    prefixIcon: Icon(LucideIcons.lock, size: 20),
-                  ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => setState(() => _mode = 'forgot'),
-                    child: const Text('Forgot Password?'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  onPressed: _enterApp,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryBrand,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  child: const Text('Sign In to Lalao', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                ),
-                const SizedBox(height: 12),
-                // Playsole One SSO Button
-                OutlinedButton.icon(
-                  onPressed: _enterApp,
-                  icon: const Icon(LucideIcons.sparkles, color: AppTheme.primaryBrand, size: 18),
-                  label: const Text('Continue with Playsole One SSO', style: TextStyle(fontWeight: FontWeight.w700)),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    side: const BorderSide(color: AppTheme.primaryBrand),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text("Don't have an account?"),
-                    TextButton(
-                      onPressed: () => setState(() => _mode = 'signup'),
-                      child: const Text('Sign Up', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ),
-              ] else if (_mode == 'signup') ...[
-                TextField(
-                  controller: _nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Full Name',
-                    prefixIcon: Icon(LucideIcons.user, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _handleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Username (@handle)',
-                    prefixIcon: Icon(LucideIcons.at_sign, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number',
-                    prefixIcon: Icon(LucideIcons.phone, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'Email Address',
-                    prefixIcon: Icon(LucideIcons.mail, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Create Password',
-                    prefixIcon: Icon(LucideIcons.lock, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: () => setState(() => _mode = 'otp'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryBrand,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  child: const Text('Continue & Verify OTP', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _mode = 'signin'),
-                  child: const Text('Already have an account? Sign In'),
-                ),
-              ] else if (_mode == 'otp') ...[
-                TextField(
-                  controller: _otpController,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, letterSpacing: 8),
-                  decoration: const InputDecoration(labelText: '6-Digit Verification Code'),
-                ),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: () => setState(() {
-                    _mode = 'onboarding';
-                    _onboardingStep = 0;
-                  }),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryBrand,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  child: const Text('Verify & Start Onboarding', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ] else if (_mode == 'forgot') ...[
-                TextField(
-                  controller: _emailController,
-                  decoration: const InputDecoration(
-                    labelText: 'Registered Email or Phone',
-                    prefixIcon: Icon(LucideIcons.mail, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                ElevatedButton(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Password reset code sent!'),
-                        backgroundColor: AppTheme.successColor,
-                      ),
-                    );
-                    setState(() => _mode = 'signin');
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryBrand,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  child: const Text('Send Reset Link'),
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _mode = 'signin'),
-                  child: const Text('Back to Sign In'),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOnboardingWizard() {
-    final cities = ['Udu', 'Warri', 'Effurun', 'Asaba', 'Benin City', 'Lagos', 'Abuja', 'Port Harcourt'];
-    final interests = [
-      'Afrobeats & Sounds',
-      'Streetwear & Shop',
-      'Tech & Startups',
-      'Football & Sports',
-      'Local Events & Nightlife',
-      'Roomy Housing',
-      'Crypto & Web3',
-      'Plum 18+ Dating',
-    ];
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Setup Step ${_onboardingStep + 1} of 3', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        actions: [
-          TextButton(
-            onPressed: _completeSignupAndOnboarding,
-            child: const Text('Skip'),
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LinearProgressIndicator(
-              value: (_onboardingStep + 1) / 3,
-              color: AppTheme.primaryBrand,
-              backgroundColor: AppTheme.primaryBrand.withOpacity(0.15),
-            ),
-            const SizedBox(height: 24),
-            if (_onboardingStep == 0) ...[
-              const Text('Where is your local hub?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 8),
-              const Text('Lalao connects you with Rallies, Events, and Shops within your neighborhood radius.'),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: cities.map((c) {
-                  final sel = _selectedCity == c;
-                  return ChoiceChip(
-                    label: Text(c),
-                    selected: sel,
-                    selectedColor: AppTheme.primaryBrand.withOpacity(0.2),
-                    onSelected: (_) => setState(() => _selectedCity = c),
-                  );
-                }).toList(),
-              ),
-            ] else if (_onboardingStep == 1) ...[
-              const Text('Pick your vibe & interests', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 8),
-              const Text('We’ll personalize your For You feed, Live Rooms, and Creator rankings.'),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: interests.map((item) {
-                  final sel = _selectedInterests.contains(item);
-                  return FilterChip(
-                    label: Text(item),
-                    selected: sel,
-                    selectedColor: AppTheme.primaryBrand.withOpacity(0.2),
-                    onSelected: (v) {
-                      setState(() {
-                        if (v) {
-                          _selectedInterests.add(item);
-                        } else {
-                          _selectedInterests.remove(item);
-                        }
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-            ] else ...[
-              const Icon(LucideIcons.party_popper, size: 64, color: AppTheme.primaryBrand),
-              const SizedBox(height: 16),
-              const Text(
-                'You’re all set for Lalao!',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Your $_selectedCity feed, Bachs Wallet, and +100 Welcome Reward Points are ready.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: AppTheme.textSecondaryLight),
-              ),
-            ],
-            const Spacer(),
-            ElevatedButton(
-              onPressed: () {
-                if (_onboardingStep < 2) {
-                  setState(() => _onboardingStep++);
-                } else {
-                  _completeSignupAndOnboarding();
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryBrand,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-              ),
-              child: Text(
-                _onboardingStep < 2 ? 'Next Step' : 'Enter Lalao Now',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

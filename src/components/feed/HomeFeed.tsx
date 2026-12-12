@@ -256,7 +256,7 @@ const FeedSkeleton: React.FC = () => {
       onMouseUp={handleMouseUp}
     >
       {/* Sticky Feed Sub-Tabs with manual refresh indicator */}
-      <div className="sticky top-0 z-20 bg-theme-base/95 backdrop-blur-md border-b border-theme-divider/80 flex items-center justify-around px-2">
+      <div className="sticky top-0 z-20 bg-theme-base border-b border-theme-divider/80 flex items-center justify-around px-2">
         {tabs.map((tab) => {
           const isActive = feedTab === tab.id;
           return (

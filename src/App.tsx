@@ -482,9 +482,9 @@ const LalaoAppContent: React.FC = () => {
       <div className="w-full max-w-[1480px] min-h-screen lg:grid lg:grid-cols-[220px_minmax(0,1fr)_260px] lg:gap-x-6 xl:grid-cols-[240px_minmax(0,1fr)_260px] bg-theme-base">
         <DesktopSidebar />
 
-        <div className="relative min-w-0 flex min-h-screen flex-col bg-theme-base lg:min-h-screen">
+        <div className="relative min-w-0 flex h-[100dvh] overflow-hidden flex-col bg-theme-base lg:h-auto lg:min-h-screen lg:overflow-visible">
           {activeTab === 'home' && !isMangaProfile && (
-            <div className="lg:hidden">
+            <div className="shrink-0 z-30 bg-theme-base lg:hidden">
               <Header />
             </div>
           )}
@@ -492,7 +492,7 @@ const LalaoAppContent: React.FC = () => {
           <main
             ref={mainRef}
             id="app-main-scroll-container"
-            className="relative flex-1 overflow-y-auto bg-theme-base pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0 lg:min-h-0"
+            className="relative flex-1 min-h-0 overflow-y-auto bg-theme-base pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0 lg:min-h-0"
           >
             <div className={`mx-auto min-h-full w-full ${activeTab === 'discover' ? 'max-w-[880px]' : 'max-w-[600px]'}`}>
               {isMangaProfile ? (

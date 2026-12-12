@@ -150,7 +150,8 @@ export default {
       'listFeedPosts', 'getRelationship', 'getMyFollowers', 'getMyFollowing', 'toggleFollowUser',
       'listNotifications', 'getUnreadNotificationCount', 'markAllNotificationsRead',
       'markNotificationRead', 'hasActivePushToken', 'upsertWebPushSubscription',
-      'deactivateWebPushSubscription', 'toggleLikePost', 'toggleLikeComment',
+      'deactivateWebPushSubscription', 'registerFcmToken', 'unregisterFcmToken',
+      'toggleLikePost', 'toggleLikeComment',
       'createPost', 'deletePost', 'addCommentToPost', 'deleteComment',
       'getCommentsForPost', 'toggleRepost', 'listUserPosts', 'listVideoPosts',
       'listProfilePosts', 'listUserReplies', 'listUserRallies',
@@ -765,6 +766,99 @@ export default {
         });
         if (error) return jsonError('Could not deactivate push subscription. Please try again.', 500);
         return Response.json(Boolean(data));
+      }
+
+      if (operation === 'registerFcmToken') {
+        if (
+          Object.keys(args).some((key) => !['token', 'platform', 'appId', 'userAgent'].includes(key)) ||
+          typeof args.token !== 'string'
+        ) {
+          return jsonError('Invalid FCM token request.', 400);
+        }
+        const token = args.token.trim();
+        const platform = typeof args.platform === 'string' ? args.platform.trim().toLowerCase() : 'android';
+        const appId = typeof args.appId === 'string' ? args.appId.trim() : 'com.lalao.app';
+        if (
+          token.length < 16 ||
+          token.length > 4096 ||
+          /\s/.test(token) ||
+          !['android', 'ios', 'web'].includes(platform) ||
+          appId.length === 0 ||
+          appId.length > 128
+        ) {
+          return jsonError('Invalid FCM token request.', 400);
+        }
+        const userAgent =
+          typeof args.userAgent === 'string' && args.userAgent.trim().length > 0
+            ? args.userAgent.trim().slice(0, 512)
+            : `${platform}/${appId}`;
+        const now = Date.now();
+
+        const { data: existingRows, error: lookupError } = await admin
+          .from('fcmTokens')
+          .select('_id,userId')
+          .eq('token', token);
+        if (lookupError) {
+          return jsonError('Could not register FCM token. Please try again.', 500);
+        }
+
+        const ownedRow = (existingRows ?? []).find((row) => row.userId === currentUser._id);
+        const foreignIds = (existingRows ?? [])
+          .filter((row) => row.userId !== currentUser._id)
+          .map((row) => row._id);
+
+        if (foreignIds.length > 0) {
+          const { error: cleanupError } = await admin
+            .from('fcmTokens')
+            .delete()
+            .in('_id', foreignIds);
+          if (cleanupError) {
+            return jsonError('Could not register FCM token. Please try again.', 500);
+          }
+        }
+
+        if (ownedRow) {
+          const { error: updateError } = await admin
+            .from('fcmTokens')
+            .update({ userAgent, updatedAt: now })
+            .eq('_id', ownedRow._id)
+            .eq('userId', currentUser._id);
+          if (updateError) {
+            return jsonError('Could not register FCM token. Please try again.', 500);
+          }
+        } else {
+          const { error: insertError } = await admin.from('fcmTokens').insert({
+            _id: crypto.randomUUID(),
+            userId: currentUser._id,
+            token,
+            userAgent,
+            createdAt: now,
+            updatedAt: now,
+          });
+          if (insertError) {
+            return jsonError('Could not register FCM token. Please try again.', 500);
+          }
+        }
+        return Response.json({ registered: true, platform, appId });
+      }
+
+      if (operation === 'unregisterFcmToken') {
+        if (Object.keys(args).length !== 1 || typeof args.token !== 'string') {
+          return jsonError('Invalid FCM token unregister request.', 400);
+        }
+        const token = args.token.trim();
+        if (token.length === 0 || token.length > 4096) {
+          return jsonError('Invalid FCM token unregister request.', 400);
+        }
+        const { error } = await admin
+          .from('fcmTokens')
+          .delete()
+          .eq('userId', currentUser._id)
+          .eq('token', token);
+        if (error) {
+          return jsonError('Could not unregister FCM token. Please try again.', 500);
+        }
+        return Response.json({ unregistered: true });
       }
 
       if (operation === 'toggleLikePost' || operation === 'toggleLikeComment') {
