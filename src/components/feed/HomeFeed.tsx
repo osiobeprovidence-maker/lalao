@@ -1,7 +1,14 @@
 
 import React, { useState, useRef, useCallback } from 'react';
 import { useLalao, FeedTab } from '../../context/LalaoContext';
-import { filterFollowingPosts, filterNearbyPosts } from '../../utils/feedFilters';
+import {
+  filterFollowingPosts,
+  filterNearbyPosts,
+  filterTopicsPosts,
+  rankForYouPosts,
+  computeTrendingTopics,
+  NIGERIAN_FIRST_TOPICS,
+} from '../../utils/feedFilters';
 import { PostItem } from './PostItem';
 import {
   MapPin,
@@ -90,6 +97,30 @@ const FeedSkeleton: React.FC = () => {
 
   // Pull to refresh state
   const [followingSubTab, setFollowingSubTab] = useState<string>('All');
+  const [selectedTopic, setSelectedTopic] = useState<string>('All');
+  const [followedTopics, setFollowedTopics] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('lalao_followed_topics');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const toggleFollowTopic = useCallback((topic: string) => {
+    setFollowedTopics((prev) => {
+      const exists = prev.some((t) => t.toLowerCase() === topic.toLowerCase());
+      const next = exists
+        ? prev.filter((t) => t.toLowerCase() !== topic.toLowerCase())
+        : [...prev, topic];
+      try {
+        localStorage.setItem('lalao_followed_topics', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
   const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
@@ -196,8 +227,13 @@ const FeedSkeleton: React.FC = () => {
 
   const hasJoinedCommunities = joinedCommunityIds.length > 0;
 
-  // Filter posts according to feed tab
+  const trendingTopics = computeTrendingTopics(posts, 6);
+
+  // Filter posts according to the 4 independent feed tabs: Topics, Nearby, Friends (following), For You
   const filteredPosts = (() => {
+    if (feedTab === 'topics') {
+      return filterTopicsPosts(posts, selectedTopic, followedTopics);
+    }
     if (feedTab === 'following') {
       return filterFollowingPosts(posts, followingSubTab);
     }
@@ -216,20 +252,17 @@ const FeedSkeleton: React.FC = () => {
     if (feedTab === 'community') {
       return posts.filter((post) => post.pageRefId !== undefined);
     }
-    return posts;
+    return rankForYouPosts(posts, {
+      followedTopics,
+      userLocationName: location.name,
+    });
   })();
 
-  const activeTopicTabs = (currentUser?.interests || []).map((t: string) => ({
-    id: t,
-    label: t.charAt(0).toUpperCase() + t.slice(1)
-  }));
-
   const tabs: { id: FeedTab; label: string }[] = [
-    { id: 'for_you', label: 'For You' },
-    { id: 'following', label: 'Following' },
-    ...(featureFlags?.communityEnabled ? [{ id: 'community' as FeedTab, label: 'Community' }] : []),
+    { id: 'topics', label: 'Topics' },
     { id: 'nearby', label: 'Nearby' },
-    ...activeTopicTabs,
+    { id: 'following', label: 'Friends' },
+    { id: 'for_you', label: 'For You' },
   ];
 
   const radiusPresets = [1, 3, 5, 10, 25, 50];
@@ -332,6 +365,75 @@ const FeedSkeleton: React.FC = () => {
         </div>
       </div>
 
+
+      {/* Topics Discovery Bar (Nigerian-first community topics + live trending) */}
+      {feedTab === 'topics' && (
+        <div
+          id="topics-discovery-bar"
+          className="bg-theme-surface border-b border-theme-divider/70 px-3 py-2.5 space-y-2"
+        >
+          {trendingTopics.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-theme-tertiary shrink-0 mr-1">
+                Trending
+              </span>
+              {trendingTopics.map((item) => {
+                const isSelected = selectedTopic.toLowerCase() === item.topic.toLowerCase();
+                return (
+                  <button
+                    key={item.topic}
+                    onClick={() => setSelectedTopic(isSelected ? 'All' : item.topic)}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#5E43F3] text-white'
+                        : 'bg-theme-surface-hover text-theme-secondary hover:text-theme-primary'
+                    }`}
+                  >
+                    #{item.topic}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <button
+              onClick={() => setSelectedTopic('All')}
+              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                selectedTopic === 'All'
+                  ? 'bg-[#5E43F3] text-white'
+                  : 'bg-theme-surface-hover text-theme-secondary'
+              }`}
+            >
+              All Topics
+            </button>
+            {NIGERIAN_FIRST_TOPICS.map((topic) => {
+              const isSelected = selectedTopic === topic;
+              const isFollowed = followedTopics.some((t) => t.toLowerCase() === topic.toLowerCase());
+              return (
+                <div key={topic} className="shrink-0 flex items-center rounded-full bg-theme-surface-hover overflow-hidden">
+                  <button
+                    onClick={() => setSelectedTopic(isSelected ? 'All' : topic)}
+                    className={`px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      isSelected ? 'bg-[#5E43F3] text-white' : 'text-theme-primary'
+                    }`}
+                  >
+                    {topic}
+                  </button>
+                  <button
+                    onClick={() => toggleFollowTopic(topic)}
+                    title={isFollowed ? `Unfollow ${topic}` : `Follow ${topic}`}
+                    className={`px-2 py-1.5 text-[11px] font-bold border-l border-theme-divider/60 cursor-pointer ${
+                      isFollowed ? 'text-[#5E43F3]' : 'text-theme-tertiary hover:text-theme-primary'
+                    }`}
+                  >
+                    {isFollowed ? <Check className="w-3.5 h-3.5" /> : '+'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Nearby Feed Discovery Scope Bar */}
       {feedTab === 'nearby' && (

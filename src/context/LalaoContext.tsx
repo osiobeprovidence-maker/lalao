@@ -82,7 +82,7 @@ export type NavTab =
   | 'rooms'
   | 'recent-searches'
   | 'ads';
-export type FeedTab = 'for_you' | 'following' | 'community' | 'nearby' | (string & {});
+export type FeedTab = 'topics' | 'nearby' | 'following' | 'for_you' | 'community' | (string & {});
 export type CreateOption = 'post' | 'rally' | 'page' | 'cycle' | 'group-chat' | 'group-cycle' | null;
 
 interface LalaoContextType {
