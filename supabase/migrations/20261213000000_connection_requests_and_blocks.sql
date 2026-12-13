@@ -65,3 +65,6 @@ CREATE POLICY "user_blocks_service_role_all"
   TO service_role
   USING (true)
   WITH CHECK (true);
+
+GRANT ALL ON TABLE public."connectionRequests" TO service_role;
+GRANT ALL ON TABLE public."userBlocks" TO service_role;

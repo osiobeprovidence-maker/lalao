@@ -185,16 +185,20 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end justify-center md:items-stretch md:justify-end p-0 animate-in fade-in duration-200"
+    >
       <div
-        className="w-full sm:max-w-md bg-[#F8F3EC] dark:bg-[#141414] rounded-t-3xl sm:rounded-3xl border border-black/[0.06] dark:border-white/[0.08] shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[750px] overflow-hidden animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full md:w-[448px] md:max-w-[480px] md:h-full bg-[#F8F3EC] dark:bg-[#141414] rounded-t-3xl md:rounded-none border-t md:border-t-0 md:border-l border-black/[0.06] dark:border-white/[0.08] shadow-2xl flex flex-col max-h-[88vh] md:max-h-none overflow-hidden animate-in slide-in-from-bottom-8 md:slide-in-from-right md:slide-in-from-bottom-0 duration-200 md:duration-300"
       >
         {/* Grabber indicator for mobile */}
-        <div className="sm:hidden pt-3 pb-1 flex justify-center">
+        <div className="md:hidden pt-3 pb-1 flex justify-center shrink-0">
           <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20" />
         </div>
 
-        {/* Modal Header */}
+        {/* Fixed Panel Header */}
         <div className="p-4 sm:p-5 border-b border-black/[0.04] dark:border-white/[0.06] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-[#5E43F3]/10 flex items-center justify-center text-[#5E43F3]">
@@ -205,7 +209,7 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
                 Add People
               </h2>
               <p className="text-xs text-theme-tertiary mt-0.5">
-                Find people to start a chat.
+                Find people to connect with.
               </p>
             </div>
           </div>
