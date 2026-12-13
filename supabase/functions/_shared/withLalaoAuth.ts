@@ -125,6 +125,62 @@ export function withLalaoAuth(
         });
         if (!ensureError && typeof ensuredUserId === 'string' && ensuredUserId) {
           currentUser = await repository.findUserById(ensuredUserId);
+        } else if (ensureError && principal.issuer.startsWith('https://securetoken.google.com/')) {
+          // Staging/preview Firebase projects (e.g. uselalaoapp-preview-c2ead) are not in the
+          // production-hardcoded RPC issuer check. Link by verified email or provision idempotently.
+          const normalizedEmail = typeof principal.email === 'string' ? principal.email.trim().toLowerCase() : '';
+          let targetUserId: string | null = null;
+
+          if (normalizedEmail && principal.emailVerified) {
+            const { data: emailMatch } = await admin
+              .from('users')
+              .select('_id')
+              .ilike('email', normalizedEmail)
+              .limit(1)
+              .maybeSingle();
+            if (emailMatch && typeof emailMatch._id === 'string') {
+              targetUserId = emailMatch._id;
+            }
+          }
+
+          const now = Date.now();
+          if (!targetUserId) {
+            const newId = crypto.randomUUID();
+            const rawName = (principal.name || normalizedEmail.split('@')[0] || 'Lalao Member').trim();
+            const baseUsername = rawName.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'lalao';
+            const username = `${baseUsername}_${newId.slice(0, 6)}`;
+            const { error: insertUserErr } = await admin.from('users').insert({
+              _id: newId,
+              tokenIdentifier: `${principal.issuer}|${principal.subject}`,
+              name: rawName,
+              username,
+              email: normalizedEmail || null,
+              avatarUrl: principal.picture ?? null,
+              userType: 'person',
+              followersCount: 0,
+              followingCount: 0,
+              createdAt: now,
+              updatedAt: now,
+            });
+            if (!insertUserErr) {
+              targetUserId = newId;
+            }
+          }
+
+          if (targetUserId) {
+            await admin.from('authIdentities').insert({
+              _id: crypto.randomUUID(),
+              userId: targetUserId,
+              provider: 'firebase',
+              issuer: principal.issuer,
+              subject: principal.subject,
+              email: normalizedEmail || null,
+              emailVerified: Boolean(principal.emailVerified),
+              createdAt: now,
+              updatedAt: now,
+            });
+            currentUser = await repository.findUserById(targetUserId);
+          }
         }
       }
       if (!currentUser) {
