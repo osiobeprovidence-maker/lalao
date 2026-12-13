@@ -37,6 +37,7 @@ import {
   filterMyRooms,
   type RoomsDiscoveryTab,
 } from '../../utils/roomsDiscovery';
+import { filterActiveRoomStatuses } from '../../utils/roomRolesAndStatuses';
 import type { User } from '../../types';
 
 type Room = {
@@ -126,7 +127,7 @@ export const LiveRoomsView: React.FC = () => {
   const audioChunksRef = useRef<BlobPart[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const composerRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const statusFileRef = useRef<HTMLInputElement | null>(null);
   const chatFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -528,33 +529,38 @@ export const LiveRoomsView: React.FC = () => {
           </div>
         )}
 
-        {/* ─── Member status strip ─── */}
-        <div className="flex items-center gap-3 overflow-x-auto border-b border-theme-divider p-3">
-          <button type="button" onClick={() => statusFileRef.current?.click()} aria-label="Add a status" className="group flex shrink-0 flex-col items-center gap-1">
-            <span className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-[#5E43F3]/50 bg-[#5E43F3]/10 text-[#5E43F3] transition-colors group-hover:bg-[#5E43F3] group-hover:text-white">
-              <Plus size={22} />
-            </span>
-            <span className="text-[10px] font-medium text-theme-tertiary">Status</span>
-          </button>
-          <input ref={statusFileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void submitStatus(file); event.target.value = ''; }} />
-          {(roomStatuses?.members ?? []).length === 0 && (
-            <p className="text-[11px] text-theme-tertiary">No statuses yet. Tap + to post the first one.</p>
-          )}
-          {(roomStatuses?.members ?? []).map((member: any) => (
-            <button key={member.id} type="button" onClick={() => setViewingStatus({ memberIdx: 0, storyIdx: flatStories.findIndex((entry) => entry.story._id === member.stories[0]._id) })} className="flex shrink-0 flex-col items-center gap-1">
-              <span className="rounded-full bg-gradient-to-tr from-[#818CF8] via-[#5E43F3] to-[#06B6D4] p-[2px]">
-                <Avatar src={member.avatarUrl} alt={member.name} size="md" className="border-2 border-theme-surface" />
-              </span>
-              {member.isOwn ?? false
-                ? <span className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary">You</span>
-                : <UserIdentity
-                    user={{ ...member, name: member.name.split(' ')[0] }}
-                    className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary"
-                    badgeSize="xs"
-                  />}
-            </button>
-          ))}
-        </div>
+        {/* ─── Conditional member status strip (hidden when 0 active statuses exist) ─── */}
+        <input ref={statusFileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void submitStatus(file); event.target.value = ''; }} />
+        {(() => {
+          const activeMembers = (roomStatuses?.members ?? []).filter(
+            (m: any) => filterActiveRoomStatuses(m?.stories ?? []).length > 0,
+          );
+          if (activeMembers.length === 0) return null;
+          return (
+            <div className="flex items-center gap-3 overflow-x-auto border-b border-theme-divider p-3">
+              <button type="button" onClick={() => statusFileRef.current?.click()} aria-label="Add a status" className="group flex shrink-0 flex-col items-center gap-1">
+                <span className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-[#5E43F3]/50 bg-[#5E43F3]/10 text-[#5E43F3] transition-colors group-hover:bg-[#5E43F3] group-hover:text-white">
+                  <Plus size={22} />
+                </span>
+                <span className="text-[10px] font-medium text-theme-tertiary">Add Status</span>
+              </button>
+              {activeMembers.map((member: any) => (
+                <button key={member.id} type="button" onClick={() => setViewingStatus({ memberIdx: 0, storyIdx: flatStories.findIndex((entry) => entry.story._id === member.stories[0]._id) })} className="flex shrink-0 flex-col items-center gap-1">
+                  <span className="rounded-full bg-gradient-to-tr from-[#818CF8] via-[#5E43F3] to-[#06B6D4] p-[2px]">
+                    <Avatar src={member.avatarUrl} alt={member.name} size="md" className="border-2 border-theme-surface" />
+                  </span>
+                  {member.isOwn ?? false
+                    ? <span className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary">You</span>
+                    : <UserIdentity
+                        user={{ ...member, name: member.name.split(' ')[0] }}
+                        className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary"
+                        badgeSize="xs"
+                      />}
+                </button>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* ─── Chat ─── */}
         {error && <p role="alert" className="m-3 rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
@@ -674,8 +680,8 @@ export const LiveRoomsView: React.FC = () => {
               </div>
             )}
 
-            {/* Composer */}
-            <form onSubmit={submitMessage} className="flex items-center gap-2 border-t border-theme-divider p-3">
+            {/* Expanding Multiline Mobile-First Composer */}
+            <form onSubmit={submitMessage} className="sticky bottom-0 z-10 flex items-end gap-2 border-t border-theme-divider bg-theme-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <input ref={chatFileRef} type="file" accept="image/*,video/*" capture="environment" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadAndSend(file); event.target.value = ''; }} />
               <button type="button" onClick={() => chatFileRef.current?.click()} aria-label="Attach photo or video" className="rounded-lg p-2 text-theme-tertiary hover:bg-theme-surface-hover hover:text-theme-primary">
                 <ImageIcon size={18} />
@@ -693,9 +699,42 @@ export const LiveRoomsView: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <input ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message" maxLength={4000} placeholder="Message · @mention members · #topic" className="min-w-0 flex-1 rounded-xl border border-theme-divider bg-theme-base px-4 py-2.5 text-sm text-theme-primary outline-none focus:border-[#5E43F3]" />
+                  <textarea
+                    ref={composerRef}
+                    rows={1}
+                    value={draft}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      const el = event.target;
+                      el.style.height = 'auto';
+                      el.style.height = `${Math.min(120, el.scrollHeight)}px`;
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        if (draft.trim() && !busy) {
+                          void submitMessage(event as unknown as React.FormEvent);
+                          if (composerRef.current) composerRef.current.style.height = 'auto';
+                        }
+                      }
+                    }}
+                    aria-label="Message"
+                    maxLength={4000}
+                    placeholder="Message · @mention members · #topic"
+                    className="min-w-0 flex-1 resize-none rounded-xl border border-theme-divider bg-theme-base px-4 py-2.5 text-sm text-theme-primary outline-none focus:border-[#5E43F3] max-h-[120px] leading-snug"
+                  />
                   <button type="button" onClick={() => void startRecording()} aria-label="Record voice note" className="rounded-lg p-2 text-theme-tertiary hover:bg-theme-surface-hover hover:text-theme-primary"><Mic size={18} /></button>
-                  <button type="submit" disabled={busy || !draft.trim()} aria-label="Send message" className="rounded-lg bg-[#5E43F3] p-2 text-white disabled:opacity-50"><Send size={18} /></button>
+                  <button
+                    type="submit"
+                    disabled={busy || !draft.trim()}
+                    onClick={() => {
+                      if (composerRef.current) composerRef.current.style.height = 'auto';
+                    }}
+                    aria-label="Send message"
+                    className="rounded-lg bg-[#5E43F3] p-2 text-white disabled:opacity-50"
+                  >
+                    <Send size={18} />
+                  </button>
                 </>
               )}
             </form>
