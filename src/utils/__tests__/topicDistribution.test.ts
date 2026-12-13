@@ -178,3 +178,38 @@ test('9: Private and moderated/hidden posts never leak into Topics or For You', 
     assert.ok(!list.some((p) => p.id === 'moderated_post'));
   }
 });
+
+test('10: Anime post (via contentTopics or legacy audience=anime) appears in All Topics and Anime feed', () => {
+  const animeByContentTopic = {
+    id: 'anime_ct',
+    author: makeAuthor('u_anime1', false, 120),
+    content: 'Best anime arc of all time?',
+    contentTopics: ['Anime'],
+    likesCount: 2,
+    commentsCount: 1,
+    repostsCount: 0,
+    location: 'Abuja',
+    audience: 'everyone',
+    moderationStatus: 'approved',
+  };
+  const animeByLegacyAudience = {
+    id: 'anime_aud',
+    author: makeAuthor('u_anime2', false, 80),
+    content: 'Just finished Attack on Titan!',
+    contentTopics: [],
+    likesCount: 1,
+    commentsCount: 0,
+    repostsCount: 0,
+    location: 'Lagos',
+    audience: 'anime',
+    moderationStatus: 'approved',
+  };
+  const sample = [...basePosts, animeByContentTopic, animeByLegacyAudience];
+  const allTopics = filterTopicsPosts(sample, 'All');
+  const animeOnly = filterTopicsPosts(sample, 'Anime');
+
+  assert.ok(allTopics.some((p) => p.id === 'anime_ct'));
+  assert.ok(allTopics.some((p) => p.id === 'anime_aud'));
+  assert.ok(animeOnly.some((p) => p.id === 'anime_ct'));
+  assert.ok(animeOnly.some((p) => p.id === 'anime_aud'));
+});

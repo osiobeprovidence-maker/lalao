@@ -176,12 +176,32 @@ export const DEFAULT_FOR_YOU_CONFIG: ForYouRecommendationConfig = {
   minTopicRecommendationScore: 18,
 };
 
+const NON_TOPIC_AUDIENCES = new Set([
+  'everyone',
+  'public',
+  'nearby',
+  'community',
+  'closefriends',
+  'private',
+  'only_me',
+  'followers_only',
+]);
+
+function extractPostTopicKeys(post: { contentTopics?: string[]; audience?: string }): string[] {
+  const keys = (post.contentTopics || []).map(normalizeTopicKey).filter(Boolean);
+  const aud = normalizeTopicKey(post.audience || '');
+  if (aud && !NON_TOPIC_AUDIENCES.has(aud) && !keys.includes(aud)) {
+    keys.push(aud);
+  }
+  return keys;
+}
+
 function isPubliclyDiscoverable(post: {
   audience?: string;
   moderationStatus?: string;
 }): boolean {
   const audience = (post.audience || 'public').toLowerCase();
-  if (audience === 'private' || audience === 'only_me' || audience === 'followers_only') {
+  if (audience === 'private' || audience === 'only_me' || audience === 'followers_only' || audience === 'closefriends') {
     return false;
   }
   const mod = (post.moderationStatus || 'approved').toLowerCase();
@@ -191,11 +211,89 @@ function isPubliclyDiscoverable(post: {
   return true;
 }
 
+export interface TrendingHashtagStat {
+  hashtag: string;
+  postCount: number;
+  engagementScore: number;
+}
+
 /**
- * Primary placement for the Topics feed (interest-based, NEVER radius-restricted):
+ * Extracts independent user-generated #hashtags from post text.
+ * Hashtags never create topics or assign posts to topic feeds.
+ */
+export function extractHashtags(text: string | undefined | null): string[] {
+  if (!text) return [];
+  const matches = text.match(/#([a-zA-Z0-9_]{2,50})/g) || [];
+  const unique = new Set<string>();
+  for (const m of matches) {
+    unique.add(m.slice(1).toLowerCase());
+  }
+  return Array.from(unique);
+}
+
+/**
+ * Computes trending hashtags independently from post captions (separate from platform Topics).
+ */
+export function computeTrendingHashtags<
+  T extends Pick<Post, 'likesCount' | 'commentsCount' | 'repostsCount'> & {
+    text?: string;
+    content?: string;
+  },
+>(posts: T[], limit: number = 8): TrendingHashtagStat[] {
+  const stats = new Map<string, TrendingHashtagStat>();
+  for (const post of posts) {
+    const hashtags = extractHashtags(post.text ?? post.content);
+    const engagement =
+      (post.likesCount || 0) + (post.commentsCount || 0) * 2 + (post.repostsCount || 0) * 3;
+    for (const tag of hashtags) {
+      const existing = stats.get(tag);
+      if (existing) {
+        existing.postCount += 1;
+        existing.engagementScore += Math.max(1, engagement);
+      } else {
+        stats.set(tag, {
+          hashtag: tag,
+          postCount: 1,
+          engagementScore: Math.max(1, engagement),
+        });
+      }
+    }
+  }
+  return Array.from(stats.values())
+    .sort((a, b) => b.engagementScore - a.engagementScore || b.postCount - a.postCount)
+    .slice(0, limit);
+}
+
+/**
+ * Filters posts for a hashtag-specific feed strictly by #hashtag presence in post captions.
+ */
+export function filterHashtagPosts<
+  T extends {
+    id?: string;
+    text?: string;
+    content?: string;
+    audience?: string;
+    moderationStatus?: string;
+  },
+>(posts: T[], hashtag: string): T[] {
+  const target = hashtag.replace(/^#/, '').trim().toLowerCase();
+  if (!target) return [];
+  const seenIds = new Set<string>();
+  return posts.filter((post) => {
+    if (!isPubliclyDiscoverable(post)) return false;
+    if (post.id) {
+      if (seenIds.has(post.id)) return false;
+      seenIds.add(post.id);
+    }
+    return extractHashtags(post.text ?? post.content).includes(target);
+  });
+}
+
+/**
+ * Primary placement for the Topics feed (interest-based, NEVER radius-restricted, NEVER hashtag-driven):
  * - Excludes private or moderated/hidden posts.
- * - When a specific topic is selected, returns all public posts assigned to that topic.
- * - When 'All' is selected, returns all public topic-assigned posts, prioritizing followed topics first.
+ * - Matches ONLY explicit topic assignments (contentTopics or legacy topic audience).
+ * - Hashtags in post captions NEVER automatically assign a post to a topic feed.
  */
 export function filterTopicsPosts<
   T extends Pick<Post, 'contentTopics' | 'content'> & {
@@ -222,23 +320,19 @@ export function filterTopicsPosts<
 
   if (target !== 'all' && target.length > 0) {
     return discoverable.filter((post) => {
-      const topics = (post.contentTopics || []).map(normalizeTopicKey);
-      if (topics.some((t) => t === target || t.includes(target) || target.includes(t))) {
-        return true;
-      }
-      const haystack = `${post.topicTitle || ''} ${post.content || ''}`.toLowerCase();
-      return haystack.includes(target);
+      const topics = extractPostTopicKeys(post);
+      return topics.some((t) => t === target || t.includes(target) || target.includes(t));
     });
   }
 
-  // All Topics: primary home for all posts assigned to at least one topic
-  const topicAssigned = discoverable.filter((post) => (post.contentTopics || []).length > 0);
+  // All Topics: primary home for all posts assigned to at least one topic (via contentTopics or legacy topic audience)
+  const topicAssigned = discoverable.filter((post) => extractPostTopicKeys(post).length > 0);
   const followedSet = new Set(followedTopics.map(normalizeTopicKey));
   if (followedSet.size > 0) {
     const matched: T[] = [];
     const rest: T[] = [];
     for (const post of topicAssigned) {
-      const topics = (post.contentTopics || []).map(normalizeTopicKey);
+      const topics = extractPostTopicKeys(post);
       if (topics.some((t) => followedSet.has(t))) {
         matched.push(post);
       } else {
