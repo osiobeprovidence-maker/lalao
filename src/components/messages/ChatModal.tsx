@@ -22,6 +22,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { createLalaoSupabaseClient } from '../../lib/supabase';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
@@ -512,15 +513,43 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const roomId = roomChat?.isChatroom ? String(roomChat._id ?? roomChat.id ?? (conv as any)?.groupChatId ?? '') : '';
   const isBackendConversation = Boolean(activeChatId && !activeChatId.startsWith('conv_') && !activeChatId.startsWith('mock_'));
   const [messageLimit, setMessageLimit] = useState(50);
+  const [realtimeTick, setRealtimeTick] = useState(0);
+
   useEffect(() => {
     setMessageLimit(50);
   }, [activeChatId]);
+
+  // Subscribe to Supabase Realtime INSERTs for the active conversation so recipients receive messages immediately
+  useEffect(() => {
+    if (!isBackendConversation || !activeChatId) return;
+    const sb = createLalaoSupabaseClient();
+    if (!sb) return;
+    const channel = sb
+      .channel(`direct-chat-${activeChatId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversationId=eq.${activeChatId}`,
+        },
+        () => {
+          setRealtimeTick((t) => t + 1);
+        },
+      )
+      .subscribe();
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  }, [isBackendConversation, activeChatId]);
+
   const messagesResponse = useBackendQuery<any>(
     null,
     'app-social',
     'getConversationMessages',
     isBackendConversation && activeChatId
-      ? { conversationId: activeChatId, limit: messageLimit }
+      ? { conversationId: activeChatId, limit: messageLimit, _rt: realtimeTick }
       : 'skip',
   );
   const paginatedMessages = useMemo(() => {

@@ -3005,7 +3005,14 @@ const toggleLikePostMutation = useSocialBackendMutation(
         fileName: options?.fileName,
         fileSize: options?.fileSize,
         viewOnce: options?.viewOnce,
-      }).catch(console.error);
+      })
+        .then(() => {
+          backendConversations?.refetch?.();
+        })
+        .catch((err: any) => {
+          console.error('[sendDirectMessage] Failed to send message:', err);
+          triggerShareToast(err?.message || 'Could not send message. Please try again.');
+        });
     }
   };
 

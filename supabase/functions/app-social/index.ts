@@ -521,7 +521,7 @@ export default {
           otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
           pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
           groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
-          admin.from('messages').select('*').in('conversationId', convIds).eq('isDeleted', false).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
+          admin.from('messages').select('*').in('conversationId', convIds).neq('isDeleted', true).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
         ]);
 
         const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
