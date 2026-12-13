@@ -17,7 +17,8 @@ export interface DrawStroke {
 
 export interface StickerLayer {
   id: string;
-  emoji: string;
+  emoji?: string;
+  imageUrl?: string;
   x: number; // normalized 0..1
   y: number; // normalized 0..1
   scale: number;
@@ -336,16 +337,35 @@ export async function renderEditedImageToBlob(
     drawShapeOnContext(ctx, shape, outputWidth, outputHeight);
   }
 
-  // 5. Draw stickers
+  // 5. Draw stickers (both image stickers and Unicode emojis)
   for (const sticker of snapshot.stickers) {
     ctx.save();
     ctx.translate(sticker.x * outputWidth, sticker.y * outputHeight);
     ctx.rotate((sticker.rotation * Math.PI) / 180);
-    const fontPx = Math.round((48 * sticker.scale / 360) * outputWidth);
-    ctx.font = `${fontPx}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(sticker.emoji, 0, 0);
+    if (sticker.imageUrl) {
+      try {
+        const sImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.crossOrigin = 'anonymous';
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = sticker.imageUrl!;
+        });
+        const maxDim = (96 * sticker.scale / 360) * outputWidth;
+        const ratio = Math.min(maxDim / sImg.naturalWidth, maxDim / sImg.naturalHeight);
+        const w = sImg.naturalWidth * ratio;
+        const h = sImg.naturalHeight * ratio;
+        ctx.drawImage(sImg, -w / 2, -h / 2, w, h);
+      } catch {
+        // Skip broken image sticker gracefully
+      }
+    } else if (sticker.emoji) {
+      const fontPx = Math.round((48 * sticker.scale / 360) * outputWidth);
+      ctx.font = `${fontPx}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(sticker.emoji, 0, 0);
+    }
     ctx.restore();
   }
 

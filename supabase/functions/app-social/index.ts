@@ -170,6 +170,7 @@ export default {
       'listActiveRallies', 'createRally', 'toggleJoinRally',
       'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'deleteStory',
       'getCycleSettings', 'updateCycleSettings', 'listCycleAudioLibrary', 'uploadCycleAudio',
+      'listUserStickers', 'addUserSticker', 'renameStickerCollection', 'deleteUserSticker',
       'createReport', 'submitCommunitySuggestion',
       'listSounds', 'getSoundById', 'listVideosUsingSound', 'createSound', 'deleteSound', 'toggleFavouriteSound',
       'getSponsoredPlacement', 'getGroupAdPlacement', 'recordAdImpression', 'recordAdClick',
@@ -2383,6 +2384,76 @@ export default {
           const { error: aErr } = await admin.from('cycleAudioLibrary').insert(row);
           if (aErr) return jsonError('Could not save audio to library.', 500);
           return Response.json({ id, ...row });
+        }
+
+        if (operation === 'listUserStickers') {
+          const { data: rows } = await admin
+            .from('userStickers')
+            .select('*')
+            .eq('userId', currentUser._id)
+            .order('createdAt', { ascending: false })
+            .limit(200);
+          const list = (rows ?? []).map((r: any) => ({
+            id: r._id,
+            collectionName: r.collectionName || 'My Stickers',
+            title: r.title || 'Sticker',
+            imageUrl: r.imageUrl,
+            mimeType: r.mimeType || 'image/png',
+            createdAt: r.createdAt,
+          }));
+          const collections = [...new Set(list.map((s) => s.collectionName))];
+          return Response.json({ stickers: list, collections });
+        }
+
+        if (operation === 'addUserSticker') {
+          const imageUrl = typeof args.imageUrl === 'string' ? args.imageUrl.trim() : '';
+          const mimeType = typeof args.mimeType === 'string' ? args.mimeType.trim().toLowerCase() : 'image/png';
+          const allowedMimes = new Set(['image/png', 'image/webp', 'image/gif']);
+          if (!imageUrl || !allowedMimes.has(mimeType)) {
+            return jsonError('Only PNG, WebP, and GIF sticker images are supported.', 400);
+          }
+          const collectionName = typeof args.collectionName === 'string' && args.collectionName.trim()
+            ? args.collectionName.trim().slice(0, 40)
+            : 'My Stickers';
+          const title = typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim().slice(0, 60)
+            : 'Sticker';
+          const id = `stk_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            userId: currentUser._id,
+            collectionName,
+            title,
+            imageUrl,
+            mimeType,
+            createdAt: now,
+          };
+          const { error: insErr } = await admin.from('userStickers').insert(row);
+          if (insErr) return jsonError(insErr.message || 'Could not save sticker.', 500);
+          return Response.json({ id, collectionName, title, imageUrl, mimeType, createdAt: now });
+        }
+
+        if (operation === 'renameStickerCollection') {
+          const oldName = typeof args.oldName === 'string' ? args.oldName.trim() : '';
+          const newName = typeof args.newName === 'string' ? args.newName.trim().slice(0, 40) : '';
+          if (!oldName || !newName) return jsonError('Both oldName and newName are required.', 400);
+          await admin
+            .from('userStickers')
+            .update({ collectionName: newName })
+            .eq('userId', currentUser._id)
+            .eq('collectionName', oldName);
+          return Response.json({ renamed: true, oldName, newName });
+        }
+
+        if (operation === 'deleteUserSticker') {
+          const stickerId = typeof args.stickerId === 'string' ? args.stickerId.trim() : '';
+          if (!stickerId) return jsonError('Sticker ID is required.', 400);
+          await admin
+            .from('userStickers')
+            .delete()
+            .eq('_id', stickerId)
+            .eq('userId', currentUser._id);
+          return Response.json({ deleted: true, id: stickerId });
         }
 
         if (operation === 'createGroupCycle') {

@@ -13,11 +13,15 @@ import {
   Square,
   Trash2,
   Check,
+  Plus,
+  FolderOpen,
+  Pencil,
 } from 'lucide-react';
+import unicodeEmojiData from 'unicode-emoji-json';
 import { api } from '../../../convex/_generated/api';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { useBackendMutation } from '../../hooks/useSupabaseBackend';
-import { EDITOR_STICKERS, validateCycleLinkUrl } from '../../utils/cycleEditorEngine';
+import { validateCycleLinkUrl } from '../../utils/cycleEditorEngine';
 
 export interface CycleAudioSelection {
   id: string;
@@ -28,6 +32,7 @@ export interface CycleAudioSelection {
 
 interface CycleCreativeToolsPanelProps {
   onInsertSticker: (emoji: string) => void;
+  onInsertImageSticker?: (imageUrl: string) => void;
   onInsertLink: (url: string) => void;
   onInsertLocation: (label: string) => void;
   onInsertWeather: (label: string) => void;
@@ -47,18 +52,39 @@ type CreativeMode =
   | 'photo'
   | 'audio';
 
-const EMOJI_CATEGORIES: Array<{ id: string; label: string; icon: string; items: string[] }> = [
-  { id: 'faces', label: 'Faces', icon: '😀', items: ['😀', '😂', '😍', '😎', '🤩', '🥳', '😭', '🤯', '🙏', '🔥', '💯', '❤️'] },
-  { id: 'animals', label: 'Animals', icon: '🦁', items: ['🦁', '🐶', '🐱', '🦋', '🦅', '🐬', '🐢', '🦄'] },
-  { id: 'food', label: 'Food', icon: '🍕', items: ['🍕', '🍔', '🍗', '🍚', '🍹', '☕', '🎂', '🍉'] },
-  { id: 'activities', label: 'Activities', icon: '⚽️', items: ['⚽️', '🏀', '🎵', '🎸', '🎮', '🎬', '🏆', '🎉'] },
-  { id: 'travel', label: 'Places', icon: '✈️', items: ['✈️', '🚗', '🏖️', '🌍', '🏙️', '🚀', '⛽', '🗺️'] },
-  { id: 'symbols', label: 'Symbols', icon: '✨', items: ['✨', '💙', '⭐', '⚡', '💬', '📍', '🔗', '✅'] },
-  { id: 'flags', label: 'Flags', icon: '🇳🇬', items: ['🇳🇬', '🇬🇭', '🇰🇪', '🇿🇦', '🇬🇧', '🇺🇸', '🇨🇦', '🇫🇷'] },
-];
+const UNICODE_EMOJI_GROUPS = [
+  { id: 'Smileys & Emotion', icon: '😀', label: 'Smileys & Emotion' },
+  { id: 'People & Body', icon: '👋', label: 'People & Body' },
+  { id: 'Animals & Nature', icon: '🦁', label: 'Animals & Nature' },
+  { id: 'Food & Drink', icon: '🍕', label: 'Food & Drink' },
+  { id: 'Travel & Places', icon: '✈️', label: 'Travel & Places' },
+  { id: 'Activities', icon: '⚽️', label: 'Activities' },
+  { id: 'Objects', icon: '💡', label: 'Objects' },
+  { id: 'Symbols', icon: '✨', label: 'Symbols' },
+  { id: 'Flags', icon: '🇳🇬', label: 'Flags' },
+] as const;
+
+const SKIN_TONES = [
+  { id: '', label: 'Default', swatch: '#FBBF24' },
+  { id: '\u{1F3FB}', label: 'Light', swatch: '#FDE2C8' },
+  { id: '\u{1F3FC}', label: 'Medium-Light', swatch: '#E2B48E' },
+  { id: '\u{1F3FD}', label: 'Medium', swatch: '#C68B59' },
+  { id: '\u{1F3FE}', label: 'Medium-Dark', swatch: '#8D5524' },
+  { id: '\u{1F3FF}', label: 'Dark', swatch: '#4A2C16' },
+] as const;
+
+const ALL_UNICODE_EMOJIS = Object.entries(
+  unicodeEmojiData as Record<string, { name: string; group: string; skin_tone_support?: boolean }>,
+).map(([char, meta]) => ({
+  char,
+  name: meta.name || '',
+  group: meta.group || 'Symbols',
+  skinToneSupport: Boolean(meta.skin_tone_support),
+}));
 
 export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = ({
   onInsertSticker,
+  onInsertImageSticker,
   onInsertLink,
   onInsertLocation,
   onInsertWeather,
@@ -70,7 +96,35 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
   // Single active creative mode: only ONE panel is visible at a time
   const [activeMode, setActiveMode] = useState<CreativeMode>('stickers');
   const [search, setSearch] = useState('');
-  const [emojiCategory, setEmojiCategory] = useState('faces');
+  const [emojiCategory, setEmojiCategory] = useState<string>('Smileys & Emotion');
+  const [skinTone, setSkinTone] = useState<string>('');
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('lalao_recent_emojis');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // User-managed Sticker Library state
+  const [stickerSubTab, setStickerSubTab] = useState<'my_stickers' | 'collections' | 'add'>('my_stickers');
+  const [stickerRefreshKey, setStickerRefreshKey] = useState(0);
+  const [stickerCollectionName, setStickerCollectionName] = useState('My Stickers');
+  const [selectedCollectionFilter, setSelectedCollectionFilter] = useState<string | null>(null);
+  const [renamingCollection, setRenamingCollection] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [uploadingSticker, setUploadingSticker] = useState(false);
+  const stickerFileRef = useRef<HTMLInputElement | null>(null);
+
+  const { data: userStickerData } = useSocialBackendQuery<{
+    stickers: Array<{ id: string; collectionName: string; title: string; imageUrl: string; mimeType: string }>;
+    collections: string[];
+  }>(api.social.getDiscoverablePeople, 'listUserStickers', {}, stickerRefreshKey, activeMode === 'stickers');
+
+  const addUserStickerMutation = useBackendMutation(null, 'app-social', 'addUserSticker');
+  const renameCollectionMutation = useBackendMutation(null, 'app-social', 'renameStickerCollection');
+  const deleteUserStickerMutation = useBackendMutation(null, 'app-social', 'deleteUserSticker');
 
   // Link state
   const [linkInput, setLinkInput] = useState('');
@@ -287,8 +341,75 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
     setRecordingSeconds(0);
   };
 
-  const activeEmojiList =
-    EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.items ?? EMOJI_CATEGORIES[0].items;
+  const handleUploadStickerFile = async (file: File) => {
+    const allowed = ['image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) {
+      onToast('Only PNG, WebP, and GIF sticker images are supported.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onToast('Sticker image must be under 5 MB.');
+      return;
+    }
+    setUploadingSticker(true);
+    try {
+      const uploadMeta: any = await generateUploadUrl({});
+      const signedUrl = typeof uploadMeta === 'string' ? uploadMeta : uploadMeta?.uploadUrl;
+      if (!signedUrl) throw new Error('Unable to generate upload URL');
+      const res = await fetch(signedUrl, {
+        method: typeof uploadMeta === 'string' ? 'POST' : 'PUT',
+        headers: { 'Content-Type': file.type },
+        body: file,
+      });
+      if (!res.ok) throw new Error('Sticker upload failed');
+      const imageUrl = uploadMeta?.publicUrl;
+      if (!imageUrl) throw new Error('Sticker URL unavailable');
+      const title = file.name.replace(/\.[^/.]+$/, '').slice(0, 50) || 'Sticker';
+      await addUserStickerMutation({
+        imageUrl,
+        mimeType: file.type,
+        collectionName: stickerCollectionName.trim() || 'My Stickers',
+        title,
+      });
+      setStickerRefreshKey((k) => k + 1);
+      setStickerSubTab('my_stickers');
+      onToast('Sticker added to your library!');
+    } catch (err: any) {
+      onToast(err?.message || 'Could not upload sticker');
+    } finally {
+      setUploadingSticker(false);
+    }
+  };
+
+  const handleSelectEmoji = (char: string) => {
+    onInsertSticker(char);
+    setRecentEmojis((prev) => {
+      const next = [char, ...prev.filter((e) => e !== char)].slice(0, 18);
+      try {
+        localStorage.setItem('lalao_recent_emojis', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const userStickers = userStickerData?.stickers ?? [];
+  const userCollections = userStickerData?.collections ?? [];
+  const visibleStickers = userStickers.filter((s) => {
+    const matchesCol = !selectedCollectionFilter || s.collectionName === selectedCollectionFilter;
+    const q = search.trim().toLowerCase();
+    const matchesQ = !q || s.title.toLowerCase().includes(q) || s.collectionName.toLowerCase().includes(q);
+    return matchesCol && matchesQ;
+  });
+
+  const filteredUnicodeEmojis = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const base = q
+      ? ALL_UNICODE_EMOJIS.filter(
+          (e) => e.name.toLowerCase().includes(q) || e.group.toLowerCase().includes(q),
+        )
+      : ALL_UNICODE_EMOJIS.filter((e) => e.group === emojiCategory);
+    return base.slice(0, 120);
+  }, [search, emojiCategory]);
 
   return (
     <div className="space-y-3">
@@ -347,71 +468,289 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
 
       {/* CONTEXT-AWARE PANEL: ONLY the active tool's interface renders below */}
 
+      {/* STRICTLY SEPARATED USER-MANAGED STICKER LIBRARY (ZERO EMOJIS AS PLACEHOLDERS) */}
       {activeMode === 'stickers' && (
         <div className="space-y-2.5">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search stickers..."
-              className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-            />
-          </div>
-          <div className="grid grid-cols-6 gap-1.5">
-            {EDITOR_STICKERS.map((emoji) => (
+          <input
+            ref={stickerFileRef}
+            type="file"
+            accept="image/png,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleUploadStickerFile(f);
+              e.target.value = '';
+            }}
+          />
+
+          {/* Sub-tabs: My Stickers | My Collections | Add Stickers */}
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: 'my_stickers', label: 'My Stickers' },
+                { id: 'collections', label: 'Collections' },
+                { id: 'add', label: '+ Add' },
+              ] as const
+            ).map((st) => (
               <button
-                key={emoji}
+                key={st.id}
                 type="button"
-                onClick={() => onInsertSticker(emoji)}
-                className="h-9 rounded-lg bg-white/5 hover:bg-white/15 text-xl flex items-center justify-center cursor-pointer"
+                onClick={() => {
+                  setStickerSubTab(st.id);
+                  if (st.id === 'my_stickers') setSelectedCollectionFilter(null);
+                }}
+                className={`flex-1 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  stickerSubTab === st.id
+                    ? 'bg-[#2563EB] text-white'
+                    : 'bg-white/5 text-white/65 hover:bg-white/10'
+                }`}
               >
-                {emoji}
+                {st.label}
               </button>
             ))}
           </div>
+
+          {stickerSubTab === 'add' ? (
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-2.5">
+              <span className="block text-xs font-bold text-white">Upload Sticker Image</span>
+              <p className="text-[11px] text-white/55">
+                Supports PNG, transparent PNG, WebP, and GIF (max 5 MB).
+              </p>
+              <input
+                type="text"
+                value={stickerCollectionName}
+                onChange={(e) => setStickerCollectionName(e.target.value)}
+                placeholder="Collection name (e.g. My Stickers)"
+                className="w-full rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white focus:border-[#3B82F6] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={uploadingSticker}
+                onClick={() => stickerFileRef.current?.click()}
+                className="w-full py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {uploadingSticker ? 'Uploading...' : 'Choose Sticker File'}
+              </button>
+            </div>
+          ) : stickerSubTab === 'collections' ? (
+            <div className="space-y-1.5">
+              {userCollections.length === 0 ? (
+                <div className="py-5 text-center space-y-2 rounded-xl bg-white/[0.03] border border-white/10 px-3">
+                  <p className="text-xs font-semibold text-white/75">No sticker collections yet.</p>
+                  <button
+                    type="button"
+                    onClick={() => setStickerSubTab('add')}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Stickers
+                  </button>
+                </div>
+              ) : (
+                userCollections.map((col) => (
+                  <div
+                    key={col}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2"
+                  >
+                    {renamingCollection === col ? (
+                      <div className="flex items-center gap-1 flex-1">
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          className="flex-1 rounded bg-black/50 border border-white/15 px-2 py-1 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (renameDraft.trim()) {
+                              await renameCollectionMutation({ oldName: col, newName: renameDraft.trim() });
+                              setStickerRefreshKey((k) => k + 1);
+                            }
+                            setRenamingCollection(null);
+                          }}
+                          className="p-1 rounded bg-[#2563EB] text-white cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCollectionFilter(col);
+                            setStickerSubTab('my_stickers');
+                          }}
+                          className="flex items-center gap-2 text-xs font-semibold text-white truncate cursor-pointer"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />
+                          <span className="truncate">{col}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingCollection(col);
+                            setRenameDraft(col);
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-white/60 cursor-pointer"
+                          title="Rename collection"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : userStickers.length === 0 ? (
+            <div className="py-6 text-center space-y-2.5 rounded-xl bg-white/[0.03] border border-white/10 px-3">
+              <p className="text-xs font-semibold text-white/80">No stickers available yet.</p>
+              <button
+                type="button"
+                onClick={() => setStickerSubTab('add')}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Stickers
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search my stickers..."
+                  className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+                />
+              </div>
+              <div className="grid grid-cols-4 gap-2 max-h-44 overflow-y-auto">
+                {visibleStickers.map((stk) => (
+                  <div key={stk.id} className="relative group rounded-xl bg-white/5 p-1.5 border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => onInsertImageSticker?.(stk.imageUrl)}
+                      className="w-full aspect-square flex items-center justify-center cursor-pointer"
+                      title={stk.title}
+                    >
+                      <img src={stk.imageUrl} alt={stk.title} className="max-w-full max-h-full object-contain" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        await deleteUserStickerMutation({ stickerId: stk.id });
+                        setStickerRefreshKey((k) => k + 1);
+                        onToast('Sticker deleted');
+                      }}
+                      className="absolute -top-1 -right-1 hidden group-hover:flex w-5 h-5 rounded-full bg-rose-600 text-white items-center justify-center cursor-pointer"
+                      title="Delete sticker"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
+      {/* COMPLETE OFFICIAL UNICODE EMOJI LIBRARY (9 Categories + Skin Tones + Recent + Search) */}
       {activeMode === 'emoji' && (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search emoji..."
+              placeholder="Search all Unicode emojis..."
               className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
             />
           </div>
+
+          {/* Skin Tone Variations */}
+          <div className="flex items-center justify-between gap-1 px-0.5">
+            <span className="text-[10px] font-semibold text-white/50">Skin tone</span>
+            <div className="flex items-center gap-1.5">
+              {SKIN_TONES.map((st) => (
+                <button
+                  key={st.label}
+                  type="button"
+                  onClick={() => setSkinTone(st.id)}
+                  title={st.label}
+                  className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                    skinTone === st.id ? 'ring-2 ring-[#3B82F6] scale-110' : 'opacity-75 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: st.swatch }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* 9 Official Unicode Categories */}
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-            {EMOJI_CATEGORIES.map((cat) => (
+            {UNICODE_EMOJI_GROUPS.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => setEmojiCategory(cat.id)}
+                onClick={() => {
+                  setEmojiCategory(cat.id);
+                  setSearch('');
+                }}
                 title={cat.label}
                 className={`px-2 py-1 rounded-lg text-sm cursor-pointer shrink-0 ${
-                  emojiCategory === cat.id ? 'bg-[#2563EB]/30 ring-1 ring-[#3B82F6]' : 'bg-white/5 hover:bg-white/10'
+                  emojiCategory === cat.id && !search
+                    ? 'bg-[#2563EB]/30 ring-1 ring-[#3B82F6]'
+                    : 'bg-white/5 hover:bg-white/10'
                 }`}
               >
                 {cat.icon}
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-6 gap-1.5">
-            {activeEmojiList.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => onInsertSticker(em)}
-                className="h-9 rounded-lg bg-white/5 hover:bg-white/15 text-xl flex items-center justify-center cursor-pointer"
-              >
-                {em}
-              </button>
-            ))}
+
+          {/* Recently Used Emojis */}
+          {recentEmojis.length > 0 && !search && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-semibold text-white/45">Recent</span>
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {recentEmojis.slice(0, 8).map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => handleSelectEmoji(em)}
+                    className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 text-lg flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Scrollable Emoji Grid */}
+          <div className="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto pr-0.5">
+            {filteredUnicodeEmojis.map((em) => {
+              const displayChar = em.skinToneSupport && skinTone ? `${em.char}${skinTone}` : em.char;
+              return (
+                <button
+                  key={`${em.char}-${em.name}`}
+                  type="button"
+                  title={em.name}
+                  onClick={() => handleSelectEmoji(displayChar)}
+                  className="h-9 rounded-lg bg-white/5 hover:bg-white/15 text-xl flex items-center justify-center cursor-pointer"
+                >
+                  {displayChar}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

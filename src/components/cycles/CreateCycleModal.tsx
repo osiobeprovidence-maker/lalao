@@ -398,6 +398,21 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
     setSelectedLayer({ kind: 'sticker', id: layer.id });
   };
 
+  const handleAddImageSticker = (imageUrl: string) => {
+    const layer: StickerLayer = {
+      id: `stkimg_${Date.now()}`,
+      imageUrl,
+      x: 0.5,
+      y: 0.45,
+      scale: 1,
+      rotation: 0,
+    };
+    setHistory((prev) =>
+      pushEditorState(prev, { ...prev.present, stickers: [...prev.present.stickers, layer] }),
+    );
+    setSelectedLayer({ kind: 'sticker', id: layer.id });
+  };
+
   const handleAddText = () => {
     const trimmed = textDraft.trim();
     if (!trimmed) return;
@@ -792,11 +807,20 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                         top: `${st.y * 100}%`,
                         transform: `translate(-50%, -50%) scale(${st.scale}) rotate(${st.rotation}deg)`,
                       }}
-                      className={`absolute z-20 text-4xl cursor-move select-none ${
+                      className={`absolute z-20 cursor-move select-none ${
                         isSel ? 'ring-2 ring-[#3B82F6] rounded-lg p-0.5' : ''
                       }`}
                     >
-                      {st.emoji}
+                      {st.imageUrl ? (
+                        <img
+                          src={st.imageUrl}
+                          alt="Sticker"
+                          draggable={false}
+                          className="w-20 h-20 object-contain pointer-events-none"
+                        />
+                      ) : (
+                        <span className="text-4xl">{st.emoji}</span>
+                      )}
                     </div>
                   );
                 })}
@@ -1025,6 +1049,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
               {activeTool === 'stickers' && (
                 <CycleCreativeToolsPanel
                   onInsertSticker={handleAddSticker}
+                  onInsertImageSticker={handleAddImageSticker}
                   onInsertLink={(url) => {
                     setCycleLink(url);
                     const layer: TextLayer = {
