@@ -1447,7 +1447,15 @@ export default {
 
         if (operation === 'listActiveTopics' || operation === 'listPlatformTopics') {
           const { data } = await admin.from('topics').select('*').eq('active', true).order('displayOrder', { ascending: true });
-          return Response.json((data ?? []).map((t: any) => ({ ...t, id: t._id })));
+          const hashtagOnlySlugs = new Set(['got', 'fyp', 'aftereffects', 'avatarkorra', 'biceps', 'inde', 'nigeria', 'lalao', 'lalaowebsite']);
+          const officialTopics = (data ?? []).filter((t: any) => {
+            const slug = String(t?.slug || '').trim().toLowerCase();
+            const name = String(t?.displayName || '').trim();
+            if (!slug || slug.startsWith('#') || name.startsWith('#')) return false;
+            if (hashtagOnlySlugs.has(slug)) return false;
+            return true;
+          });
+          return Response.json(officialTopics.map((t: any) => ({ ...t, id: t._id })));
         }
 
         if (operation === 'getMyContentPreferences') {
