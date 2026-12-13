@@ -111,8 +111,22 @@ export function withLalaoAuth(
     try {
       const identity = await resolveCurrentUser(principal, repository);
       if (identity.status !== 200) return responseWithCors(Response.json(identity.body, { status: identity.status }));
-      const currentUser = identity.body && '_id' in identity.body && typeof identity.body._id === 'string'
+      let currentUser = identity.body && '_id' in identity.body && typeof identity.body._id === 'string'
         ? identity.body : null;
+      if (!currentUser && principal.provider === 'firebase') {
+        const { data: ensuredUserId, error: ensureError } = await admin.rpc('ensure_lalao_user_for_identity', {
+          p_issuer: principal.issuer,
+          p_subject: principal.subject,
+          p_email: principal.email ?? null,
+          p_email_verified: Boolean(principal.emailVerified),
+          p_name: principal.name ?? null,
+          p_avatar_url: principal.picture ?? null,
+          p_method: 'firebase',
+        });
+        if (!ensureError && typeof ensuredUserId === 'string' && ensuredUserId) {
+          currentUser = await repository.findUserById(ensuredUserId);
+        }
+      }
       if (!currentUser) {
         const operation = await requestedOperation(request);
         const mayProvisionVerifiedIdentity = isUnmappedProvisioningAllowed(
