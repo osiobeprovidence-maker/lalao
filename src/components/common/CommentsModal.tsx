@@ -2,7 +2,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Send, Heart, CornerDownRight, Pin, CheckCircle, Search, Smile, Image as ImageIcon, Play, Pause, Volume2, VolumeX, Mic, Square, MoreHorizontal, Trash2, ArrowBigUp, ArrowBigDown, MessageCircle, Share2 } from 'lucide-react';
 import { splitTopicPostText } from '../../utils/postPreview';
-import { extractSearchableKeywords } from '../../utils/keywordExtractor';
+import {
+  extractSearchableKeywords,
+  computeEligibleSearchablePhrases,
+  segmentTextWithSearchablePhrases,
+  countVisibleReplies,
+} from '../../utils/keywordExtractor';
 import { formatTopicDisplayName } from '../feed/TopicDiscussionsModal';
 import { CommentComposer } from './CommentComposer';
 import { useLalao } from '../../context/LalaoContext';
@@ -25,6 +30,7 @@ export const CommentThread = ({
   onDelete,
   setActiveUserProfile,
   onSearchKeyword,
+  eligiblePhrases = [],
   currentUser,
 }: {
   comment: any;
@@ -36,12 +42,14 @@ export const CommentThread = ({
   onDelete: (commentId: string) => void;
   setActiveUserProfile: (u: any) => void;
   onSearchKeyword?: (keyword: string) => void;
+  eligiblePhrases?: string[];
   currentUser: any;
 }) => {
   const isAuthor = comment.author.id === currentUser.id;
   const isPostAuthor = comment.author.id === postAuthorId;
   
   const [showMenu, setShowMenu] = useState(false);
+  const [isRepliesExpanded, setIsRepliesExpanded] = useState(false);
 
   // Render media
   const renderMedia = () => {
@@ -80,35 +88,34 @@ export const CommentThread = ({
             {isPostAuthor && <span className="rounded bg-theme-surface-active px-1.5 py-0.2 text-[9px] font-medium text-theme-secondary">Author</span>}
             <span className="text-[10px] text-theme-tertiary">{comment.createdAt}</span>
           </div>
-          {comment.text && <p className="mt-1 whitespace-pre-line text-[11px] leading-relaxed text-theme-primary">{comment.text}</p>}
-          {comment.text && (() => {
-            const kwList = extractSearchableKeywords(comment.text, 2);
-            if (kwList.length === 0) return null;
-            return (
-              <div className="mt-1 flex flex-wrap items-center gap-1">
-                {kwList.map((kw) => (
+          {comment.text && (
+            <p className="mt-1 whitespace-pre-line text-[11px] leading-relaxed text-theme-primary">
+              {segmentTextWithSearchablePhrases(comment.text, eligiblePhrases).map((seg, idx) =>
+                seg.isSearchable && seg.query ? (
                   <button
-                    key={kw}
+                    key={`${idx}-${seg.query}`}
                     type="button"
                     onClick={() => {
                       try {
-                        sessionStorage.setItem('lalao_pending_search_query', kw);
+                        sessionStorage.setItem('lalao_pending_search_query', seg.query!);
                       } catch {
                         // ignore
                       }
-                      window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: kw } }));
-                      onSearchKeyword?.(kw);
+                      window.dispatchEvent(new CustomEvent('lalao:search-keyword', { detail: { query: seg.query } }));
+                      onSearchKeyword?.(seg.query!);
                     }}
-                    className="inline-flex items-center gap-1 rounded-full bg-theme-base border border-theme-divider/60 px-2 py-0.5 text-[10px] font-medium text-theme-secondary hover:border-[#5E43F3]/40 hover:text-[#5E43F3] transition cursor-pointer"
-                    title={`Search "${kw}"`}
+                    className="inline-flex items-center gap-0.5 text-blue-500 hover:text-blue-400 hover:underline font-medium cursor-pointer align-baseline"
+                    title={`Search "${seg.query}"`}
                   >
-                    <Search className="w-2.5 h-2.5 text-[#5E43F3] shrink-0" />
-                    <span className="truncate max-w-[150px]">{kw}</span>
+                    <span>{seg.text}</span>
+                    <Search className="w-2.5 h-2.5 shrink-0 inline" />
                   </button>
-                ))}
-              </div>
-            );
-          })()}
+                ) : (
+                  <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                ),
+              )}
+            </p>
+          )}
           {renderMedia()}
 
           <div className="mt-2 flex items-center gap-3">
@@ -147,25 +154,50 @@ export const CommentThread = ({
           </div>
         </div>
 
-        {comment.replies && comment.replies.length > 0 && (
-          <div className={`mt-2 ${depth < 3 ? 'ml-2 border-l-2 border-theme-divider-light pl-3' : ''}`}>
-            {comment.replies.map((reply: any) => (
-              <CommentThread
-                key={reply.id}
-                comment={reply}
-                postId={postId}
-                postAuthorId={postAuthorId}
-                depth={depth + 1}
-                onReply={onReply}
-                onLike={onLike}
-                onDelete={onDelete}
-                setActiveUserProfile={setActiveUserProfile}
-                onSearchKeyword={onSearchKeyword}
-                currentUser={currentUser}
-              />
-            ))}
-          </div>
-        )}
+        {comment.replies && comment.replies.length > 0 && (() => {
+          const replyCount = countVisibleReplies(comment.replies);
+          if (replyCount === 0) return null;
+          return (
+            <div className={`mt-2 ${depth < 3 ? 'ml-2 border-l-2 border-theme-divider-light pl-3' : ''}`}>
+              {!isRepliesExpanded ? (
+                <button
+                  type="button"
+                  onClick={() => setIsRepliesExpanded(true)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-theme-secondary hover:text-theme-primary py-1 cursor-pointer"
+                >
+                  <CornerDownRight className="w-3 h-3 text-theme-tertiary" />
+                  <span>View {replyCount} {replyCount === 1 ? 'reply' : 'replies'}</span>
+                </button>
+              ) : (
+                <>
+                  {comment.replies.map((reply: any) => (
+                    <CommentThread
+                      key={reply.id}
+                      comment={reply}
+                      postId={postId}
+                      postAuthorId={postAuthorId}
+                      depth={depth + 1}
+                      onReply={onReply}
+                      onLike={onLike}
+                      onDelete={onDelete}
+                      setActiveUserProfile={setActiveUserProfile}
+                      onSearchKeyword={onSearchKeyword}
+                      eligiblePhrases={eligiblePhrases}
+                      currentUser={currentUser}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setIsRepliesExpanded(false)}
+                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-theme-tertiary hover:text-theme-secondary py-1 cursor-pointer"
+                  >
+                    <span>Hide replies</span>
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
@@ -418,23 +450,37 @@ export const CommentsModal: React.FC = () => {
                 <div className="flex items-center justify-center py-8"><span className="text-sm text-theme-tertiary">Loading replies...</span></div>
               ) : comments.length > 0 ? (
                 <div className="space-y-4">
-                  {comments.map((comment: any) => (
-                    <CommentThread
-                      key={comment.id}
-                      comment={comment}
-                      postId={post.id}
-                      postAuthorId={post.author.id}
-                      onReply={handleStartReply}
-                      onLike={toggleLikeComment}
-                      onDelete={deleteComment}
-                      setActiveUserProfile={setActiveUserProfile}
-                      onSearchKeyword={() => {
-                        setActiveCommentsPostId(null);
-                        setActiveTab('discover');
-                      }}
-                      currentUser={currentUser}
-                    />
-                  ))}
+                  {(() => {
+                    const corpus: Array<{ text?: string; authorId?: string; audience?: string; moderationStatus?: string }> = [
+                      { text: post.text, authorId: post.author?.id, audience: post.audience, moderationStatus: post.moderationStatus },
+                    ];
+                    const collectComments = (list: any[]) => {
+                      for (const c of list || []) {
+                        corpus.push({ text: c.text, authorId: c.author?.id });
+                        if (Array.isArray(c.replies) && c.replies.length > 0) collectComments(c.replies);
+                      }
+                    };
+                    collectComments(comments);
+                    const eligiblePhrases = computeEligibleSearchablePhrases(corpus);
+                    return comments.map((comment: any) => (
+                      <CommentThread
+                        key={comment.id}
+                        comment={comment}
+                        postId={post.id}
+                        postAuthorId={post.author.id}
+                        onReply={handleStartReply}
+                        onLike={toggleLikeComment}
+                        onDelete={deleteComment}
+                        setActiveUserProfile={setActiveUserProfile}
+                        onSearchKeyword={() => {
+                          setActiveCommentsPostId(null);
+                          setActiveTab('discover');
+                        }}
+                        eligiblePhrases={eligiblePhrases}
+                        currentUser={currentUser}
+                      />
+                    ));
+                  })()}
                 </div>
               ) : (
                 <div className="py-12 text-center text-theme-tertiary">

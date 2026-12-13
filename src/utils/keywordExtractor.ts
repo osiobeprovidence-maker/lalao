@@ -101,6 +101,187 @@ export function extractSearchableKeywords(text: string, maxKeywords: number = 3)
   return selected;
 }
 
+export interface SearchablePhraseConfig {
+  minTotalOccurrences: number;
+  minUniqueUsers: number;
+  curatedEntities: readonly string[];
+}
+
+export const DEFAULT_SEARCHABLE_PHRASE_CONFIG: SearchablePhraseConfig = {
+  minTotalOccurrences: 2,
+  minUniqueUsers: 2,
+  curatedEntities: [
+    'Breaking Bad',
+    'Game of Thrones',
+    'Davido',
+    'Wizkid',
+    'Burna Boy',
+    'Afrobeats',
+    'Nollywood',
+    'Lagos',
+    'Abuja',
+    'Detty December',
+    'Super Eagles',
+    'Attack on Titan',
+    'Avatar Korra',
+  ],
+};
+
+export interface PhraseCorpusItem {
+  text?: string;
+  authorId?: string;
+  audience?: string;
+  moderationStatus?: string;
+}
+
+function isPhraseCorpusItemPublic(item: PhraseCorpusItem): boolean {
+  const aud = (item.audience || 'everyone').toLowerCase();
+  if (aud === 'private' || aud === 'only_me' || aud === 'followers_only' || aud === 'closefriends') {
+    return false;
+  }
+  const mod = (item.moderationStatus || 'approved').toLowerCase();
+  if (mod === 'removed' || mod === 'hidden' || mod === 'rejected' || mod === 'blocked') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Central searchable phrase eligibility engine across public posts, comments, and replies.
+ * Prevents single-user spam repetition by requiring `minUniqueUsers` distinct authors,
+ * excludes stop-words/URLs/usernames, and recognizes curated high-value entities.
+ */
+export function computeEligibleSearchablePhrases(
+  corpus: PhraseCorpusItem[],
+  config: Partial<SearchablePhraseConfig> = {},
+): string[] {
+  const cfg: SearchablePhraseConfig = {
+    ...DEFAULT_SEARCHABLE_PHRASE_CONFIG,
+    ...config,
+  };
+
+  const stats = new Map<string, { display: string; count: number; users: Set<string> }>();
+  const curatedLower = new Map<string, string>();
+  for (const entity of cfg.curatedEntities) {
+    curatedLower.set(entity.toLowerCase(), entity);
+  }
+
+  for (const item of corpus) {
+    if (!isPhraseCorpusItemPublic(item)) continue;
+    const text = (item.text || '').trim();
+    if (!text) continue;
+    const authorKey = (item.authorId || 'anon').trim();
+
+    // Check curated entities present in this public item
+    const lowerText = text.toLowerCase();
+    for (const [lowerEnt, displayEnt] of curatedLower.entries()) {
+      const escaped = lowerEnt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(lowerText)) {
+        const existing = stats.get(lowerEnt);
+        if (existing) {
+          existing.count += 1;
+          existing.users.add(authorKey);
+        } else {
+          stats.set(lowerEnt, { display: displayEnt, count: 1, users: new Set([authorKey]) });
+        }
+      }
+    }
+
+    // Extract multi-word candidate phrases from public text
+    const extracted = extractSearchableKeywords(text, 4);
+    for (const phrase of extracted) {
+      const key = phrase.toLowerCase();
+      if (STOP_WORDS.has(key) || phrase.startsWith('@') || phrase.startsWith('#')) continue;
+      // Only allow multi-word phrases or curated entities to avoid random single words
+      if (!phrase.includes(' ') && !curatedLower.has(key)) continue;
+      const existing = stats.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.users.add(authorKey);
+      } else {
+        stats.set(key, { display: phrase, count: 1, users: new Set([authorKey]) });
+      }
+    }
+  }
+
+  const eligible: string[] = [];
+  for (const [key, entry] of stats.entries()) {
+    const isCurated = curatedLower.has(key);
+    if (
+      isCurated
+      || (entry.count >= cfg.minTotalOccurrences && entry.users.size >= cfg.minUniqueUsers)
+    ) {
+      eligible.push(entry.display);
+    }
+  }
+
+  // Longest phrases first so multi-word titles match before shorter substrings
+  return eligible.sort((a, b) => b.length - a.length);
+}
+
+export interface TextPhraseSegment {
+  text: string;
+  isSearchable: boolean;
+  query?: string;
+}
+
+/**
+ * Segments comment/post text so ONLY eligible searchable phrases receive inline blue highlighting.
+ * Uses whole-word boundaries to avoid partial-word matches.
+ */
+export function segmentTextWithSearchablePhrases(
+  text: string,
+  eligiblePhrases: string[],
+): TextPhraseSegment[] {
+  if (!text || eligiblePhrases.length === 0) {
+    return [{ text, isSearchable: false }];
+  }
+
+  const escaped = eligiblePhrases
+    .filter((p) => p.trim().length >= 3)
+    .sort((a, b) => b.length - a.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+  if (escaped.length === 0) {
+    return [{ text, isSearchable: false }];
+  }
+
+  const regex = new RegExp(`\\b(${escaped.join('|')})\\b`, 'gi');
+  const segments: TextPhraseSegment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, match.index), isSearchable: false });
+    }
+    const matchedText = match[0];
+    segments.push({ text: matchedText, isSearchable: true, query: matchedText });
+    lastIndex = match.index + matchedText.length;
+  }
+
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), isSearchable: false });
+  }
+
+  return segments.length > 0 ? segments : [{ text, isSearchable: false }];
+}
+
+export function countVisibleReplies(replies: Array<{ isDeleted?: boolean; moderationStatus?: string; replies?: any[] }> | undefined): number {
+  if (!Array.isArray(replies) || replies.length === 0) return 0;
+  let total = 0;
+  for (const r of replies) {
+    const mod = (r?.moderationStatus || 'approved').toLowerCase();
+    if (!r?.isDeleted && mod !== 'removed' && mod !== 'hidden' && mod !== 'rejected') {
+      total += 1;
+    }
+    if (Array.isArray(r?.replies) && r.replies.length > 0) {
+      total += countVisibleReplies(r.replies);
+    }
+  }
+  return total;
+}
+
 export interface SearchableItem {
   title?: string;
   text?: string;
