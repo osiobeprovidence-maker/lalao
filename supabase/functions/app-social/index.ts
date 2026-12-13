@@ -169,6 +169,7 @@ export default {
       'saveBulkContentPreferences', 'resetContentPreferences', 'updateUserHomePreference', 'addCustomTopic',
       'listActiveRallies', 'createRally', 'toggleJoinRally',
       'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'deleteStory',
+      'getCycleSettings', 'updateCycleSettings', 'listCycleAudioLibrary', 'uploadCycleAudio',
       'createReport', 'submitCommunitySuggestion',
       'listSounds', 'getSoundById', 'listVideosUsingSound', 'createSound', 'deleteSound', 'toggleFavouriteSound',
       'getSponsoredPlacement', 'getGroupAdPlacement', 'recordAdImpression', 'recordAdClick',
@@ -2083,8 +2084,11 @@ export default {
             const aid = String(s.authorId);
             const u: any = usersMap.get(aid);
             if (!u) continue;
+            const isOwnCycle = aid === currentUser._id;
             const group = byAuthor.get(aid) ?? {
               id: `cycle_${aid}`,
+              authorId: aid,
+              isOwnCycle,
               user: {
                 id: u._id,
                 name: u.name || 'User',
@@ -2099,15 +2103,24 @@ export default {
               stories: [],
               hasUnviewed: false,
             };
-            const isViewed = viewedIds.has(String(s._id));
-            if (!isViewed) group.hasUnviewed = true;
+            // Own Cycle is NEVER treated as an ordinary consumed/unviewed item
+            const isViewed = isOwnCycle ? false : viewedIds.has(String(s._id));
+            if (!isOwnCycle && !isViewed) group.hasUnviewed = true;
             group.stories.push({
               id: s._id,
+              authorId: aid,
+              isOwnCycle,
               mediaType: s.mediaType || 'photo',
               mediaUrl: sanitizeMediaUrl(s.mediaUrl) || s.mediaUrl,
               text: s.text,
               caption: s.caption,
               linkUrl: s.linkUrl ?? undefined,
+              audioId: s.audioId ?? undefined,
+              audioUrl: s.audioUrl ?? undefined,
+              audioTitle: s.audioTitle ?? undefined,
+              creativeElements: Array.isArray(s.creativeElements) ? s.creativeElements : [],
+              publishingIdentity: s.publishingIdentity || 'personal',
+              linkForLinkEnabled: Boolean(s.linkForLinkEnabled),
               audience: s.audience || 'everyone',
               allowComments: s.allowComments !== false,
               postToProfile: s.postToProfile !== false,
@@ -2119,6 +2132,8 @@ export default {
               isViewed,
               isLiked: likedIds.has(String(s._id)),
               createdAt: formatRelativeTime(s.createdAt),
+              publishedAt: s.createdAt,
+              expiresAt: s.expiresAt,
             });
             byAuthor.set(aid, group);
           }
@@ -2166,6 +2181,12 @@ export default {
             text: typeof args.text === 'string' ? args.text : null,
             caption: typeof args.caption === 'string' ? args.caption : null,
             linkUrl: typeof args.linkUrl === 'string' ? args.linkUrl : null,
+            audioId: typeof args.audioId === 'string' ? args.audioId : null,
+            audioUrl: typeof args.audioUrl === 'string' ? args.audioUrl : null,
+            audioTitle: typeof args.audioTitle === 'string' ? args.audioTitle : null,
+            creativeElements: Array.isArray(args.creativeElements) ? args.creativeElements : [],
+            publishingIdentity: typeof args.publishingIdentity === 'string' ? args.publishingIdentity : 'personal',
+            linkForLinkEnabled: Boolean(args.linkForLinkEnabled),
             backgroundColor: typeof args.backgroundColor === 'string' ? args.backgroundColor : null,
             textColor: typeof args.textColor === 'string' ? args.textColor : null,
             location: typeof args.location === 'string' ? args.location : null,
@@ -2183,6 +2204,116 @@ export default {
           const { error: sErr } = await admin.from('cycleStories').insert(row);
           if (sErr) return jsonError('Could not publish cycle story.', 500);
           return Response.json(id);
+        }
+
+        if (operation === 'getCycleSettings') {
+          const [{ data: pref }, { data: cfRows }] = await Promise.all([
+            admin.from('cyclePreferences').select('*').eq('userId', currentUser._id).maybeSingle(),
+            admin.from('closeFriends').select('friendId').eq('userId', currentUser._id),
+          ]);
+          return Response.json({
+            defaultAudience: pref?.defaultAudience || 'everyone',
+            closeFriendIds: (cfRows ?? []).map((r: any) => String(r.friendId)),
+            selectedUserIds: Array.isArray(pref?.selectedUserIds) ? pref.selectedUserIds : [],
+            excludedUserIds: Array.isArray(pref?.excludedUserIds) ? pref.excludedUserIds : [],
+            allowComments: pref?.allowComments !== false,
+            postToProfile: pref?.postToProfile !== false,
+            linkForLinkEnabled: Boolean(pref?.linkForLinkEnabled),
+            publishingIdentity: pref?.publishingIdentity || 'personal',
+          });
+        }
+
+        if (operation === 'updateCycleSettings') {
+          const validAud = new Set(['everyone', 'close_friends', 'my_contacts', 'selected_users']);
+          const defaultAudience = typeof args.defaultAudience === 'string' && validAud.has(args.defaultAudience)
+            ? args.defaultAudience
+            : 'everyone';
+          const selectedUserIds = Array.isArray(args.selectedUserIds)
+            ? [...new Set(args.selectedUserIds.filter((x: any): x is string => typeof x === 'string'))]
+            : [];
+          const excludedUserIds = Array.isArray(args.excludedUserIds)
+            ? [...new Set(args.excludedUserIds.filter((x: any): x is string => typeof x === 'string'))]
+            : [];
+          const closeFriendIds = Array.isArray(args.closeFriendIds)
+            ? [...new Set(args.closeFriendIds.filter((x: any): x is string => typeof x === 'string' && x !== currentUser._id))]
+            : null;
+
+          await admin.from('cyclePreferences').upsert({
+            _id: `cpref_${currentUser._id}`,
+            userId: currentUser._id,
+            defaultAudience,
+            selectedUserIds,
+            excludedUserIds,
+            allowComments: args.allowComments !== false,
+            postToProfile: args.postToProfile !== false,
+            linkForLinkEnabled: Boolean(args.linkForLinkEnabled),
+            publishingIdentity: typeof args.publishingIdentity === 'string' ? args.publishingIdentity : 'personal',
+            updatedAt: now,
+          }, { onConflict: 'userId' });
+
+          if (closeFriendIds !== null) {
+            await admin.from('closeFriends').delete().eq('userId', currentUser._id);
+            if (closeFriendIds.length > 0) {
+              await admin.from('closeFriends').upsert(
+                closeFriendIds.map((fid) => ({
+                  _id: `cf_${currentUser._id}_${fid}`,
+                  userId: currentUser._id,
+                  friendId: fid,
+                  createdAt: now,
+                })),
+                { onConflict: 'userId,friendId' },
+              );
+            }
+          }
+
+          return Response.json({ saved: true });
+        }
+
+        if (operation === 'listCycleAudioLibrary') {
+          const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+          const { data: rows } = await admin
+            .from('cycleAudioLibrary')
+            .select('*')
+            .or(`isPublic.eq.true,creatorId.eq.${currentUser._id}`)
+            .order('createdAt', { ascending: false })
+            .limit(60);
+          const list = (rows ?? []).filter((r: any) =>
+            !q ||
+            String(r.title || '').toLowerCase().includes(q) ||
+            String(r.creatorName || '').toLowerCase().includes(q),
+          );
+          return Response.json(list.map((r: any) => ({
+            id: r._id,
+            title: r.title,
+            creatorId: r.creatorId,
+            creatorName: r.creatorName,
+            audioUrl: r.audioUrl,
+            durationSeconds: r.durationSeconds ?? 0,
+            isPublic: Boolean(r.isPublic),
+            usageCount: r.usageCount ?? 1,
+            createdAt: r.createdAt,
+          })));
+        }
+
+        if (operation === 'uploadCycleAudio') {
+          const title = typeof args.title === 'string' ? args.title.trim() : '';
+          const audioUrl = typeof args.audioUrl === 'string' ? args.audioUrl.trim() : '';
+          if (!title || !audioUrl) return jsonError('Audio title and URL are required.', 400);
+          const id = `audio_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            title: title.slice(0, 80),
+            creatorId: currentUser._id,
+            creatorName: currentUser.name || currentUser.username || 'LaLao Creator',
+            audioUrl,
+            durationSeconds: typeof args.durationSeconds === 'number' ? Math.max(0, Math.round(args.durationSeconds)) : 0,
+            isPublic: args.isPublic !== false,
+            usageCount: 1,
+            createdAt: now,
+          };
+          const { error: aErr } = await admin.from('cycleAudioLibrary').insert(row);
+          if (aErr) return jsonError('Could not save audio to library.', 500);
+          return Response.json({ id, ...row });
         }
 
         if (operation === 'createGroupCycle') {
@@ -2208,6 +2339,19 @@ export default {
           const storyId = typeof args.storyId === 'string' ? args.storyId : '';
           const type = typeof args.type === 'string' ? args.type : 'view';
           if (!storyId) return jsonError('Story ID is required.', 400);
+
+          // Never mark owner's own Cycle as consumed/viewed
+          if (type === 'view') {
+            const { data: storyRow } = await admin
+              .from('cycleStories')
+              .select('authorId')
+              .eq('_id', storyId)
+              .maybeSingle();
+            if (storyRow && String(storyRow.authorId) === currentUser._id) {
+              return Response.json({ skippedOwnView: true });
+            }
+          }
+
           const { data: existing } = await admin.from('cycleStoryInteractions')
             .select('_id').eq('storyId', storyId).eq('userId', currentUser._id).eq('type', type).maybeSingle();
           if (!existing) {

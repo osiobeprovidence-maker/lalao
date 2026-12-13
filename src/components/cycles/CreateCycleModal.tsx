@@ -85,13 +85,29 @@ interface MediaItem {
 export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onClose }) => {
   const { postCycleStory, triggerShareToast, location, currentUser, messageContacts } = useLalao();
   const generateUploadUrlMutation = useBackendMutation(null, 'app-social', 'generateUploadUrl');
-  const { data: discoverablePeople } = useSocialBackendQuery<any[]>(
-    api.social.getDiscoverablePeople,
-    'getDiscoverablePeople',
-    { limit: 60 },
-    0,
-    isOpen,
-  );
+  const { data: cycleSettings } = useSocialBackendQuery<{
+    defaultAudience: CycleAudience;
+    closeFriendIds: string[];
+    selectedUserIds: string[];
+    excludedUserIds: string[];
+    allowComments: boolean;
+    postToProfile: boolean;
+    linkForLinkEnabled: boolean;
+    publishingIdentity: string;
+  }>(api.social.getDiscoverablePeople, 'getCycleSettings', {}, 0, isOpen);
+
+  useEffect(() => {
+    if (!cycleSettings) return;
+    const saved = cycleSettings.defaultAudience;
+    if (saved === 'everyone' || saved === 'close_friends' || saved === 'my_contacts') {
+      setAudience(saved);
+    }
+    setCloseFriendIds(cycleSettings.closeFriendIds ?? []);
+    setSelectedUserIds(cycleSettings.selectedUserIds ?? []);
+    setExcludedUserIds(cycleSettings.excludedUserIds ?? []);
+    setAllowComments(cycleSettings.allowComments !== false);
+    setPostToProfile(cycleSettings.postToProfile !== false);
+  }, [cycleSettings]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const strokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -140,7 +156,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
 
   const selectablePeople = React.useMemo(() => {
     const map = new Map<string, any>();
-    for (const u of [...(messageContacts ?? []), ...(discoverablePeople ?? [])]) {
+    for (const u of [...(messageContacts ?? [])]) {
       const uid = String(u?.id || u?._id || '');
       if (uid && uid !== currentUser?.id && !map.has(uid)) {
         map.set(uid, {
@@ -157,7 +173,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
     return list.filter(
       (u) => u.name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q),
     );
-  }, [messageContacts, discoverablePeople, currentUser?.id, pickerSearch]);
+  }, [messageContacts, currentUser?.id, pickerSearch]);
 
   const togglePickerUser = (uid: string) => {
     const setter =
@@ -1090,13 +1106,13 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
         </div>
       )}
 
-      {/* STAGE 2: Post Cycle Audience & Privacy Settings */}
+      {/* STAGE 2: Simplified Post Cycle Publishing Screen (Advanced settings live in Messages -> Settings -> Cycle Settings) */}
       {stage === 'publish' && activeMedia && (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6">
-          <div className="mx-auto max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-5">
-            {/* Left Column: Edited Media Preview + Caption + Link-for-Link */}
-            <div className="md:col-span-5 flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#12131A] p-4">
-              <div className="mx-auto w-44 md:w-52 aspect-[9/16] rounded-xl overflow-hidden bg-black border border-white/10">
+          <div className="mx-auto max-w-3xl grid grid-cols-1 md:grid-cols-12 gap-5">
+            {/* Left Column: Edited Media Preview */}
+            <div className="md:col-span-5 flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#12131A] p-4">
+              <div className="w-44 md:w-52 aspect-[9/16] rounded-xl overflow-hidden bg-black border border-white/10">
                 {activeMedia.type === 'image' ? (
                   <img
                     src={editedPreviewUrl || activeMedia.url}
@@ -1112,92 +1128,67 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                   />
                 )}
               </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-white/60 mb-1">
-                  Caption
-                </label>
-                <textarea
-                  rows={2}
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Write a caption for your Cycle..."
-                  className="w-full rounded-xl bg-white/5 border border-white/10 p-2.5 text-sm text-white placeholder:text-white/40 focus:border-[#3B82F6] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/60 mb-1.5">
-                  <Link2 className="w-3.5 h-3.5 text-[#3B82F6]" />
-                  Add Link (Link-for-Link)
-                </label>
-                <input
-                  type="url"
-                  value={cycleLink}
-                  onChange={(e) => {
-                    setCycleLink(e.target.value);
-                    if (linkError) setLinkError(null);
-                  }}
-                  placeholder="https://your-link.com"
-                  className="w-full rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-[#3B82F6] focus:outline-none"
-                />
-                {linkError && <p className="text-xs text-rose-400 mt-1">{linkError}</p>}
-              </div>
             </div>
 
-            {/* Right Column: Post Cycle Audience, Exclusions & Privacy Panel */}
+            {/* Right Column: Minimal Caption + 3 Audience Options + Post Cycle */}
             <div className="md:col-span-7 rounded-2xl border border-white/10 bg-[#12131A] p-5 flex flex-col justify-between gap-5">
               <div className="space-y-5">
                 <div>
                   <h3 className="text-base font-bold text-white">Post Cycle</h3>
-                  <p className="text-xs text-white/60 mt-0.5">Choose who can view your Cycle.</p>
+                  <p className="text-xs text-white/60 mt-0.5">
+                    Add an optional caption and choose who can view your Cycle.
+                  </p>
                 </div>
 
-                {/* A. Four Mutually Exclusive Audience Options */}
+                {/* Optional Caption */}
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-white/60 mb-1.5">
+                    Caption (Optional)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={caption}
+                    onChange={(e) => setCaption(e.target.value)}
+                    placeholder="Write a caption for your Cycle..."
+                    className="w-full rounded-xl bg-white/5 border border-white/10 p-3 text-sm text-white placeholder:text-white/40 focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+
+                {/* 3 Simple Audience Options */}
                 <div className="space-y-2">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-white/60">
+                    Audience
+                  </span>
                   {(
                     [
                       {
                         id: 'everyone' as CycleAudience,
                         title: 'Everyone',
-                        desc: 'Anyone on LaLao can view this Cycle.',
+                        desc: 'Anyone on LaLao can view the Cycle.',
                         icon: Globe,
-                        editMode: null,
-                        count: 0,
                       },
                       {
                         id: 'close_friends' as CycleAudience,
                         title: 'Close Friends',
-                        desc: 'Only people on your Close Friends list can view it.',
+                        desc: 'Only members on your Close Friends list can view it.',
                         icon: Heart,
-                        editMode: 'close_friends' as const,
-                        count: closeFriendIds.length,
                       },
                       {
                         id: 'my_contacts' as CycleAudience,
                         title: 'My Contacts',
                         desc: 'Only accepted connections and mutual contacts on LaLao.',
                         icon: Users,
-                        editMode: null,
-                        count: 0,
-                      },
-                      {
-                        id: 'selected_users' as CycleAudience,
-                        title: 'Selected Users',
-                        desc: 'Choose specific LaLao members who can view this Cycle.',
-                        icon: UserCheck,
-                        editMode: 'selected_users' as const,
-                        count: selectedUserIds.length,
                       },
                     ]
                   ).map((opt) => {
                     const Icon = opt.icon;
                     const active = audience === opt.id;
                     return (
-                      <div
+                      <button
                         key={opt.id}
+                        type="button"
                         onClick={() => setAudience(opt.id)}
-                        className={`flex items-center justify-between gap-3 rounded-xl border p-3 cursor-pointer transition-colors ${
+                        className={`w-full flex items-center justify-between gap-3 rounded-xl border p-3 text-left cursor-pointer transition-colors ${
                           active
                             ? 'bg-[#2563EB]/15 border-[#3B82F6]'
                             : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.06]'
@@ -1212,147 +1203,32 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                             <Icon className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-white">{opt.title}</p>
-                            <p className="text-xs text-white/60">{opt.desc}</p>
+                            <p className="text-sm font-bold text-white leading-tight">{opt.title}</p>
+                            <p className="text-xs text-white/60 mt-0.5">{opt.desc}</p>
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {opt.editMode && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setAudience(opt.id);
-                                setPickerSearch('');
-                                setPickerMode(opt.editMode);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
-                            >
-                              Edit List{opt.count > 0 ? ` (${opt.count})` : ''}
-                            </button>
-                          )}
-                          <span
-                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                              active ? 'border-[#3B82F6] bg-[#2563EB]' : 'border-white/30'
-                            }`}
-                          >
-                            {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                          </span>
-                        </div>
-                      </div>
+                        <span
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            active ? 'border-[#3B82F6] bg-[#2563EB]' : 'border-white/30'
+                          }`}
+                        >
+                          {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                        </span>
+                      </button>
                     );
                   })}
+                  <p className="text-[11px] text-white/45 pt-1">
+                    Manage Close Friends, Selected Users, Exclude People, Comments, Profile visibility, and Link-for-Link in Messages → Settings → Cycle Settings.
+                  </p>
                 </div>
-
-                {/* B. Exclude People */}
-                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-white/75">
-                      <UserX className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-white">Exclude People</p>
-                      <p className="text-xs text-white/60">
-                        {excludedUserIds.length > 0
-                          ? `${excludedUserIds.length} ${excludedUserIds.length === 1 ? 'person' : 'people'} hidden from this Cycle`
-                          : 'Hide this Cycle from specific people regardless of audience'}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPickerSearch('');
-                      setPickerMode('exclude');
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
-                  >
-                    Edit List
-                  </button>
-                </div>
-
-                {/* C. Additional Publishing Settings */}
-                <div className="space-y-2.5 border-t border-white/10 pt-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <MessageSquare className="w-4 h-4 text-white/60" />
-                      <span className="text-sm font-semibold text-white">Allow Comments</span>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={allowComments}
-                      onClick={() => setAllowComments((v) => !v)}
-                      className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                        allowComments ? 'bg-[#2563EB]' : 'bg-white/20'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          allowComments ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <UserCircle2 className="w-4 h-4 text-white/60" />
-                      <span className="text-sm font-semibold text-white">Post to My Profile</span>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={postToProfile}
-                      onClick={() => setPostToProfile((v) => !v)}
-                      className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                        postToProfile ? 'bg-[#2563EB]' : 'bg-white/20'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          postToProfile ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-white/60 pt-1">
-                    <span className="flex items-center gap-2">
-                      <Clock className="w-4 h-4" />
-                      Cycle Visibility Duration
-                    </span>
-                    <span className="font-semibold text-white/85">24 Hours</span>
-                  </div>
-                </div>
-
-                {/* D. Account Identity */}
-                {currentUser && (
-                  <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Avatar src={currentUser.avatar} alt={currentUser.name} size="sm" />
-                      <div className="min-w-0">
-                        <p className="text-xs text-white/55">Publishing as</p>
-                        <p className="text-sm font-bold text-white truncate">
-                          {currentUser.name} <span className="text-white/55 font-normal">@{currentUser.username}</span>
-                        </p>
-                      </div>
-                    </div>
-                    <span className="rounded-full bg-[#2563EB]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#60A5FA]">
-                      Personal
-                    </span>
-                  </div>
-                )}
               </div>
 
-              {/* E. Final Publishing Actions */}
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/10">
                 <button
                   type="button"
                   onClick={() => setStage('edit')}
                   disabled={isPublishing}
-                  className="px-4 py-2.5 rounded-xl border border-white/15 text-xs font-semibold text-white/80 hover:bg-white/10 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-white/15 text-xs font-semibold text-white/80 hover:bg-white/10 cursor-pointer whitespace-nowrap"
                 >
                   Back to Edit
                 </button>
@@ -1360,7 +1236,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                   type="button"
                   onClick={() => void handlePublishCycle()}
                   disabled={isPublishing}
-                  className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-xs font-bold uppercase tracking-wide text-white flex items-center gap-1.5 cursor-pointer"
+                  className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-xs font-bold uppercase tracking-wide text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Check className="w-4 h-4" />
                   {isPublishing ? 'Posting...' : 'Post Cycle'}
@@ -1368,83 +1244,6 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
               </div>
             </div>
           </div>
-
-          {/* Searchable Multi-Select User Picker Overlay (Close Friends / Selected Users / Exclude) */}
-          {pickerMode && (
-            <div className="fixed inset-0 z-60 bg-black/70 flex items-center justify-center p-4">
-              <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#12131A] overflow-hidden flex flex-col max-h-[80vh]">
-                <div className="p-4 border-b border-white/10 flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-white">
-                    {pickerMode === 'close_friends'
-                      ? 'Edit Close Friends'
-                      : pickerMode === 'selected_users'
-                        ? 'Select Users'
-                        : 'Exclude People'}
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => setPickerMode(null)}
-                    className="px-3 py-1 rounded-lg bg-[#2563EB] text-xs font-bold text-white cursor-pointer"
-                  >
-                    Done
-                  </button>
-                </div>
-                <div className="p-3 border-b border-white/10">
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-white/45 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="search"
-                      value={pickerSearch}
-                      onChange={(e) => setPickerSearch(e.target.value)}
-                      placeholder="Search by name or @username..."
-                      className="w-full rounded-xl bg-white/10 pl-9 pr-3 py-2 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-                    />
-                  </div>
-                </div>
-                <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-                  {selectablePeople.map((u) => {
-                    const activeIds =
-                      pickerMode === 'close_friends'
-                        ? closeFriendIds
-                        : pickerMode === 'selected_users'
-                          ? selectedUserIds
-                          : excludedUserIds;
-                    const checked = activeIds.includes(u.id);
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => togglePickerUser(u.id)}
-                        className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-left cursor-pointer ${
-                          checked
-                            ? 'bg-[#2563EB]/15 border-[#3B82F6]'
-                            : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.07]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar src={u.avatar} alt={u.name} size="sm" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-white truncate">{u.name}</p>
-                            <p className="text-[11px] text-white/55 truncate">@{u.username}</p>
-                          </div>
-                        </div>
-                        <span
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center ${
-                            checked ? 'bg-[#2563EB] border-[#3B82F6] text-white' : 'border-white/30'
-                          }`}
-                        >
-                          {checked && <Check className="w-3.5 h-3.5" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {selectablePeople.length === 0 && (
-                    <p className="text-center text-xs text-white/50 py-8">No matching users found.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>
