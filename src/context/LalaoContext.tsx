@@ -914,10 +914,26 @@ const toggleLikePostMutation = useSocialBackendMutation(
   const [cycles, setCycles] = useState<Cycle[]>(EMPTY_CYCLES);
 
   useEffect(() => {
-    if (activeCyclesQuery) {
-      setCycles(activeCyclesQuery as Cycle[]);
+    if (Array.isArray(activeCyclesQuery)) {
+      const normalized = activeCyclesQuery.map((c: any) => {
+        const items = Array.isArray(c.items)
+          ? c.items
+          : Array.isArray(c.stories)
+            ? c.stories
+            : [];
+        const isOwn = Boolean(c.isOwnCycle || c.authorId === currentUser.id || c.user?.id === currentUser.id);
+        return {
+          ...c,
+          isOwnCycle: isOwn,
+          name: c.name || c.user?.name || 'User',
+          avatar: c.avatar || c.user?.avatar || '',
+          items,
+          hasUnseen: isOwn ? false : Boolean(c.hasUnseen ?? c.hasUnviewed),
+        };
+      });
+      setCycles(normalized as Cycle[]);
     }
-  }, [activeCyclesQuery]);
+  }, [activeCyclesQuery, currentUser.id]);
 
   const backendConversations = useSocialBackendQuery<any[]>(
     api.social.listConversations,
@@ -2764,6 +2780,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
     audience,
     location: storyLoc,
     duration,
+    ...extraFields
   }: {
     mediaType: 'image' | 'video' | 'audio' | 'text';
     mediaUrl?: string;
@@ -2771,9 +2788,10 @@ const toggleLikePostMutation = useSocialBackendMutation(
     text?: string;
     backgroundColor?: string;
     caption?: string;
-    audience?: 'community' | 'nearby' | 'friends';
+    audience?: 'community' | 'nearby' | 'friends' | 'everyone' | 'close_friends' | 'my_contacts' | 'selected_users';
     location?: string;
     duration?: number;
+    [key: string]: any;
   }) => {
     const newItem: CycleStoryItem = {
       id: `si_${Date.now()}`,
@@ -2826,7 +2844,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
     try {
       await postCycleStoryMutation({
         mediaType,
-        mediaUrl: mediaStorageId ? undefined : mediaUrl,
+        mediaUrl: mediaUrl || undefined,
         mediaStorageId: mediaStorageId as any,
         text,
         backgroundColor,
@@ -2836,9 +2854,10 @@ const toggleLikePostMutation = useSocialBackendMutation(
         latitude: location.latitude,
         longitude: location.longitude,
         duration,
+        ...(extraFields as any),
       });
     } catch (err) {
-      console.error('Failed to persist cycle story to Convex:', err);
+      console.error('Failed to persist cycle story to backend:', err);
     }
   };
 

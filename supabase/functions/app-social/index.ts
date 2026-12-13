@@ -2133,6 +2133,8 @@ export default {
               id: `cycle_${aid}`,
               authorId: aid,
               isOwnCycle,
+              name: u.name || 'User',
+              avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
               user: {
                 id: u._id,
                 name: u.name || 'User',
@@ -2145,12 +2147,20 @@ export default {
                 ...resolveUserVerification(u),
               },
               stories: [],
+              items: [],
               hasUnviewed: false,
+              hasUnseen: false,
+              updatedAt: formatRelativeTime(s.createdAt),
             };
             // Own Cycle is NEVER treated as an ordinary consumed/unviewed item
             const isViewed = isOwnCycle ? false : viewedIds.has(String(s._id));
-            if (!isOwnCycle && !isViewed) group.hasUnviewed = true;
-            group.stories.push({
+            if (!isOwnCycle && !isViewed) {
+              group.hasUnviewed = true;
+              group.hasUnseen = true;
+            }
+            const remainingMs = Math.max(0, Number(s.expiresAt) - now);
+            const remainingHours = Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000)));
+            const storyPayload = {
               id: s._id,
               authorId: aid,
               isOwnCycle,
@@ -2176,9 +2186,12 @@ export default {
               isViewed,
               isLiked: likedIds.has(String(s._id)),
               createdAt: formatRelativeTime(s.createdAt),
+              timeRemaining: `${remainingHours}h left`,
               publishedAt: s.createdAt,
               expiresAt: s.expiresAt,
-            });
+            };
+            group.stories.push(storyPayload);
+            group.items.push(storyPayload);
             byAuthor.set(aid, group);
           }
           return Response.json([...byAuthor.values()]);
@@ -2214,6 +2227,15 @@ export default {
             }
           }
 
+          const resolvedMediaUrl =
+            typeof args.mediaUrl === 'string' && args.mediaUrl.trim()
+              ? args.mediaUrl.trim()
+              : typeof args.mediaStorageId === 'string' && args.mediaStorageId.trim()
+                ? (args.mediaStorageId.startsWith('https://')
+                    ? args.mediaStorageId
+                    : admin.storage.from('media').getPublicUrl(args.mediaStorageId).data?.publicUrl ?? null)
+                : null;
+
           const id = `story_${crypto.randomUUID().replaceAll('-', '')}`;
           const row = {
             _id: id,
@@ -2221,7 +2243,7 @@ export default {
             authorId: currentUser._id,
             groupCycleId: typeof args.groupCycleId === 'string' ? args.groupCycleId : null,
             mediaType: typeof args.mediaType === 'string' ? args.mediaType : 'text',
-            mediaUrl: typeof args.mediaUrl === 'string' ? args.mediaUrl : null,
+            mediaUrl: resolvedMediaUrl,
             text: typeof args.text === 'string' ? args.text : null,
             caption: typeof args.caption === 'string' ? args.caption : null,
             linkUrl: typeof args.linkUrl === 'string' ? args.linkUrl : null,

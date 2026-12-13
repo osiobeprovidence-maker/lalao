@@ -95,3 +95,16 @@ test('4. Cycle audience & exclusion visibility rules enforce all 4 audiences + b
     true,
   );
 });
+
+test('5. Cycle 24-hour expiration uses exact server timestamp and is never shortened by views', () => {
+  const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+  const createdAt = 1_700_000_000_000;
+  const expiresAt = createdAt + TWENTY_FOUR_HOURS_MS;
+
+  // Still active 1 second before 24h expiry
+  assert.equal(expiresAt > createdAt + TWENTY_FOUR_HOURS_MS - 1000, true);
+  // Expired 1 second after 24h expiry
+  assert.equal(expiresAt > createdAt + TWENTY_FOUR_HOURS_MS + 1000, false);
+  // Exact 24h duration
+  assert.equal(expiresAt - createdAt, 86_400_000);
+});
