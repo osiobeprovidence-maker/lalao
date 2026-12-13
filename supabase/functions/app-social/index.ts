@@ -3144,7 +3144,29 @@ export default {
         candidates.sort((a: any, b: any) =>
           Number(b.createdAt) - Number(a.createdAt) || String(b._id).localeCompare(String(a._id)));
         posts = candidates.slice(0, limit);
-      } else if (!['for_you', 'following', 'nearby'].includes(feedType)) {
+      } else if (feedType === 'topics') {
+        let allTopicsQuery = admin.from('posts').select(feedPostSelect)
+          .order('createdAt', { ascending: false });
+        if (cursor !== undefined) allTopicsQuery = allTopicsQuery.lt('createdAt', cursor);
+        const { data, error } = await allTopicsQuery.limit(300);
+        if (error) return jsonError('Could not load topic posts.', 500);
+
+        const restrictedAudiences = new Set(['closefriends', 'private', 'only_me', 'followers_only']);
+        const nonTopicAudiences = new Set(['everyone', 'public', 'nearby', 'community', 'closefriends', 'private', 'only_me', 'followers_only']);
+        const candidates = (data ?? []).filter((post: any) => {
+          const mod = String(post.moderationStatus || 'approved').toLowerCase();
+          if (mod === 'removed' || mod === 'hidden' || mod === 'rejected' || mod === 'blocked') return false;
+          const aud = String(post.audience || 'everyone').toLowerCase();
+          if (restrictedAudiences.has(aud) && post.authorId !== currentUserId) return false;
+          const hasContentTopics = Array.isArray(post.contentTopics) && post.contentTopics.some((t: unknown) => typeof t === 'string' && t.trim().length > 0);
+          const hasLegacyTopicAudience = aud.length > 0 && !nonTopicAudiences.has(aud);
+          return hasContentTopics || hasLegacyTopicAudience;
+        });
+        const eligible = cursor === undefined
+          ? candidates
+          : candidates.filter((post: any) => Number(post.createdAt) < cursor);
+        posts = eligible.slice(0, limit);
+      } else if (!['for_you', 'following', 'nearby', 'topics'].includes(feedType)) {
         const topicSlug = feedType;
         const { data: topic, error: topicError } = await admin.from('topics')
           .select('displayName').eq('slug', topicSlug).maybeSingle();
@@ -3159,11 +3181,18 @@ export default {
         const displayName = typeof topic?.displayName === 'string'
           ? topic.displayName.toLowerCase()
           : topicSlug;
-        const candidates = (data ?? []).filter((post: any) =>
-          post.moderationStatus !== 'removed'
-          && (!post.audience || post.audience === 'everyone' || post.authorId === currentUserId)
-          && (isPostMatchingTopic(post, topicSlug) || isPostMatchingTopic(post, displayName)),
-        );
+        const restrictedAudiences = new Set(['closefriends', 'private', 'only_me', 'followers_only']);
+        const candidates = (data ?? []).filter((post: any) => {
+          const mod = String(post.moderationStatus || 'approved').toLowerCase();
+          if (mod === 'removed' || mod === 'hidden' || mod === 'rejected' || mod === 'blocked') return false;
+          const aud = String(post.audience || 'everyone').toLowerCase();
+          if (restrictedAudiences.has(aud) && post.authorId !== currentUserId) return false;
+          return (
+            aud === topicSlug
+            || isPostMatchingTopic(post, topicSlug)
+            || isPostMatchingTopic(post, displayName)
+          );
+        });
         const eligible = cursor === undefined
           ? candidates
           : candidates.filter((post: any) => Number(post.createdAt) < cursor);
