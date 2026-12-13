@@ -5,10 +5,7 @@ import {
   filterFollowingPosts,
   filterNearbyPosts,
   filterTopicsPosts,
-  filterHashtagPosts,
   rankForYouPosts,
-  computeTrendingTopics,
-  computeTrendingHashtags,
   NIGERIAN_FIRST_TOPICS,
 } from '../../utils/feedFilters';
 import { PostItem } from './PostItem';
@@ -100,7 +97,6 @@ const FeedSkeleton: React.FC = () => {
   // Pull to refresh state
   const [followingSubTab, setFollowingSubTab] = useState<string>('All');
   const [selectedTopic, setSelectedTopic] = useState<string>('All');
-  const [selectedHashtag, setSelectedHashtag] = useState<string | null>(null);
   const [followedTopics, setFollowedTopics] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('lalao_followed_topics');
@@ -230,14 +226,9 @@ const FeedSkeleton: React.FC = () => {
 
   const hasJoinedCommunities = joinedCommunityIds.length > 0;
 
-  const trendingHashtags = computeTrendingHashtags(posts, 6);
-
   // Filter posts according to the 4 independent feed tabs: Topics, Nearby, Friends (following), For You
   const filteredPosts = (() => {
     if (feedTab === 'topics') {
-      if (selectedHashtag) {
-        return filterHashtagPosts(posts, selectedHashtag);
-      }
       return filterTopicsPosts(posts, selectedTopic, followedTopics);
     }
     if (feedTab === 'following') {
@@ -373,50 +364,17 @@ const FeedSkeleton: React.FC = () => {
       </div>
 
 
-      {/* Topics Discovery Bar (Nigerian-first community topics + live trending) */}
+      {/* Topics Discovery Bar (Official platform topic categories only — hashtags live in Explore/Search) */}
       {feedTab === 'topics' && (
         <div
           id="topics-discovery-bar"
-          className="bg-theme-surface border-b border-theme-divider/70 px-3 py-2.5 space-y-2"
+          className="bg-theme-surface border-b border-theme-divider/70 px-3 py-2.5"
         >
-          {trendingHashtags.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              <span className="text-[11px] font-bold uppercase tracking-wide text-theme-tertiary shrink-0 mr-1">
-                Trending
-              </span>
-              {trendingHashtags.map((item) => {
-                const isSelected = selectedHashtag?.toLowerCase() === item.hashtag.toLowerCase();
-                return (
-                  <button
-                    key={item.hashtag}
-                    onClick={() => {
-                      if (isSelected) {
-                        setSelectedHashtag(null);
-                      } else {
-                        setSelectedHashtag(item.hashtag);
-                        setSelectedTopic('All');
-                      }
-                    }}
-                    className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#5E43F3] text-white'
-                        : 'bg-theme-surface-hover text-theme-secondary hover:text-theme-primary'
-                    }`}
-                  >
-                    #{item.hashtag}
-                  </button>
-                );
-              })}
-            </div>
-          )}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
             <button
-              onClick={() => {
-                setSelectedHashtag(null);
-                setSelectedTopic('All');
-              }}
+              onClick={() => setSelectedTopic('All')}
               className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                !selectedHashtag && selectedTopic === 'All'
+                selectedTopic === 'All'
                   ? 'bg-[#5E43F3] text-white'
                   : 'bg-theme-surface-hover text-theme-secondary'
               }`}
@@ -424,15 +382,12 @@ const FeedSkeleton: React.FC = () => {
               All Topics
             </button>
             {NIGERIAN_FIRST_TOPICS.map((topic) => {
-              const isSelected = !selectedHashtag && selectedTopic === topic;
+              const isSelected = selectedTopic === topic;
               const isFollowed = followedTopics.some((t) => t.toLowerCase() === topic.toLowerCase());
               return (
                 <div key={topic} className="shrink-0 flex items-center rounded-full bg-theme-surface-hover overflow-hidden">
                   <button
-                    onClick={() => {
-                      setSelectedHashtag(null);
-                      setSelectedTopic(isSelected ? 'All' : topic);
-                    }}
+                    onClick={() => setSelectedTopic(isSelected ? 'All' : topic)}
                     className={`px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                       isSelected ? 'bg-[#5E43F3] text-white' : 'text-theme-primary'
                     }`}

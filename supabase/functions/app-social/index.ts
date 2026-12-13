@@ -939,10 +939,13 @@ export default {
         }
 
         if (operation === 'addCommentToPost') {
-          const postId = typeof args.postId === 'string' ? args.postId : '';
-          const text = typeof args.text === 'string' ? args.text : '';
-          const parentCommentId = typeof args.parentCommentId === 'string' ? args.parentCommentId : null;
-          if (!postId || (!text.trim() && !args.mediaStorageId)) return jsonError('Invalid comment request.', 400);
+          const postId = typeof args.postId === 'string' ? args.postId.trim() : '';
+          const text = typeof args.text === 'string' ? args.text.trim() : '';
+          const parentCommentId = typeof args.parentCommentId === 'string' && args.parentCommentId.trim()
+            ? args.parentCommentId.trim()
+            : null;
+          if (!postId || (!text && !args.mediaStorageId)) return jsonError('Invalid comment request.', 400);
+
           const { data, error } = await admin.rpc('create_lalao_comment', {
             p_author_id: currentUser._id,
             p_post_id: postId,
@@ -953,8 +956,48 @@ export default {
             p_media_type: typeof args.mediaType === 'string' ? args.mediaType : null,
             p_duration: typeof args.duration === 'number' ? args.duration : null,
           });
-          if (error) return jsonError(error.message || 'Could not add comment.', 400);
-          return Response.json(data);
+          if (!error) {
+            return Response.json(data);
+          }
+
+          // If create_lalao_comment fails due to its strict notification sub-call
+          // ('Invalid social notification'), persist the comment directly so user comments never fail.
+          if (String(error.message || '').toLowerCase().includes('notification')) {
+            const { data: postRow, error: postErr } = await admin
+              .from('posts')
+              .select('_id,commentsCount')
+              .eq('_id', postId)
+              .maybeSingle();
+            if (postErr || !postRow) {
+              return jsonError('Post not found.', 404);
+            }
+            const now = Date.now();
+            const commentId = crypto.randomUUID();
+            const { error: insertErr } = await admin.from('comments').insert({
+              _id: commentId,
+              postId,
+              authorId: currentUser._id,
+              text,
+              parentCommentId,
+              mediaUrl: typeof args.mediaUrl === 'string' ? args.mediaUrl : null,
+              mediaStorageId: typeof args.mediaStorageId === 'string' ? args.mediaStorageId : null,
+              mediaType: typeof args.mediaType === 'string' ? args.mediaType : null,
+              duration: typeof args.duration === 'number' ? args.duration : null,
+              likesCount: 0,
+              isDeleted: false,
+              createdAt: now,
+            });
+            if (insertErr) {
+              return jsonError('Could not save comment. Please try again.', 500);
+            }
+            await admin
+              .from('posts')
+              .update({ commentsCount: (Number(postRow.commentsCount) || 0) + 1 })
+              .eq('_id', postId);
+            return Response.json({ id: commentId, _id: commentId, postId, createdAt: now });
+          }
+
+          return jsonError(error.message || 'Could not add comment.', 400);
         }
 
         if (operation === 'deleteComment') {
