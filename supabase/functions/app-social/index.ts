@@ -2477,7 +2477,13 @@ export default {
           if (uploadErr || !data?.signedUrl) {
             return Response.json({ error: uploadErr?.message || 'Unable to generate upload URL.' }, { status: 500 });
           }
-          return Response.json({ uploadUrl: data.signedUrl, storageId: objectPath, token: data.token });
+          const { data: pub } = admin.storage.from('media').getPublicUrl(objectPath);
+          return Response.json({
+            uploadUrl: data.signedUrl,
+            storageId: objectPath,
+            token: data.token,
+            publicUrl: pub?.publicUrl ?? null,
+          });
         }
 
         if (operation === 'resolveStorageUrl') {

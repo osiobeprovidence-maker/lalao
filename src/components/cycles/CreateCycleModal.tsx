@@ -509,14 +509,28 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
         });
       }
 
-      const uploadUrl = await generateUploadUrlMutation({});
-      const uploadRes = await fetch(uploadUrl, {
-        method: 'POST',
+      const uploadMeta: any = await generateUploadUrlMutation({});
+      const signedUrl = typeof uploadMeta === 'string' ? uploadMeta : uploadMeta?.uploadUrl;
+      if (!signedUrl) throw new Error('Unable to generate upload URL');
+
+      const uploadRes = await fetch(signedUrl, {
+        method: typeof uploadMeta === 'string' ? 'POST' : 'PUT',
         headers: { 'Content-Type': fileToUpload.type || 'application/octet-stream' },
         body: fileToUpload,
       });
       if (!uploadRes.ok) throw new Error('Media upload failed');
-      const { storageId } = await uploadRes.json();
+
+      let storageId: string | undefined = typeof uploadMeta === 'object' ? uploadMeta?.storageId : undefined;
+      if (!storageId) {
+        try {
+          const body = await uploadRes.json();
+          storageId = body?.storageId;
+        } catch {}
+      }
+      const mediaUrl: string | undefined =
+        typeof uploadMeta === 'object' && typeof uploadMeta?.publicUrl === 'string'
+          ? uploadMeta.publicUrl
+          : undefined;
 
       const combinedCaption = [caption.trim(), linkCheck.normalized ? `🔗 ${linkCheck.normalized}` : '']
         .filter(Boolean)
@@ -531,6 +545,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
 
       await postCycleStory({
         mediaType: activeMedia.type,
+        mediaUrl,
         mediaStorageId: storageId,
         caption: combinedCaption || undefined,
         text: combinedCaption || undefined,
