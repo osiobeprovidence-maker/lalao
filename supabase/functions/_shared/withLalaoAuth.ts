@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { resolveCurrentUser, type CurrentUserRepository } from './currentUser.ts';
+import { provisionVerifiedFirebaseUser } from './firebaseProvisioning.ts';
 import { isUnmappedProvisioningAllowed } from './playsoleLoginResolution.ts';
 import {
   getRuntimeSessionResetPolicy,
@@ -114,74 +115,23 @@ export function withLalaoAuth(
       let currentUser = identity.body && '_id' in identity.body && typeof identity.body._id === 'string'
         ? identity.body : null;
       if (!currentUser && principal.provider === 'firebase') {
-        const { data: ensuredUserId, error: ensureError } = await admin.rpc('ensure_lalao_user_for_identity', {
-          p_issuer: principal.issuer,
-          p_subject: principal.subject,
-          p_email: principal.email ?? null,
-          p_email_verified: Boolean(principal.emailVerified),
-          p_name: principal.name ?? null,
-          p_avatar_url: principal.picture ?? null,
-          p_method: 'firebase',
-        });
-        if (!ensureError && typeof ensuredUserId === 'string' && ensuredUserId) {
-          currentUser = await repository.findUserById(ensuredUserId);
-        } else if (ensureError && principal.issuer.startsWith('https://securetoken.google.com/')) {
-          // Staging/preview Firebase projects (e.g. uselalaoapp-preview-c2ead) are not in the
-          // production-hardcoded RPC issuer check. Link by verified email or provision idempotently.
-          const normalizedEmail = typeof principal.email === 'string' ? principal.email.trim().toLowerCase() : '';
-          let targetUserId: string | null = null;
-
-          if (normalizedEmail && principal.emailVerified) {
-            const { data: emailMatch } = await admin
+        currentUser = await provisionVerifiedFirebaseUser(principal, {
+          ensureUserRpc: (params) => admin.rpc('ensure_lalao_user_for_identity', params),
+          findLinkedUserIds: repository.findLinkedUserIds,
+          findLegacyUserIds: repository.findLegacyUserIds,
+          async findUserIdByVerifiedEmail(normalizedEmail) {
+            const { data } = await admin
               .from('users')
               .select('_id')
               .ilike('email', normalizedEmail)
               .limit(1)
               .maybeSingle();
-            if (emailMatch && typeof emailMatch._id === 'string') {
-              targetUserId = emailMatch._id;
-            }
-          }
-
-          const now = Date.now();
-          if (!targetUserId) {
-            const newId = crypto.randomUUID();
-            const rawName = (principal.name || normalizedEmail.split('@')[0] || 'Lalao Member').trim();
-            const baseUsername = rawName.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'lalao';
-            const username = `${baseUsername}_${newId.slice(0, 6)}`;
-            const { error: insertUserErr } = await admin.from('users').insert({
-              _id: newId,
-              tokenIdentifier: `${principal.issuer}|${principal.subject}`,
-              name: rawName,
-              username,
-              email: normalizedEmail || null,
-              avatarUrl: principal.picture ?? null,
-              userType: 'person',
-              followersCount: 0,
-              followingCount: 0,
-              createdAt: now,
-              updatedAt: now,
-            });
-            if (!insertUserErr) {
-              targetUserId = newId;
-            }
-          }
-
-          if (targetUserId) {
-            await admin.from('authIdentities').insert({
-              _id: crypto.randomUUID(),
-              userId: targetUserId,
-              provider: 'firebase',
-              issuer: principal.issuer,
-              subject: principal.subject,
-              email: normalizedEmail || null,
-              emailVerified: Boolean(principal.emailVerified),
-              createdAt: now,
-              updatedAt: now,
-            });
-            currentUser = await repository.findUserById(targetUserId);
-          }
-        }
+            return data && typeof data._id === 'string' ? data._id : null;
+          },
+          insertUser: (row) => admin.from('users').insert(row),
+          insertAuthIdentity: (row) => admin.from('authIdentities').insert(row),
+          findUserById: repository.findUserById,
+        });
       }
       if (!currentUser) {
         const operation = await requestedOperation(request);
