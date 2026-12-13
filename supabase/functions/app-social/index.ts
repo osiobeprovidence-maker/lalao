@@ -2255,7 +2255,7 @@ export default {
             linkForLinkEnabled: Boolean(args.linkForLinkEnabled),
             backgroundColor: typeof args.backgroundColor === 'string' ? args.backgroundColor : null,
             textColor: typeof args.textColor === 'string' ? args.textColor : null,
-            location: typeof args.location === 'string' ? args.location : null,
+            location: typeof args.location === 'string' && args.location.trim() ? args.location.trim() : 'Nigeria',
             audience,
             allowedUserIds,
             excludedUserIds,
@@ -2268,7 +2268,10 @@ export default {
             expiresAt: now + 24 * 60 * 60 * 1000,
           };
           const { error: sErr } = await admin.from('cycleStories').insert(row);
-          if (sErr) return jsonError('Could not publish cycle story.', 500);
+          if (sErr) {
+            console.error('[createStory] insert error:', sErr);
+            return jsonError(sErr.message || 'Could not publish cycle story.', 500);
+          }
           return Response.json(id);
         }
 
