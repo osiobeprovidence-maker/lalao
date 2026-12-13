@@ -40,6 +40,7 @@ import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
+import { CycleCreativeToolsPanel, type CycleAudioSelection } from './CycleCreativeToolsPanel';
 import {
   type CycleAudience,
   type EditorTool,
@@ -153,6 +154,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   const [pickerSearch, setPickerSearch] = useState('');
   const [isPublishing, setIsPublishing] = useState(false);
   const [editedPreviewUrl, setEditedPreviewUrl] = useState<string | null>(null);
+  const [selectedAudio, setSelectedAudio] = useState<CycleAudioSelection | null>(null);
 
   const selectablePeople = React.useMemo(() => {
     const map = new Map<string, any>();
@@ -566,6 +568,9 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
         caption: combinedCaption || undefined,
         text: combinedCaption || undefined,
         linkUrl: linkCheck.normalized,
+        audioId: selectedAudio?.id,
+        audioUrl: selectedAudio?.audioUrl,
+        audioTitle: selectedAudio?.title,
         audience,
         allowedUserIds,
         excludedUserIds,
@@ -1016,20 +1021,61 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                 </div>
               )}
 
-              {/* Sticker Library */}
+              {/* Complete Creative Tools Panel (Stickers | Emoji | GIFs + Link, Location, Weather, Photo, Audio) */}
               {activeTool === 'stickers' && (
-                <div className="grid grid-cols-6 gap-2">
-                  {EDITOR_STICKERS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => handleAddSticker(emoji)}
-                      className="h-10 rounded-xl bg-white/5 hover:bg-white/15 text-2xl flex items-center justify-center cursor-pointer"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
+                <CycleCreativeToolsPanel
+                  onInsertSticker={handleAddSticker}
+                  onInsertLink={(url) => {
+                    setCycleLink(url);
+                    const layer: TextLayer = {
+                      id: `lnk_${Date.now()}`,
+                      text: `🔗 ${url.replace(/^https?:\/\//i, '')}`,
+                      x: 0.5,
+                      y: 0.62,
+                      fontSize: 18,
+                      color: '#60A5FA',
+                      align: 'center',
+                    };
+                    setHistory((prev) =>
+                      pushEditorState(prev, { ...prev.present, texts: [...prev.present.texts, layer] }),
+                    );
+                    setSelectedLayer({ kind: 'text', id: layer.id });
+                  }}
+                  onInsertLocation={(label) => {
+                    const layer: TextLayer = {
+                      id: `loc_${Date.now()}`,
+                      text: label,
+                      x: 0.5,
+                      y: 0.25,
+                      fontSize: 18,
+                      color: '#FFFFFF',
+                      align: 'center',
+                    };
+                    setHistory((prev) =>
+                      pushEditorState(prev, { ...prev.present, texts: [...prev.present.texts, layer] }),
+                    );
+                    setSelectedLayer({ kind: 'text', id: layer.id });
+                  }}
+                  onInsertWeather={(label) => {
+                    const layer: TextLayer = {
+                      id: `wth_${Date.now()}`,
+                      text: label,
+                      x: 0.5,
+                      y: 0.35,
+                      fontSize: 22,
+                      color: '#FFFFFF',
+                      align: 'center',
+                    };
+                    setHistory((prev) =>
+                      pushEditorState(prev, { ...prev.present, texts: [...prev.present.texts, layer] }),
+                    );
+                    setSelectedLayer({ kind: 'text', id: layer.id });
+                  }}
+                  onAddPhoto={() => fileInputRef.current?.click()}
+                  selectedAudio={selectedAudio}
+                  onSelectAudio={setSelectedAudio}
+                  onToast={triggerShareToast}
+                />
               )}
 
               {/* Text Controls */}
