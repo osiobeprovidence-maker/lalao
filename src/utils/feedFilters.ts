@@ -235,11 +235,14 @@ export function extractHashtags(text: string | undefined | null): string[] {
  * Computes trending hashtags independently from post captions (separate from platform Topics).
  */
 export function computeTrendingHashtags<
-  T extends Pick<Post, 'content' | 'likesCount' | 'commentsCount' | 'repostsCount'>,
+  T extends Pick<Post, 'likesCount' | 'commentsCount' | 'repostsCount'> & {
+    text?: string;
+    content?: string;
+  },
 >(posts: T[], limit: number = 8): TrendingHashtagStat[] {
   const stats = new Map<string, TrendingHashtagStat>();
   for (const post of posts) {
-    const hashtags = extractHashtags(post.content);
+    const hashtags = extractHashtags(post.text ?? post.content);
     const engagement =
       (post.likesCount || 0) + (post.commentsCount || 0) * 2 + (post.repostsCount || 0) * 3;
     for (const tag of hashtags) {
@@ -265,8 +268,10 @@ export function computeTrendingHashtags<
  * Filters posts for a hashtag-specific feed strictly by #hashtag presence in post captions.
  */
 export function filterHashtagPosts<
-  T extends Pick<Post, 'content'> & {
+  T extends {
     id?: string;
+    text?: string;
+    content?: string;
     audience?: string;
     moderationStatus?: string;
   },
@@ -280,7 +285,7 @@ export function filterHashtagPosts<
       if (seenIds.has(post.id)) return false;
       seenIds.add(post.id);
     }
-    return extractHashtags(post.content).includes(target);
+    return extractHashtags(post.text ?? post.content).includes(target);
   });
 }
 
