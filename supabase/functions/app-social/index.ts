@@ -174,6 +174,7 @@ export default {
       'generateCloudinarySignature', 'generateUploadUrl', 'resolveStorageUrl',
       'listDiscoverableGroups', 'getMyGroups', 'getGroup', 'getGroupPosts', 'getGroupRallies',
       'getGroupMembers', 'getGroupJoinRequests', 'getGroupAnalytics', 'createGroup',
+      'updateRoomMemberRole',
       'requestToJoin', 'leaveGroup', 'toggleFollowGroup', 'setChatroomPresence', 'listChatroomMembers',
       // Live Rooms operations
       'getChatroomConversation', 'listRoomStatuses', 'getRoomTopics', 'listPinnedMessages',
@@ -2371,6 +2372,72 @@ export default {
           }
           await admin.from('groupMembers').delete().eq('groupId', groupId).eq('userId', currentUser._id);
           return Response.json({ left: true });
+        }
+
+        if (operation === 'updateRoomMemberRole') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+          const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+          const nextRole = typeof args.role === 'string' ? args.role.trim().toLowerCase() : '';
+          if (!groupId || !targetUserId || !nextRole) {
+            return jsonError('Invalid role update request.', 400);
+          }
+
+          const adminAssignableRoles = new Set(['admin', 'moderator', 'vip', 'member', 'newcomer']);
+          const selfAssignableRoles = new Set([
+            'music_producer', 'afrobeats_fan', 'football_fan', 'gamer', 'artist', 'student', 'entrepreneur',
+          ]);
+
+          if (nextRole === 'owner') {
+            return jsonError('Room ownership cannot be assigned through ordinary role updates.', 403);
+          }
+          if (!adminAssignableRoles.has(nextRole) && !selfAssignableRoles.has(nextRole)) {
+            return jsonError('Unsupported room role.', 400);
+          }
+
+          const { data: group } = await admin.from('groupChats').select('_id,creatorId,memberIds').eq('_id', groupId).maybeSingle();
+          if (!group) return jsonError('Room not found.', 404);
+
+          if (targetUserId === group.creatorId && !selfAssignableRoles.has(nextRole)) {
+            return jsonError('Room owner cannot be demoted through ordinary role changes.', 403);
+          }
+
+          const { data: callerRow } = await admin
+            .from('groupMembers')
+            .select('role')
+            .eq('groupId', groupId)
+            .eq('userId', currentUser._id)
+            .limit(1)
+            .maybeSingle();
+
+          const callerRole = group.creatorId === currentUser._id
+            ? 'owner'
+            : String(callerRow?.role || '').toLowerCase();
+
+          if (selfAssignableRoles.has(nextRole)) {
+            const isMember = Boolean(callerRow) || (Array.isArray(group.memberIds) && group.memberIds.includes(currentUser._id));
+            if (targetUserId !== currentUser._id || !isMember) {
+              return jsonError('You can only claim a self-assignable role for your own membership.', 403);
+            }
+            const { error: updateErr } = await admin
+              .from('groupMembers')
+              .update({ role: nextRole })
+              .eq('groupId', groupId)
+              .eq('userId', currentUser._id);
+            if (updateErr) return jsonError('Could not update your room role.', 500);
+            return Response.json({ updated: true, role: nextRole, isSelfAssignable: true });
+          }
+
+          if (callerRole !== 'owner' && callerRole !== 'admin') {
+            return jsonError('Only room owners and admins can assign administrative roles.', 403);
+          }
+
+          const { error: roleErr } = await admin
+            .from('groupMembers')
+            .update({ role: nextRole })
+            .eq('groupId', groupId)
+            .eq('userId', targetUserId);
+          if (roleErr) return jsonError('Could not update member role.', 500);
+          return Response.json({ updated: true, role: nextRole, targetUserId });
         }
 
         if (operation === 'toggleFollowGroup') {

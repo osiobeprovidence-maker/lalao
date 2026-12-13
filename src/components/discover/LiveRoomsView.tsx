@@ -403,11 +403,17 @@ export const LiveRoomsView: React.FC = () => {
     const adPlacement = roomAdPlacement?.placement;
     return (
       <section className="overflow-hidden rounded-2xl border border-theme-divider bg-theme-surface">
-        {/* ─── Header ─── */}
-        <header className="flex items-center gap-3 border-b border-theme-divider p-4">
+        {/* ─── Sticky Mobile-First Room Header ─── */}
+        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-theme-divider bg-theme-surface p-4 pt-[max(1rem,env(safe-area-inset-top))]">
           <button type="button" onClick={() => { setSelectedRoomId(null); setShowPinned(false); }} aria-label="Back to rooms" className="rounded-lg p-2 hover:bg-theme-surface-hover">
             <ArrowLeft size={18} />
           </button>
+          <Avatar
+            src={(selectedRoom as any)?.avatarUrl || selectedRoom?.host?.avatar}
+            alt={selectedRoom?.name ?? 'Live Room'}
+            size="sm"
+            className="shrink-0"
+          />
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-bold text-theme-primary">{selectedRoom?.name ?? 'Live Room'}</h2>
             <div className="flex flex-wrap items-center gap-x-1 text-xs text-theme-tertiary">

@@ -1,16 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Check, UserPlus, Users, X } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ArrowLeft, Check, Search, Shield, UserPlus, Users, X } from 'lucide-react';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { api } from '../../../convex/_generated/api';
 import type { VerificationTier } from '../../types';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { UserIdentity } from '../common/UserIdentity';
+import {
+  DEFAULT_ROOM_ROLES,
+  DEFAULT_SELF_ASSIGNABLE_ROLES,
+  filterRoomMembers,
+} from '../../utils/roomRolesAndStatuses';
 
 export interface ChatroomMember {
   id: Id<'users'>;
   name: string;
   username: string;
   avatar: string;
+  role?: string;
+  joinedAt?: number;
   isOnline: boolean;
   isVerified: boolean;
   verificationTier: VerificationTier;
@@ -37,9 +44,41 @@ export const ChatroomMembersModal: React.FC<ChatroomMembersModalProps> = ({
 }) => {
   const members = useBackendQuery<ChatroomMember[] | null>(api.groups.listChatroomMembers, 'app-social', 'listChatroomMembers', { groupId, onlineOnly });
   const toggleFollow = useBackendMutation(api.social.toggleFollowUser, 'app-social', 'toggleFollowUser');
+  const updateRoomMemberRole = useBackendMutation(null, 'app-social', 'updateRoomMemberRole');
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const [memberSearch, setMemberSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [onlyOnlineFilter, setOnlyOnlineFilter] = useState(onlineOnly);
+  const [recentlyJoinedFilter, setRecentlyJoinedFilter] = useState(false);
+  const [claimingRole, setClaimingRole] = useState<string | null>(null);
+  const [claimedRole, setClaimedRole] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const filteredMembers = useMemo(
+    () =>
+      filterRoomMembers(members ?? [], {
+        search: memberSearch,
+        role: roleFilter,
+        onlineOnly: onlyOnlineFilter,
+        recentlyJoinedOnly: recentlyJoinedFilter,
+      }),
+    [members, memberSearch, roleFilter, onlyOnlineFilter, recentlyJoinedFilter],
+  );
+
+  const claimSelfRole = async (roleId: string) => {
+    if (!currentUserId || claimingRole) return;
+    setClaimingRole(roleId);
+    setError(null);
+    try {
+      await updateRoomMemberRole({ groupId, targetUserId: currentUserId, role: roleId });
+      setClaimedRole(roleId);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update your room role.');
+    } finally {
+      setClaimingRole(null);
+    }
+  };
 
   // Android back button / popstate handling (mirrors ShoppingHistoryScreen)
   useEffect(() => {
@@ -150,7 +189,98 @@ export const ChatroomMembersModal: React.FC<ChatroomMembersModalProps> = ({
           </p>
         )}
 
-        {/* Member List / Independent Scroll - follows Shopping History container style */}
+        {/* Rooms 2.1: Member Directory Search, Role Filters & Self-Assignable Roles */}
+        <div className="shrink-0 space-y-2.5 border-b border-theme-divider bg-theme-surface px-4 py-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-theme-tertiary" />
+            <input
+              type="search"
+              value={memberSearch}
+              onChange={(e) => setMemberSearch(e.target.value)}
+              placeholder="Search members by name, @username, or role..."
+              aria-label="Search room members"
+              className="w-full rounded-xl border border-theme-divider bg-theme-base py-2 pl-9 pr-3 text-xs text-theme-primary placeholder:text-theme-tertiary focus:border-[#5E43F3] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button
+              type="button"
+              onClick={() => setRoleFilter('all')}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                roleFilter === 'all'
+                  ? 'bg-[#5E43F3] text-white'
+                  : 'border border-theme-divider bg-theme-base text-theme-secondary hover:bg-theme-surface-hover'
+              }`}
+            >
+              All Roles
+            </button>
+            {DEFAULT_ROOM_ROLES.map((role) => (
+              <button
+                key={role.id}
+                type="button"
+                onClick={() => setRoleFilter(role.id)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  roleFilter === role.id
+                    ? 'bg-[#5E43F3] text-white'
+                    : 'border border-theme-divider bg-theme-base text-theme-secondary hover:bg-theme-surface-hover'
+                }`}
+              >
+                {role.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setOnlyOnlineFilter((prev) => !prev)}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                onlyOnlineFilter
+                  ? 'bg-emerald-500 text-white'
+                  : 'border border-theme-divider bg-theme-base text-theme-secondary hover:bg-theme-surface-hover'
+              }`}
+            >
+              Online
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecentlyJoinedFilter((prev) => !prev)}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                recentlyJoinedFilter
+                  ? 'bg-amber-500 text-white'
+                  : 'border border-theme-divider bg-theme-base text-theme-secondary hover:bg-theme-surface-hover'
+              }`}
+            >
+              Recently Joined
+            </button>
+          </div>
+
+          {/* Self-assignable interest roles (never grant admin/mod permissions) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-theme-tertiary">
+              <Shield className="h-3 w-3 text-[#5E43F3]" />
+              Your tag:
+            </span>
+            {DEFAULT_SELF_ASSIGNABLE_ROLES.map((role) => {
+              const isClaimed = claimedRole === role.id;
+              return (
+                <button
+                  key={role.id}
+                  type="button"
+                  disabled={claimingRole !== null}
+                  onClick={() => void claimSelfRole(role.id)}
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                    isClaimed
+                      ? 'bg-[#5E43F3] text-white'
+                      : 'border border-theme-divider bg-theme-base text-theme-secondary hover:border-[#5E43F3]/50'
+                  }`}
+                >
+                  {claimingRole === role.id ? '...' : role.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Member List / Independent Scroll */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {members === undefined ? (
             <div className="py-16 text-center space-y-3">
@@ -167,27 +297,37 @@ export const ChatroomMembersModal: React.FC<ChatroomMembersModalProps> = ({
                 You need to be a room member to view its members.
               </p>
             </div>
-          ) : members.length === 0 ? (
+          ) : filteredMembers.length === 0 ? (
             <div className="py-16 px-6 text-center flex flex-col items-center justify-center space-y-3">
               <div className="w-16 h-16 rounded-3xl bg-theme-surface-hover flex items-center justify-center text-theme-tertiary mb-1">
                 <Users className="w-8 h-8 stroke-[1.5]" />
               </div>
               <h3 className="text-base font-bold text-theme-primary">
-                {onlineOnly ? 'No members online' : 'No members yet'}
+                {memberSearch || roleFilter !== 'all' || onlyOnlineFilter || recentlyJoinedFilter
+                  ? 'No matching members'
+                  : onlineOnly
+                    ? 'No members online'
+                    : 'No members yet'}
               </h3>
               <p className="text-xs text-theme-tertiary max-w-xs leading-relaxed">
-                {onlineOnly
-                  ? 'No members are online in this room right now.'
-                  : 'This room has no members yet.'}
+                {memberSearch || roleFilter !== 'all' || onlyOnlineFilter || recentlyJoinedFilter
+                  ? 'Try adjusting your search or role filters.'
+                  : onlineOnly
+                    ? 'No members are online in this room right now.'
+                    : 'This room has no members yet.'}
               </p>
             </div>
           ) : (
-            members.map((member) => {
+            filteredMembers.map((member) => {
               const memberId = member.id.toString();
               const isSelf = memberId === currentUserId;
               const isFollowing = member.isFollowing || followingIds.has(memberId);
               const isConnected = member.relationship === 'friends';
               const isPending = pendingIds.has(memberId);
+              const memberRole = String((member as any).role || 'member');
+              const roleMeta =
+                DEFAULT_ROOM_ROLES.find((r) => r.id === memberRole) ??
+                DEFAULT_SELF_ASSIGNABLE_ROLES.find((r) => r.id === memberRole);
 
               return (
                 <article
@@ -213,17 +353,30 @@ export const ChatroomMembersModal: React.FC<ChatroomMembersModalProps> = ({
                     />
                   </button>
                   <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => onOpenProfile(member)}
-                      className="flex max-w-full items-center gap-1.5 text-left cursor-pointer"
-                    >
-                      <UserIdentity
-                        user={member}
-                        className="text-sm font-semibold text-theme-primary group-hover:text-[#5E43F3] transition-colors"
-                        badgeSize="xs"
-                      />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenProfile(member)}
+                        className="flex max-w-full items-center gap-1.5 text-left cursor-pointer"
+                      >
+                        <UserIdentity
+                          user={member}
+                          className="text-sm font-semibold text-theme-primary group-hover:text-[#5E43F3] transition-colors"
+                          badgeSize="xs"
+                        />
+                      </button>
+                      {roleMeta && (
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                          style={{
+                            backgroundColor: `${roleMeta.color}20`,
+                            color: roleMeta.color,
+                          }}
+                        >
+                          {roleMeta.name}
+                        </span>
+                      )}
+                    </div>
                     <p className="truncate text-xs text-theme-tertiary">
                       @{member.username} · {member.isOnline ? 'Online' : 'Offline'}
                     </p>
