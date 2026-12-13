@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { resolveCurrentUser, type CurrentUserRepository } from './currentUser.ts';
+import { provisionVerifiedFirebaseUser } from './firebaseProvisioning.ts';
 import { isUnmappedProvisioningAllowed } from './playsoleLoginResolution.ts';
 import {
   getRuntimeSessionResetPolicy,
@@ -111,8 +112,27 @@ export function withLalaoAuth(
     try {
       const identity = await resolveCurrentUser(principal, repository);
       if (identity.status !== 200) return responseWithCors(Response.json(identity.body, { status: identity.status }));
-      const currentUser = identity.body && '_id' in identity.body && typeof identity.body._id === 'string'
+      let currentUser = identity.body && '_id' in identity.body && typeof identity.body._id === 'string'
         ? identity.body : null;
+      if (!currentUser && principal.provider === 'firebase') {
+        currentUser = await provisionVerifiedFirebaseUser(principal, {
+          ensureUserRpc: (params) => admin.rpc('ensure_lalao_user_for_identity', params),
+          findLinkedUserIds: repository.findLinkedUserIds,
+          findLegacyUserIds: repository.findLegacyUserIds,
+          async findUserIdByVerifiedEmail(normalizedEmail) {
+            const { data } = await admin
+              .from('users')
+              .select('_id')
+              .ilike('email', normalizedEmail)
+              .limit(1)
+              .maybeSingle();
+            return data && typeof data._id === 'string' ? data._id : null;
+          },
+          insertUser: (row) => admin.from('users').insert(row),
+          insertAuthIdentity: (row) => admin.from('authIdentities').insert(row),
+          findUserById: repository.findUserById,
+        });
+      }
       if (!currentUser) {
         const operation = await requestedOperation(request);
         const mayProvisionVerifiedIdentity = isUnmappedProvisioningAllowed(

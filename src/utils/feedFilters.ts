@@ -161,21 +161,67 @@ export function computeTrendingTopics<
     .slice(0, limit);
 }
 
+export interface ForYouRecommendationConfig {
+  /** Max share of topic posts allowed in For You (default 0.30 = 30%). */
+  maxTopicPostRatio: number;
+  /** Max posts from any single topic in one For You pass (default 2). */
+  maxPostsPerSingleTopic: number;
+  /** Minimum recommendation score a topic post must earn to be selectively included in For You. */
+  minTopicRecommendationScore: number;
+}
+
+export const DEFAULT_FOR_YOU_CONFIG: ForYouRecommendationConfig = {
+  maxTopicPostRatio: 0.3,
+  maxPostsPerSingleTopic: 2,
+  minTopicRecommendationScore: 18,
+};
+
+function isPubliclyDiscoverable(post: {
+  audience?: string;
+  moderationStatus?: string;
+}): boolean {
+  const audience = (post.audience || 'public').toLowerCase();
+  if (audience === 'private' || audience === 'only_me' || audience === 'followers_only') {
+    return false;
+  }
+  const mod = (post.moderationStatus || 'approved').toLowerCase();
+  if (mod === 'removed' || mod === 'hidden' || mod === 'rejected' || mod === 'blocked') {
+    return false;
+  }
+  return true;
+}
+
 /**
- * Filters posts for the Topics feed:
- * - When a specific topic is selected, matches posts tagged with that topic or containing it in text/title.
- * - When 'All' is selected and the user follows topics, prioritizes followed topics first while keeping topic discussions discoverable.
+ * Primary placement for the Topics feed (interest-based, NEVER radius-restricted):
+ * - Excludes private or moderated/hidden posts.
+ * - When a specific topic is selected, returns all public posts assigned to that topic.
+ * - When 'All' is selected, returns all public topic-assigned posts, prioritizing followed topics first.
  */
 export function filterTopicsPosts<
-  T extends Pick<Post, 'contentTopics' | 'content'> & { topicTitle?: string },
+  T extends Pick<Post, 'contentTopics' | 'content'> & {
+    id?: string;
+    topicTitle?: string;
+    audience?: string;
+    moderationStatus?: string;
+  },
 >(
   posts: T[],
   selectedTopic: string = 'All',
   followedTopics: string[] = [],
 ): T[] {
   const target = normalizeTopicKey(selectedTopic);
+  const seenIds = new Set<string>();
+  const discoverable = posts.filter((post) => {
+    if (!isPubliclyDiscoverable(post)) return false;
+    if (post.id) {
+      if (seenIds.has(post.id)) return false;
+      seenIds.add(post.id);
+    }
+    return true;
+  });
+
   if (target !== 'all' && target.length > 0) {
-    return posts.filter((post) => {
+    return discoverable.filter((post) => {
       const topics = (post.contentTopics || []).map(normalizeTopicKey);
       if (topics.some((t) => t === target || t.includes(target) || target.includes(t))) {
         return true;
@@ -185,68 +231,81 @@ export function filterTopicsPosts<
     });
   }
 
+  // All Topics: primary home for all posts assigned to at least one topic
+  const topicAssigned = discoverable.filter((post) => (post.contentTopics || []).length > 0);
   const followedSet = new Set(followedTopics.map(normalizeTopicKey));
   if (followedSet.size > 0) {
     const matched: T[] = [];
     const rest: T[] = [];
-    for (const post of posts) {
+    for (const post of topicAssigned) {
       const topics = (post.contentTopics || []).map(normalizeTopicKey);
       if (topics.some((t) => followedSet.has(t))) {
         matched.push(post);
-      } else if (topics.length > 0) {
+      } else {
         rest.push(post);
       }
     }
-    return matched.length > 0 ? [...matched, ...rest] : posts;
+    return [...matched, ...rest];
   }
 
-  return posts;
+  return topicAssigned;
 }
 
 export interface ForYouRankingContext {
   followedTopics?: string[];
   userLocationName?: string;
   currentUserId?: string;
+  config?: Partial<ForYouRecommendationConfig>;
 }
 
 /**
- * Nigerian-first personalized ranking for the For You feed:
- * - Always keeps brand-new posts (< 10 min) and the current user's newly published posts at the top.
- * - Balances engagement quality, followed topic affinity, local relevance (without making location the sole factor),
- *   and emerging creator discovery (creators with < 500 followers receive an exposure boost).
+ * Selective personalized recommendation engine for For You:
+ * - General non-topic posts form the primary For You discovery pool.
+ * - Topic posts are NOT automatically included just because they exist: they must pass
+ *   public visibility, moderation, minimum recommendation score, per-topic cap, and
+ *   configurable maxTopicPostRatio frequency controls.
+ * - Always keeps brand-new non-topic posts (< 10 min) and the current user's own recent non-topic posts at the top.
  * - Deduplicates repeated post IDs.
  */
 export function rankForYouPosts<
   T extends Pick<
     Post,
     'id' | 'author' | 'contentTopics' | 'likesCount' | 'commentsCount' | 'repostsCount' | 'location'
-  > & { createdAt?: number },
+  > & {
+    createdAt?: number;
+    audience?: string;
+    moderationStatus?: string;
+    forYouEligible?: boolean;
+  },
 >(posts: T[], context: ForYouRankingContext = {}): T[] {
+  const cfg: ForYouRecommendationConfig = {
+    ...DEFAULT_FOR_YOU_CONFIG,
+    ...(context.config || {}),
+  };
   const followedSet = new Set((context.followedTopics || []).map(normalizeTopicKey));
   const userLoc = (context.userLocationName || '').trim().toLowerCase();
   const now = Date.now();
   const tenMinutesMs = 10 * 60 * 1000;
 
   const seenIds = new Set<string>();
-  const scored: Array<{ post: T; score: number; index: number }> = [];
+  const generalScored: Array<{ post: T; score: number; index: number }> = [];
+  const topicCandidates: Array<{ post: T; score: number; primaryTopic: string; index: number }> = [];
 
   for (let i = 0; i < posts.length; i++) {
     const post = posts[i];
     if (seenIds.has(post.id)) continue;
     seenIds.add(post.id);
+    if (!isPubliclyDiscoverable(post)) continue;
+    if (post.forYouEligible === false) continue;
 
-    const isJustPosted =
-      typeof post.createdAt === 'number' && now - post.createdAt >= 0 && now - post.createdAt <= tenMinutesMs;
-    const isOwnRecentPost =
-      Boolean(context.currentUserId && post.author?.id === context.currentUserId) && i < 3;
-    const justPostedBoost = isJustPosted || isOwnRecentPost ? 120 : 0;
+    const topics = (post.contentTopics || []).map(normalizeTopicKey).filter(Boolean);
+    const isTopicPost = topics.length > 0;
 
     const engagement =
       (post.likesCount || 0) + (post.commentsCount || 0) * 2.5 + (post.repostsCount || 0) * 3;
     const qualityScore = Math.log1p(Math.max(0, engagement)) * 10;
 
-    const topics = (post.contentTopics || []).map(normalizeTopicKey);
-    const topicBoost = topics.some((t) => followedSet.has(t)) ? 14 : 0;
+    const topicAffinityBoost = topics.some((t) => followedSet.has(t)) ? 14 : 0;
 
     const postLoc = (post.location || '').trim().toLowerCase();
     const locationBoost =
@@ -254,20 +313,74 @@ export function rankForYouPosts<
         ? 8
         : 0;
 
-    // Emerging creator boost: give smaller Nigerian creators (< 500 followers) real discovery exposure
     const followers = post.author?.followersCount ?? 0;
     const emergingCreatorBoost = followers < 500 ? 7 : 0;
 
-    // Freshness decay preserves recent posts near the top
-    const freshnessScore = Math.max(0, 20 - i * 0.4);
+    if (isTopicPost) {
+      // Selective eligibility: topic posts do NOT get an automatic freshness pass into For You
+      const recommendationScore = qualityScore + topicAffinityBoost + locationBoost + emergingCreatorBoost;
+      if (recommendationScore >= cfg.minTopicRecommendationScore) {
+        topicCandidates.push({
+          post,
+          score: recommendationScore,
+          primaryTopic: topics[0],
+          index: i,
+        });
+      }
+    } else {
+      const isJustPosted =
+        typeof post.createdAt === 'number' && now - post.createdAt >= 0 && now - post.createdAt <= tenMinutesMs;
+      const isOwnRecentPost =
+        Boolean(context.currentUserId && post.author?.id === context.currentUserId) && i < 3;
+      const justPostedBoost = isJustPosted || isOwnRecentPost ? 120 : 0;
+      const freshnessScore = Math.max(0, 20 - i * 0.4);
 
-    scored.push({
-      post,
-      score: justPostedBoost + qualityScore + topicBoost + locationBoost + emergingCreatorBoost + freshnessScore,
-      index: i,
-    });
+      generalScored.push({
+        post,
+        score: justPostedBoost + qualityScore + locationBoost + emergingCreatorBoost + freshnessScore,
+        index: i,
+      });
+    }
   }
 
-  scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  return scored.map((entry) => entry.post);
+  generalScored.sort((a, b) => b.score - a.score || a.index - b.index);
+  topicCandidates.sort((a, b) => b.score - a.score || a.index - b.index);
+
+  // Enforce per-topic cap and overall maxTopicPostRatio frequency control
+  const maxTopicTotal =
+    generalScored.length === 0
+      ? Math.min(topicCandidates.length, cfg.maxPostsPerSingleTopic * 2)
+      : Math.max(
+          1,
+          Math.floor((generalScored.length * cfg.maxTopicPostRatio) / Math.max(0.05, 1 - cfg.maxTopicPostRatio)),
+        );
+
+  const selectedTopics: T[] = [];
+  const topicCounts = new Map<string, number>();
+  for (const candidate of topicCandidates) {
+    if (selectedTopics.length >= maxTopicTotal) break;
+    const count = topicCounts.get(candidate.primaryTopic) || 0;
+    if (count >= cfg.maxPostsPerSingleTopic) continue;
+    topicCounts.set(candidate.primaryTopic, count + 1);
+    selectedTopics.push(candidate.post);
+  }
+
+  // Interleave selected topic recommendations naturally into the general For You stream
+  if (generalScored.length === 0) {
+    return selectedTopics;
+  }
+
+  const result: T[] = [];
+  let topicIdx = 0;
+  const interval = Math.max(2, Math.floor(generalScored.length / Math.max(1, selectedTopics.length)));
+  for (let i = 0; i < generalScored.length; i++) {
+    result.push(generalScored[i].post);
+    if ((i + 1) % interval === 0 && topicIdx < selectedTopics.length) {
+      result.push(selectedTopics[topicIdx++]);
+    }
+  }
+  while (topicIdx < selectedTopics.length) {
+    result.push(selectedTopics[topicIdx++]);
+  }
+  return result;
 }

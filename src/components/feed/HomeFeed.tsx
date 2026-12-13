@@ -705,6 +705,26 @@ const FeedSkeleton: React.FC = () => {
                       </button>
                     </div>
                   </>
+                ) : feedTab === 'topics' ? (
+                  <>
+                    <h3 className="font-bold text-theme-primary text-sm leading-snug">
+                      {selectedTopic === 'All'
+                        ? 'No topic posts yet.'
+                        : `No posts in ${selectedTopic} yet.`}
+                    </h3>
+                    <p className="text-[11px] text-theme-tertiary leading-relaxed">
+                      Start a conversation in {selectedTopic === 'All' ? 'any topic' : selectedTopic} and it will appear here for everyone.
+                    </p>
+                  </>
+                ) : feedTab === 'for_you' ? (
+                  <>
+                    <h3 className="font-bold text-theme-primary text-sm leading-snug">
+                      No recommendations available yet.
+                    </h3>
+                    <p className="text-[11px] text-theme-tertiary leading-relaxed">
+                      Follow topics or creators to personalize your For You feed.
+                    </p>
+                  </>
                 ) : (
                   <>
                     <h3 className="font-bold text-theme-primary text-sm leading-snug">
