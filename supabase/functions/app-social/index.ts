@@ -2297,11 +2297,11 @@ export default {
           const { data: group } = await admin.from('groupChats').select('*').eq('_id', groupId).maybeSingle();
           if (!group) return jsonError('Group not found.', 404);
 
-          const { data: existingConv } = await admin
+          let { data: existingConv } = await admin
             .from('conversations')
-            .select('_id,participantIds')
-            .eq('groupId', groupId)
-            .order('createdAt', { ascending: true })
+            .select('_id')
+            .eq('groupChatId', groupId)
+            .order('_creationTime', { ascending: true })
             .limit(1)
             .maybeSingle();
 
@@ -2318,9 +2318,16 @@ export default {
             || (Array.isArray(group.memberIds) && group.memberIds.includes(currentUser._id));
 
           if (alreadyMember) {
-            if (existingConv && (!Array.isArray(existingConv.participantIds) || !existingConv.participantIds.includes(currentUser._id))) {
-              const nextParticipants = [...new Set([...(existingConv.participantIds || []), currentUser._id])];
-              await admin.from('conversations').update({ participantIds: nextParticipants }).eq('_id', existingConv._id);
+            if (!existingConv) {
+              const newConvId = `conv_${crypto.randomUUID().replaceAll('-', '')}`;
+              const { error: convErr } = await admin.from('conversations').insert({
+                _id: newConvId,
+                _creationTime: now,
+                userA: group.creatorId || currentUser._id,
+                groupChatId: groupId,
+                updatedAt: now,
+              });
+              if (!convErr) existingConv = { _id: newConvId };
             }
             return Response.json({ status: 'joined', conversationId: existingConv?._id ?? null });
           }
@@ -2332,9 +2339,16 @@ export default {
               _id: `gmem_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
               groupId, userId: currentUser._id, role: 'member', joinedAt: now,
             });
-            if (existingConv) {
-              const nextParticipants = [...new Set([...(existingConv.participantIds || []), currentUser._id])];
-              await admin.from('conversations').update({ participantIds: nextParticipants }).eq('_id', existingConv._id);
+            if (!existingConv) {
+              const newConvId = `conv_${crypto.randomUUID().replaceAll('-', '')}`;
+              const { error: convErr } = await admin.from('conversations').insert({
+                _id: newConvId,
+                _creationTime: now,
+                userA: group.creatorId || currentUser._id,
+                groupChatId: groupId,
+                updatedAt: now,
+              });
+              if (!convErr) existingConv = { _id: newConvId };
             }
             return Response.json({ status: 'joined', conversationId: existingConv?._id ?? null });
           }
@@ -2427,7 +2441,7 @@ export default {
           if (!groupId) return jsonError('Room ID is required.', 400);
           const access = await requireRoomAccess(groupId);
           if ('error' in access) return access.error;
-          const { data: conv } = await admin.from('conversations').select('*').eq('groupId', groupId).maybeSingle();
+          const { data: conv } = await admin.from('conversations').select('*').eq('groupChatId', groupId).order('_creationTime', { ascending: true }).limit(1).maybeSingle();
           if (!conv) return Response.json(null);
           const [msgsRes, topicsRes] = await Promise.all([
             admin.from('messages').select('*').eq('conversationId', conv._id).order('createdAt', { ascending: true }).limit(150),
