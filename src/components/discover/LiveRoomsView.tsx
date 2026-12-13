@@ -30,6 +30,13 @@ import { Avatar } from '../common/Avatar';
 import { UserIdentity } from '../common/UserIdentity';
 import { SponsoredPostCard } from '../feed/SponsoredPostCard';
 import { RoomAdPurchaseModal } from '../ads/RoomAdPurchaseModal';
+import {
+  ROOMS_2_CATEGORIES,
+  filterActiveNowRooms,
+  filterDiscoverRooms,
+  filterMyRooms,
+  type RoomsDiscoveryTab,
+} from '../../utils/roomsDiscovery';
 import type { User } from '../../types';
 
 type Room = {
@@ -78,8 +85,30 @@ export const LiveRoomsView: React.FC = () => {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [discoveryTab, setDiscoveryTab] = useState<RoomsDiscoveryTab>('discover');
   const [category, setCategory] = useState('All');
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [recentRoomIds, setRecentRoomIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('lalao_recent_rooms');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!selectedRoomId) return;
+    setRecentRoomIds((prev) => {
+      const next = [selectedRoomId, ...prev.filter((id) => id !== selectedRoomId)].slice(0, 12);
+      try {
+        localStorage.setItem('lalao_recent_rooms', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, [selectedRoomId]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -719,20 +748,116 @@ export const LiveRoomsView: React.FC = () => {
     );
   }
 
+  const allRoomsList = rooms ?? [];
+  const activeNowRooms = useMemo(() => filterActiveNowRooms(allRoomsList), [allRoomsList]);
+  const myRoomsList = useMemo(
+    () => filterMyRooms(allRoomsList, undefined, recentRoomIds),
+    [allRoomsList, recentRoomIds],
+  );
+  const discoverRoomsList = useMemo(
+    () => filterDiscoverRooms(allRoomsList, { category, search: debouncedSearch }),
+    [allRoomsList, category, debouncedSearch],
+  );
+  const displayedRooms =
+    discoveryTab === 'active_now'
+      ? activeNowRooms
+      : discoveryTab === 'my_rooms'
+        ? myRoomsList
+        : discoverRoomsList;
+
   return (
     <section className="space-y-4">
-      <div><h2 className="text-xl font-bold text-theme-primary">Live Rooms</h2><p className="mt-1 text-sm text-theme-tertiary">Find and join community conversations.</p></div>
+      <div className="flex flex-col gap-1">
+        <h2 className="text-xl font-bold text-theme-primary">Live Rooms</h2>
+        <p className="text-sm text-theme-tertiary">Discover live conversations, meet people, and join communities.</p>
+      </div>
+
+      {/* Rooms 2.0 Primary Discovery Tabs: Discover | Active Now | My Rooms */}
+      <div className="flex items-center gap-1 border-b border-theme-divider">
+        {(
+          [
+            { id: 'discover', label: 'Discover' },
+            { id: 'active_now', label: 'Active Now', count: activeNowRooms.length },
+            { id: 'my_rooms', label: 'My Rooms', count: myRoomsList.length },
+          ] as Array<{ id: RoomsDiscoveryTab; label: string; count?: number }>
+        ).map((tab) => {
+          const isActive = discoveryTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              id={`tab-rooms-${tab.id}`}
+              onClick={() => setDiscoveryTab(tab.id)}
+              className={`relative flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-bold transition-colors cursor-pointer ${
+                isActive ? 'text-theme-primary' : 'text-theme-tertiary hover:text-theme-secondary'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {typeof tab.count === 'number' && tab.count > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    tab.id === 'active_now'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-theme-surface-hover text-theme-secondary'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+              {isActive && (
+                <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#5E43F3]" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {!isAuthenticated && <p className="rounded-xl border border-theme-divider bg-theme-surface p-3 text-sm text-theme-secondary">You can browse public rooms. Sign in to join and chat.</p>}
       {error && <p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <input aria-label="Search rooms" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search rooms" className="min-w-0 flex-1 rounded-xl border border-theme-divider bg-theme-surface px-4 py-2 text-sm text-theme-primary" />
-        <select aria-label="Room category" value={category} onChange={(event) => setCategory(event.target.value)} className="rounded-xl border border-theme-divider bg-theme-surface px-3 py-2 text-sm text-theme-primary">
-          {['All', 'General', 'Social', 'Entertainment', 'Discussion', 'Nigeria', 'Education', 'Technology', 'Other'].map((item) => <option key={item}>{item}</option>)}
-        </select>
-      </div>
-      {rooms === undefined ? <p className="py-8 text-center text-sm text-theme-tertiary" role="status">Loading rooms…</p>
-        : rooms.length === 0 ? <p className="rounded-2xl border border-theme-divider p-8 text-center text-sm text-theme-tertiary">No active rooms found.</p>
-        : <div className="grid gap-3 sm:grid-cols-2">{rooms.map((room) => {
+
+      {discoveryTab === 'discover' && (
+        <div className="space-y-2.5">
+          <input
+            aria-label="Search rooms"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search rooms by name, topic, or interest"
+            className="w-full rounded-xl border border-theme-divider bg-theme-surface px-4 py-2 text-sm text-theme-primary outline-none focus:border-[#5E43F3]"
+          />
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {ROOMS_2_CATEGORIES.map((item) => {
+              const isSelected = category === item;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setCategory(item)}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#5E43F3] text-white'
+                      : 'bg-theme-surface-hover text-theme-secondary hover:text-theme-primary'
+                  }`}
+                >
+                  {item}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {rooms === undefined ? (
+        <p className="py-8 text-center text-sm text-theme-tertiary" role="status">Loading rooms…</p>
+      ) : displayedRooms.length === 0 ? (
+        <p className="rounded-2xl border border-theme-divider p-8 text-center text-sm text-theme-tertiary">
+          {discoveryTab === 'active_now'
+            ? 'No rooms have active participants right now. Explore Discover to start a live conversation.'
+            : discoveryTab === 'my_rooms'
+              ? "You haven't joined or visited any rooms yet. Browse Discover to find communities."
+              : 'No matching public rooms found.'}
+        </p>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">{displayedRooms.map((room) => {
           const status = joinStates[room.id];
           const isMember = room.isMember || status === 'joined';
           return (
@@ -771,7 +896,8 @@ export const LiveRoomsView: React.FC = () => {
               </div>
             </article>
           );
-        })}</div>}
+        })}</div>
+      )}
     </section>
   );
 };
