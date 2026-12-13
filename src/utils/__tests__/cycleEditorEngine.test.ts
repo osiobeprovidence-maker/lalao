@@ -7,6 +7,7 @@ import {
   redoEditorState,
   rotateClockwise,
   validateCycleLinkUrl,
+  canViewCycleStory,
   SHAPE_TYPES,
   EDITOR_STICKERS,
 } from '../cycleEditorEngine';
@@ -41,4 +42,56 @@ test('3. Cycle Link-for-Link URL validation accepts valid URLs and rejects inval
   assert.equal(ok.valid, true);
   assert.equal(ok.normalized, 'https://lalao.website/rooms');
   assert.equal(validateCycleLinkUrl('not a url').valid, false);
+});
+
+test('4. Cycle audience & exclusion visibility rules enforce all 4 audiences + blocks', () => {
+  // Everyone allows normal viewer, blocks excluded viewer
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'everyone' }),
+    true,
+  );
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'everyone', excludedUserIds: ['u2'] }),
+    false,
+  );
+
+  // Close Friends
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'close_friends', isCloseFriend: false }),
+    false,
+  );
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'close_friends', isCloseFriend: true }),
+    true,
+  );
+
+  // My Contacts
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'my_contacts', isContact: false }),
+    false,
+  );
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'my_contacts', isContact: true }),
+    true,
+  );
+
+  // Selected Users
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'selected_users', allowedUserIds: ['u3'] }),
+    false,
+  );
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'selected_users', allowedUserIds: ['u2'] }),
+    true,
+  );
+
+  // Blocked always denied, author always allowed
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u2', authorId: 'u1', audience: 'everyone', isBlocked: true }),
+    false,
+  );
+  assert.equal(
+    canViewCycleStory({ viewerId: 'u1', authorId: 'u1', audience: 'selected_users', allowedUserIds: [] }),
+    true,
+  );
 });

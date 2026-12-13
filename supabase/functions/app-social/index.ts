@@ -2010,7 +2010,64 @@ export default {
             .gt('expiresAt', now)
             .order('createdAt', { ascending: true })
             .limit(100);
-          const list = stories ?? [];
+          const rawList = stories ?? [];
+          if (!rawList.length) return Response.json([]);
+
+          // Server-side audience, exclusion, and block enforcement
+          const authorIdsAll = [...new Set(rawList.map((s: any) => String(s.authorId)))];
+          const [blocksRes, connsRes, followsRes, closeFriendsRes] = await Promise.all([
+            admin.from('userBlocks').select('blockerId,blockedId')
+              .or(`blockerId.eq.${currentUser._id},blockedId.eq.${currentUser._id}`),
+            admin.from('connectionRequests').select('senderId,receiverId')
+              .eq('status', 'accepted')
+              .or(`senderId.eq.${currentUser._id},receiverId.eq.${currentUser._id}`),
+            admin.from('follows').select('followerId,followingId')
+              .or(`followerId.eq.${currentUser._id},followingId.eq.${currentUser._id}`),
+            admin.from('closeFriends').select('userId,friendId')
+              .eq('friendId', currentUser._id)
+              .in('userId', authorIdsAll),
+          ]);
+
+          const blockedSet = new Set(
+            (blocksRes.data ?? []).map((b: any) =>
+              b.blockerId === currentUser._id ? String(b.blockedId) : String(b.blockerId)
+            ),
+          );
+          const connectedSet = new Set(
+            (connsRes.data ?? []).map((c: any) =>
+              c.senderId === currentUser._id ? String(c.receiverId) : String(c.senderId)
+            ),
+          );
+          const viewerFollowing = new Set(
+            (followsRes.data ?? []).filter((f: any) => f.followerId === currentUser._id).map((f: any) => String(f.followingId)),
+          );
+          const viewerFollowers = new Set(
+            (followsRes.data ?? []).filter((f: any) => f.followingId === currentUser._id).map((f: any) => String(f.followerId)),
+          );
+          const closeFriendOfAuthors = new Set(
+            (closeFriendsRes.data ?? []).map((cf: any) => String(cf.userId)),
+          );
+
+          const list = rawList.filter((s: any) => {
+            const aid = String(s.authorId);
+            if (aid === currentUser._id) return true;
+            if (blockedSet.has(aid)) return false;
+            const excluded: string[] = Array.isArray(s.excludedUserIds) ? s.excludedUserIds.map(String) : [];
+            if (excluded.includes(currentUser._id)) return false;
+
+            const aud = String(s.audience || 'everyone').toLowerCase();
+            if (aud === 'everyone' || aud === 'public') return true;
+            const allowed: string[] = Array.isArray(s.allowedUserIds) ? s.allowedUserIds.map(String) : [];
+            if (aud === 'selected_users') return allowed.includes(currentUser._id);
+            if (aud === 'close_friends') {
+              return allowed.includes(currentUser._id) || closeFriendOfAuthors.has(aid);
+            }
+            if (aud === 'my_contacts' || aud === 'friends') {
+              return connectedSet.has(aid) || (viewerFollowing.has(aid) && viewerFollowers.has(aid));
+            }
+            return true;
+          });
+
           if (!list.length) return Response.json([]);
           const authorIds = [...new Set(list.map((s: any) => String(s.authorId)))];
           const storyIds = list.map((s: any) => String(s._id));
@@ -2050,6 +2107,10 @@ export default {
               mediaUrl: sanitizeMediaUrl(s.mediaUrl) || s.mediaUrl,
               text: s.text,
               caption: s.caption,
+              linkUrl: s.linkUrl ?? undefined,
+              audience: s.audience || 'everyone',
+              allowComments: s.allowComments !== false,
+              postToProfile: s.postToProfile !== false,
               backgroundColor: s.backgroundColor,
               textColor: s.textColor,
               duration: s.duration ?? 5,
@@ -2065,6 +2126,35 @@ export default {
         }
 
         if (operation === 'createStory') {
+          const validAudiences = new Set(['everyone', 'close_friends', 'my_contacts', 'selected_users', 'public', 'friends', 'nearby']);
+          const rawAudience = typeof args.audience === 'string' ? args.audience.toLowerCase() : 'everyone';
+          const audience = validAudiences.has(rawAudience) ? rawAudience : 'everyone';
+          const allowedUserIds = Array.isArray(args.allowedUserIds)
+            ? [...new Set(args.allowedUserIds.filter((x: any): x is string => typeof x === 'string' && x.trim().length > 0))]
+            : [];
+          const excludedUserIds = Array.isArray(args.excludedUserIds)
+            ? [...new Set(args.excludedUserIds.filter((x: any): x is string => typeof x === 'string' && x.trim().length > 0))]
+            : [];
+
+          if (audience === 'selected_users' && allowedUserIds.length === 0) {
+            return jsonError('Select at least one user for Selected Users audience.', 400);
+          }
+
+          if (audience === 'close_friends' && allowedUserIds.length > 0) {
+            await admin.from('closeFriends').delete().eq('userId', currentUser._id);
+            const cfRows = allowedUserIds
+              .filter((fid) => fid !== currentUser._id)
+              .map((fid) => ({
+                _id: `cf_${currentUser._id}_${fid}`,
+                userId: currentUser._id,
+                friendId: fid,
+                createdAt: now,
+              }));
+            if (cfRows.length > 0) {
+              await admin.from('closeFriends').upsert(cfRows, { onConflict: 'userId,friendId' });
+            }
+          }
+
           const id = `story_${crypto.randomUUID().replaceAll('-', '')}`;
           const row = {
             _id: id,
@@ -2075,10 +2165,15 @@ export default {
             mediaUrl: typeof args.mediaUrl === 'string' ? args.mediaUrl : null,
             text: typeof args.text === 'string' ? args.text : null,
             caption: typeof args.caption === 'string' ? args.caption : null,
+            linkUrl: typeof args.linkUrl === 'string' ? args.linkUrl : null,
             backgroundColor: typeof args.backgroundColor === 'string' ? args.backgroundColor : null,
             textColor: typeof args.textColor === 'string' ? args.textColor : null,
             location: typeof args.location === 'string' ? args.location : null,
-            audience: typeof args.audience === 'string' ? args.audience : 'everyone',
+            audience,
+            allowedUserIds,
+            excludedUserIds,
+            allowComments: args.allowComments !== false,
+            postToProfile: args.postToProfile !== false,
             duration: typeof args.duration === 'number' ? args.duration : 5,
             viewsCount: 0,
             likesCount: 0,

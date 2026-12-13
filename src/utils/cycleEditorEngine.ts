@@ -140,6 +140,41 @@ export function rotateClockwise(rotation: 0 | 90 | 180 | 270): 0 | 90 | 180 | 27
   return (((rotation + 90) % 360) as 0 | 90 | 180 | 270);
 }
 
+export type CycleAudience = 'everyone' | 'close_friends' | 'my_contacts' | 'selected_users';
+
+export function canViewCycleStory(params: {
+  viewerId: string;
+  authorId: string;
+  audience: CycleAudience;
+  allowedUserIds?: string[];
+  excludedUserIds?: string[];
+  isBlocked?: boolean;
+  isContact?: boolean;
+  isCloseFriend?: boolean;
+}): boolean {
+  const {
+    viewerId,
+    authorId,
+    audience,
+    allowedUserIds = [],
+    excludedUserIds = [],
+    isBlocked = false,
+    isContact = false,
+    isCloseFriend = false,
+  } = params;
+
+  if (!viewerId) return false;
+  if (viewerId === authorId) return true;
+  if (isBlocked) return false;
+  if (excludedUserIds.includes(viewerId)) return false;
+
+  if (audience === 'everyone') return true;
+  if (audience === 'selected_users') return allowedUserIds.includes(viewerId);
+  if (audience === 'close_friends') return isCloseFriend || allowedUserIds.includes(viewerId);
+  if (audience === 'my_contacts') return isContact;
+  return false;
+}
+
 export function validateCycleLinkUrl(raw: string): { valid: boolean; normalized?: string; error?: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { valid: true, normalized: undefined };
