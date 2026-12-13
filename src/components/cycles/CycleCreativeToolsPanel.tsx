@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Search,
   Link2,
@@ -9,8 +9,10 @@ import {
   Play,
   Pause,
   Upload,
+  Mic,
+  Square,
+  Trash2,
   Check,
-  X,
 } from 'lucide-react';
 import { api } from '../../../convex/_generated/api';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
@@ -35,8 +37,15 @@ interface CycleCreativeToolsPanelProps {
   onToast: (msg: string) => void;
 }
 
-type PickerTab = 'stickers' | 'emoji' | 'gifs';
-type SubModal = 'none' | 'link' | 'location' | 'audio';
+type CreativeMode =
+  | 'stickers'
+  | 'emoji'
+  | 'gifs'
+  | 'link'
+  | 'location'
+  | 'weather'
+  | 'photo'
+  | 'audio';
 
 const EMOJI_CATEGORIES: Array<{ id: string; label: string; icon: string; items: string[] }> = [
   { id: 'faces', label: 'Faces', icon: '😀', items: ['😀', '😂', '😍', '😎', '🤩', '🥳', '😭', '🤯', '🙏', '🔥', '💯', '❤️'] },
@@ -58,10 +67,10 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
   onSelectAudio,
   onToast,
 }) => {
-  const [tab, setTab] = useState<PickerTab>('stickers');
+  // Single active creative mode: only ONE panel is visible at a time
+  const [activeMode, setActiveMode] = useState<CreativeMode>('stickers');
   const [search, setSearch] = useState('');
   const [emojiCategory, setEmojiCategory] = useState('faces');
-  const [subModal, setSubModal] = useState<SubModal>('none');
 
   // Link state
   const [linkInput, setLinkInput] = useState('');
@@ -74,25 +83,36 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
   // Weather state
   const [loadingWeather, setLoadingWeather] = useState(false);
 
-  // Audio Library state
+  // Audio Library + Upload + Record state
   const [audioSearch, setAudioSearch] = useState('');
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
+
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const audioFileRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
 
   const { data: audioLibrary } = useSocialBackendQuery<any[]>(
     api.social.getDiscoverablePeople,
     'listCycleAudioLibrary',
     { query: audioSearch },
     0,
-    subModal === 'audio',
+    activeMode === 'audio',
   );
   const generateUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
   const uploadCycleAudio = useBackendMutation(null, 'app-social', 'uploadCycleAudio');
 
-  // Saved GIFs from local chat history if any
-  const savedGifs: Array<{ id: string; url: string; title: string }> = [];
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+    };
+  }, [recordedUrl]);
 
   const handleConfirmLink = () => {
     const check = validateCycleLinkUrl(linkInput);
@@ -103,7 +123,7 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
     onInsertLink(check.normalized);
     setLinkInput('');
     setLinkErr(null);
-    setSubModal('none');
+    onToast('Link added to Cycle');
   };
 
   const handleUseCurrentLocation = () => {
@@ -155,9 +175,7 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
           );
           const data = await res.json();
           const cw = data?.current_weather;
-          if (!cw || typeof cw.temperature !== 'number') {
-            throw new Error('Weather unavailable');
-          }
+          if (!cw || typeof cw.temperature !== 'number') throw new Error('Weather unavailable');
           const temp = Math.round(cw.temperature);
           const code = Number(cw.weathercode ?? 0);
           const icon = code === 0 ? '☀️' : code <= 3 ? '⛅' : code >= 51 ? '🌧️' : '☁️';
@@ -177,11 +195,7 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
     );
   };
 
-  const handleUploadPersonalAudio = async (file: File) => {
-    if (!file.type.startsWith('audio/')) {
-      onToast('Select a valid audio file.');
-      return;
-    }
+  const uploadAudioBlobToLibrary = async (blob: Blob, title: string, durationSec = 0) => {
     setUploadingAudio(true);
     try {
       const uploadMeta: any = await generateUploadUrl({});
@@ -189,22 +203,25 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
       if (!signedUrl) throw new Error('Unable to generate upload URL');
       const res = await fetch(signedUrl, {
         method: typeof uploadMeta === 'string' ? 'POST' : 'PUT',
-        headers: { 'Content-Type': file.type },
-        body: file,
+        headers: { 'Content-Type': blob.type || 'audio/webm' },
+        body: blob,
       });
       if (!res.ok) throw new Error('Audio upload failed');
       const audioUrl = uploadMeta?.publicUrl;
       if (!audioUrl) throw new Error('Audio URL unavailable');
-      const title = file.name.replace(/\.[^/.]+$/, '').slice(0, 60) || 'My Audio';
-      const saved: any = await uploadCycleAudio({ title, audioUrl, isPublic: true });
+      const saved: any = await uploadCycleAudio({
+        title: title.slice(0, 60) || 'My Audio',
+        audioUrl,
+        durationSeconds: durationSec,
+        isPublic: true,
+      });
       onSelectAudio({
         id: saved?.id || `aud_${Date.now()}`,
-        title,
+        title: title.slice(0, 60) || 'My Audio',
         creatorName: 'You',
         audioUrl,
       });
       onToast(`Added "${title}" to your Cycle and LaLao Audio Library`);
-      setSubModal('none');
     } catch (err: any) {
       onToast(err?.message || 'Could not upload audio');
     } finally {
@@ -212,239 +229,101 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
     }
   };
 
+  const handleUploadPersonalAudio = async (file: File) => {
+    if (!file.type.startsWith('audio/')) {
+      onToast('Select a valid audio file.');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      onToast('Audio file exceeds 15 MB limit.');
+      return;
+    }
+    const title = file.name.replace(/\.[^/.]+$/, '') || 'My Audio';
+    await uploadAudioBlobToLibrary(file, title);
+  };
+
+  const handleStartRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+        setRecordedBlob(blob);
+        setRecordedUrl(URL.createObjectURL(blob));
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      onToast('Microphone permission denied or unavailable.');
+    }
+  };
+
+  const handleStopRecording = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+  };
+
+  const handleDiscardRecording = () => {
+    if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+    setRecordedBlob(null);
+    setRecordedUrl(null);
+    setRecordingSeconds(0);
+  };
+
   const activeEmojiList =
     EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.items ?? EMOJI_CATEGORIES[0].items;
 
   return (
     <div className="space-y-3">
-      {/* Always-Accessible Creative Tool Quick Actions (Never hidden when switching tabs!) */}
+      {/* Top Creative Tool Selector (Link, Location, Weather, Photo, Audio) */}
       <div className="grid grid-cols-5 gap-1.5">
-        <button
-          type="button"
-          onClick={() => setSubModal(subModal === 'link' ? 'none' : 'link')}
-          className={`flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] font-semibold cursor-pointer ${
-            subModal === 'link' ? 'bg-[#2563EB] text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'
-          }`}
-        >
-          <Link2 className="w-3.5 h-3.5" />
-          Link
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubModal(subModal === 'location' ? 'none' : 'location')}
-          className={`flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] font-semibold cursor-pointer ${
-            subModal === 'location' ? 'bg-[#2563EB] text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'
-          }`}
-        >
-          <MapPin className="w-3.5 h-3.5" />
-          Location
-        </button>
-        <button
-          type="button"
-          disabled={loadingWeather}
-          onClick={handleFetchRealWeather}
-          className="flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] font-semibold bg-white/5 text-white/80 hover:bg-white/10 disabled:opacity-50 cursor-pointer"
-        >
-          <CloudSun className="w-3.5 h-3.5" />
-          {loadingWeather ? '...' : 'Weather'}
-        </button>
-        <button
-          type="button"
-          onClick={onAddPhoto}
-          className="flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] font-semibold bg-white/5 text-white/80 hover:bg-white/10 cursor-pointer"
-        >
-          <ImagePlus className="w-3.5 h-3.5" />
-          Photo
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubModal(subModal === 'audio' ? 'none' : 'audio')}
-          className={`flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] font-semibold cursor-pointer ${
-            subModal === 'audio' || selectedAudio
-              ? 'bg-[#2563EB] text-white'
-              : 'bg-white/5 text-white/80 hover:bg-white/10'
-          }`}
-        >
-          <Music className="w-3.5 h-3.5" />
-          Audio
-        </button>
+        {(
+          [
+            { id: 'link', label: 'Link', icon: Link2 },
+            { id: 'location', label: 'Location', icon: MapPin },
+            { id: 'weather', label: 'Weather', icon: CloudSun },
+            { id: 'photo', label: 'Photo', icon: ImagePlus },
+            { id: 'audio', label: 'Audio', icon: Music },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = activeMode === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveMode(item.id)}
+              className={`flex flex-col items-center gap-1 py-2 rounded-xl text-[10px] font-semibold cursor-pointer transition-colors ${
+                active || (item.id === 'audio' && selectedAudio)
+                  ? 'bg-[#2563EB] text-white'
+                  : 'bg-white/5 text-white/80 hover:bg-white/10'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {item.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Inline Sub-Panels for Link / Location / Audio */}
-      {subModal === 'link' && (
-        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-white">Insert Clickable Link</span>
-            <button type="button" onClick={() => setSubModal('none')} className="text-white/50 hover:text-white cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <input
-            type="url"
-            value={linkInput}
-            onChange={(e) => {
-              setLinkInput(e.target.value);
-              if (linkErr) setLinkErr(null);
-            }}
-            placeholder="https://example.com"
-            className="w-full rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white focus:border-[#3B82F6] focus:outline-none"
-          />
-          {linkErr && <p className="text-[11px] text-rose-400">{linkErr}</p>}
-          <button
-            type="button"
-            onClick={handleConfirmLink}
-            className="w-full py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white cursor-pointer"
-          >
-            Add Link Element
-          </button>
-        </div>
-      )}
-
-      {subModal === 'location' && (
-        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-white">Add Location</span>
-            <button type="button" onClick={() => setSubModal('none')} className="text-white/50 hover:text-white cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={locationInput}
-              onChange={(e) => setLocationInput(e.target.value)}
-              placeholder="City or place (e.g. Lagos, Nigeria)"
-              className="flex-1 rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white focus:border-[#3B82F6] focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={loadingGeo}
-              onClick={handleUseCurrentLocation}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white cursor-pointer shrink-0"
-            >
-              {loadingGeo ? '...' : 'GPS'}
-            </button>
-          </div>
-          <button
-            type="button"
-            disabled={!locationInput.trim()}
-            onClick={() => {
-              onInsertLocation(`📍 ${locationInput.trim()}`);
-              setLocationInput('');
-              setSubModal('none');
-            }}
-            className="w-full py-1.5 rounded-lg bg-[#2563EB] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
-          >
-            Add Location Element
-          </button>
-        </div>
-      )}
-
-      {subModal === 'audio' && (
-        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-white">LaLao Audio Library</span>
-            <button type="button" onClick={() => setSubModal('none')} className="text-white/50 hover:text-white cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <audio ref={audioPreviewRef} className="hidden" onEnded={() => setPlayingAudioId(null)} />
-          <input
-            ref={audioFileRef}
-            type="file"
-            accept="audio/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleUploadPersonalAudio(f);
-              e.target.value = '';
-            }}
-          />
-          {selectedAudio && (
-            <div className="flex items-center justify-between rounded-lg bg-[#2563EB]/20 border border-[#3B82F6]/40 px-2.5 py-1.5 text-xs">
-              <span className="truncate font-semibold text-white">🎵 {selectedAudio.title}</span>
-              <button
-                type="button"
-                onClick={() => onSelectAudio(null)}
-                className="text-rose-300 hover:text-rose-200 text-[11px] font-bold ml-2 cursor-pointer"
-              >
-                Remove
-              </button>
-            </div>
-          )}
-          <div className="flex gap-1.5">
-            <input
-              type="search"
-              value={audioSearch}
-              onChange={(e) => setAudioSearch(e.target.value)}
-              placeholder="Search audio..."
-              className="flex-1 rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={uploadingAudio}
-              onClick={() => audioFileRef.current?.click()}
-              className="px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              <Upload className="w-3 h-3" />
-              {uploadingAudio ? '...' : 'Upload'}
-            </button>
-          </div>
-          <div className="max-h-36 overflow-y-auto space-y-1">
-            {(audioLibrary ?? []).length === 0 ? (
-              <p className="text-[11px] text-white/50 text-center py-3">
-                No audio tracks yet. Upload your own audio to share it in the LaLao Audio Library.
-              </p>
-            ) : (
-              (audioLibrary ?? []).map((track: any) => (
-                <div
-                  key={track.id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-1.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!audioPreviewRef.current) return;
-                      if (playingAudioId === track.id) {
-                        audioPreviewRef.current.pause();
-                        setPlayingAudioId(null);
-                      } else {
-                        audioPreviewRef.current.src = track.audioUrl;
-                        void audioPreviewRef.current.play();
-                        setPlayingAudioId(track.id);
-                      }
-                    }}
-                    className="p-1 rounded-full bg-white/10 text-white cursor-pointer"
-                  >
-                    {playingAudioId === track.id ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-white truncate">{track.title}</p>
-                    <p className="text-[10px] text-white/50 truncate">{track.creatorName}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectAudio({
-                        id: track.id,
-                        title: track.title,
-                        creatorName: track.creatorName,
-                        audioUrl: track.audioUrl,
-                      });
-                      setSubModal('none');
-                    }}
-                    className="px-2 py-1 rounded-md bg-[#2563EB] text-[10px] font-bold text-white cursor-pointer"
-                  >
-                    Use
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 3-Tab Picker: Stickers | Emoji | GIFs */}
+      {/* Stickers | Emoji | GIFs Switcher Row */}
       <div className="flex items-center gap-1 border-b border-white/10 pb-1.5">
         {(
           [
@@ -456,9 +335,9 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
           <button
             key={t.id}
             type="button"
-            onClick={() => setTab(t.id)}
+            onClick={() => setActiveMode(t.id)}
             className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              tab === t.id ? 'bg-[#2563EB] text-white' : 'text-white/60 hover:bg-white/5'
+              activeMode === t.id ? 'bg-[#2563EB] text-white' : 'text-white/60 hover:bg-white/5'
             }`}
           >
             {t.label}
@@ -466,36 +345,47 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
         ))}
       </div>
 
-      {/* Search Field */}
-      <div className="relative">
-        <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={`Search ${tab}...`}
-          className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-        />
-      </div>
+      {/* CONTEXT-AWARE PANEL: ONLY the active tool's interface renders below */}
 
-      {/* Tab Content */}
-      {tab === 'stickers' && (
-        <div className="grid grid-cols-6 gap-1.5">
-          {EDITOR_STICKERS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => onInsertSticker(emoji)}
-              className="h-9 rounded-lg bg-white/5 hover:bg-white/15 text-xl flex items-center justify-center cursor-pointer"
-            >
-              {emoji}
-            </button>
-          ))}
+      {activeMode === 'stickers' && (
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search stickers..."
+              className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+            />
+          </div>
+          <div className="grid grid-cols-6 gap-1.5">
+            {EDITOR_STICKERS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => onInsertSticker(emoji)}
+                className="h-9 rounded-lg bg-white/5 hover:bg-white/15 text-xl flex items-center justify-center cursor-pointer"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {tab === 'emoji' && (
-        <div className="space-y-2">
+      {activeMode === 'emoji' && (
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search emoji..."
+              className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+            />
+          </div>
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {EMOJI_CATEGORIES.map((cat) => (
               <button
@@ -526,16 +416,286 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
         </div>
       )}
 
-      {tab === 'gifs' && (
-        <div className="py-5 text-center space-y-1.5 rounded-xl bg-white/[0.03] border border-white/10 px-3">
-          {savedGifs.length === 0 ? (
-            <>
-              <p className="text-xs font-semibold text-white/80">No saved GIFs yet</p>
-              <p className="text-[11px] text-white/50">
-                Save GIFs from your LaLao chats and they will appear here for your Cycles.
+      {activeMode === 'gifs' && (
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search GIFs..."
+              className="w-full rounded-lg bg-white/10 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/45 focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+            />
+          </div>
+          <div className="py-5 text-center space-y-1.5 rounded-xl bg-white/[0.03] border border-white/10 px-3">
+            <p className="text-xs font-semibold text-white/80">No saved GIFs yet</p>
+            <p className="text-[11px] text-white/50">
+              Save GIFs from your LaLao chats and they will appear here for your Cycles.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {activeMode === 'link' && (
+        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-2.5">
+          <span className="block text-xs font-bold text-white">Insert Clickable Link</span>
+          <input
+            type="url"
+            value={linkInput}
+            onChange={(e) => {
+              setLinkInput(e.target.value);
+              if (linkErr) setLinkErr(null);
+            }}
+            placeholder="https://example.com"
+            className="w-full rounded-lg bg-black/40 border border-white/10 px-2.5 py-2 text-xs text-white focus:border-[#3B82F6] focus:outline-none"
+          />
+          {linkErr && <p className="text-[11px] text-rose-400">{linkErr}</p>}
+          <button
+            type="button"
+            onClick={handleConfirmLink}
+            className="w-full py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white cursor-pointer"
+          >
+            Add Link Element
+          </button>
+        </div>
+      )}
+
+      {activeMode === 'location' && (
+        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-2.5">
+          <span className="block text-xs font-bold text-white">Add Location</span>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={locationInput}
+              onChange={(e) => setLocationInput(e.target.value)}
+              placeholder="City or place (e.g. Lagos, Nigeria)"
+              className="flex-1 rounded-lg bg-black/40 border border-white/10 px-2.5 py-2 text-xs text-white focus:border-[#3B82F6] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={loadingGeo}
+              onClick={handleUseCurrentLocation}
+              className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white cursor-pointer shrink-0"
+            >
+              {loadingGeo ? '...' : 'GPS'}
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={!locationInput.trim()}
+            onClick={() => {
+              onInsertLocation(`📍 ${locationInput.trim()}`);
+              setLocationInput('');
+            }}
+            className="w-full py-2 rounded-lg bg-[#2563EB] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+          >
+            Add Location Element
+          </button>
+        </div>
+      )}
+
+      {activeMode === 'weather' && (
+        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-2.5 text-center">
+          <CloudSun className="w-6 h-6 text-[#3B82F6] mx-auto" />
+          <p className="text-xs font-bold text-white">Live Weather Sticker</p>
+          <p className="text-[11px] text-white/55">
+            Fetches current temperature and weather conditions for your location.
+          </p>
+          <button
+            type="button"
+            disabled={loadingWeather}
+            onClick={handleFetchRealWeather}
+            className="w-full py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
+          >
+            {loadingWeather ? 'Fetching live weather...' : 'Add Live Weather'}
+          </button>
+        </div>
+      )}
+
+      {activeMode === 'photo' && (
+        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-2.5 text-center">
+          <ImagePlus className="w-6 h-6 text-[#3B82F6] mx-auto" />
+          <p className="text-xs font-bold text-white">Add Photo</p>
+          <p className="text-[11px] text-white/55">
+            Select another image or video from your device gallery.
+          </p>
+          <button
+            type="button"
+            onClick={onAddPhoto}
+            className="w-full py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white cursor-pointer"
+          >
+            Choose Photo from Device
+          </button>
+        </div>
+      )}
+
+      {/* EXCLUSIVE AUDIO MODE: Library + Upload + Record (Stickers/Emoji/GIFs completely hidden) */}
+      {activeMode === 'audio' && (
+        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-3">
+          <span className="block text-xs font-bold text-white">LaLao Audio Library</span>
+          <audio ref={audioPreviewRef} className="hidden" onEnded={() => setPlayingAudioId(null)} />
+          <input
+            ref={audioFileRef}
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleUploadPersonalAudio(f);
+              e.target.value = '';
+            }}
+          />
+
+          {selectedAudio && (
+            <div className="flex items-center justify-between rounded-lg bg-[#2563EB]/20 border border-[#3B82F6]/40 px-2.5 py-1.5 text-xs">
+              <span className="truncate font-semibold text-white">🎵 {selectedAudio.title}</span>
+              <button
+                type="button"
+                onClick={() => onSelectAudio(null)}
+                className="text-rose-300 hover:text-rose-200 text-[11px] font-bold ml-2 cursor-pointer"
+              >
+                Remove
+              </button>
+            </div>
+          )}
+
+          {/* 1. Search & Upload Audio */}
+          <div className="flex gap-1.5">
+            <input
+              type="search"
+              value={audioSearch}
+              onChange={(e) => setAudioSearch(e.target.value)}
+              placeholder="Search audio library..."
+              className="flex-1 rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
+            />
+            <button
+              type="button"
+              disabled={uploadingAudio}
+              onClick={() => audioFileRef.current?.click()}
+              className="px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Upload className="w-3 h-3" />
+              {uploadingAudio ? '...' : 'Upload'}
+            </button>
+          </div>
+
+          {/* 2. Record Audio Controls */}
+          <div className="rounded-lg border border-white/10 bg-black/30 p-2.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-white/75">Record Audio</span>
+              {isRecording && (
+                <span className="text-[11px] font-mono text-rose-400">
+                  ● {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}
+                </span>
+              )}
+            </div>
+            {!recordedBlob ? (
+              <button
+                type="button"
+                onClick={isRecording ? handleStopRecording : () => void handleStartRecording()}
+                className={`w-full py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  isRecording
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-white/10 hover:bg-white/15 text-white'
+                }`}
+              >
+                {isRecording ? (
+                  <>
+                    <Square className="w-3.5 h-3.5" />
+                    Stop Recording
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    Start Recording
+                  </>
+                )}
+              </button>
+            ) : (
+              <div className="space-y-2">
+                {recordedUrl && <audio src={recordedUrl} controls className="w-full h-8" />}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleDiscardRecording}
+                    className="flex-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-rose-300 flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploadingAudio}
+                    onClick={async () => {
+                      await uploadAudioBlobToLibrary(
+                        recordedBlob,
+                        `Voice Recording (${recordingSeconds}s)`,
+                        recordingSeconds,
+                      );
+                      handleDiscardRecording();
+                    }}
+                    className="flex-1 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Use Recording
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Shared Library Tracks */}
+          <div className="max-h-36 overflow-y-auto space-y-1">
+            {(audioLibrary ?? []).length === 0 ? (
+              <p className="text-[11px] text-white/50 text-center py-3">
+                No audio tracks yet. Upload or record audio to add to the LaLao Audio Library.
               </p>
-            </>
-          ) : null}
+            ) : (
+              (audioLibrary ?? []).map((track: any) => (
+                <div
+                  key={track.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!audioPreviewRef.current) return;
+                      if (playingAudioId === track.id) {
+                        audioPreviewRef.current.pause();
+                        setPlayingAudioId(null);
+                      } else {
+                        audioPreviewRef.current.src = track.audioUrl;
+                        void audioPreviewRef.current.play();
+                        setPlayingAudioId(track.id);
+                      }
+                    }}
+                    className="p-1 rounded-full bg-white/10 text-white cursor-pointer"
+                  >
+                    {playingAudioId === track.id ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-white truncate">{track.title}</p>
+                    <p className="text-[10px] text-white/50 truncate">{track.creatorName}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectAudio({
+                        id: track.id,
+                        title: track.title,
+                        creatorName: track.creatorName,
+                        audioUrl: track.audioUrl,
+                      })
+                    }
+                    className="px-2 py-1 rounded-md bg-[#2563EB] text-[10px] font-bold text-white cursor-pointer"
+                  >
+                    Use
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -1176,28 +1176,14 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
               </div>
             </div>
 
-            {/* Right Column: Minimal Caption + 3 Audience Options + Post Cycle */}
+            {/* Right Column: Minimal Audience Selection + Post Cycle (Caption already entered in Stage 1) */}
             <div className="md:col-span-7 rounded-2xl border border-white/10 bg-[#12131A] p-5 flex flex-col justify-between gap-5">
-              <div className="space-y-5">
+              <div className="space-y-4">
                 <div>
                   <h3 className="text-base font-bold text-white">Post Cycle</h3>
                   <p className="text-xs text-white/60 mt-0.5">
-                    Add an optional caption and choose who can view your Cycle.
+                    Choose who can view your Cycle.
                   </p>
-                </div>
-
-                {/* Optional Caption */}
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-white/60 mb-1.5">
-                    Caption (Optional)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={caption}
-                    onChange={(e) => setCaption(e.target.value)}
-                    placeholder="Write a caption for your Cycle..."
-                    className="w-full rounded-xl bg-white/5 border border-white/10 p-3 text-sm text-white placeholder:text-white/40 focus:border-[#3B82F6] focus:outline-none"
-                  />
                 </div>
 
                 {/* 3 Simple Audience Options */}
