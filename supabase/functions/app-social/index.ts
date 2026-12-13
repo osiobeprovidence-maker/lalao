@@ -552,7 +552,9 @@ export default {
               senderId: m.senderId,
               senderName: sender?.name || 'User',
               senderAvatar: sanitizeAvatarUrl(sender?.avatarUrl) || sanitizeAvatarUrl(sender?.avatar) || '',
-              text: m.viewOnce && m.viewOnceOpened ? 'Photo opened' : (m.text || ''),
+              text: m.viewOnce && m.viewOnceOpened
+                ? `${m.type === 'image' ? 'Photo' : m.type === 'video' ? 'Video' : m.type === 'voice' ? 'Voice note' : m.type === 'audio' ? 'Audio' : m.type === 'sticker' ? 'Sticker' : m.type === 'gif' ? 'GIF' : m.type === 'file' ? 'File' : 'Message'} opened`
+                : (m.viewOnce && m.senderId !== currentUser._id ? 'View Once message' : (m.text || '')),
               timestamp: formatRelativeTime(m.createdAt),
               createdAt: m.createdAt,
               isMine: m.senderId === currentUser._id,
@@ -671,15 +673,17 @@ export default {
         return Response.json(rows.reverse().map((m: any) => ({
           id: m.id || m._id,
           senderId: m.senderId,
-          text: m.viewOnce && m.viewOnceOpened ? 'Photo opened' : (m.text || ''),
+          text: m.viewOnce && m.viewOnceOpened
+            ? `${m.type === 'image' ? 'Photo' : m.type === 'video' ? 'Video' : m.type === 'voice' ? 'Voice note' : m.type === 'audio' ? 'Audio' : m.type === 'sticker' ? 'Sticker' : m.type === 'gif' ? 'GIF' : m.type === 'file' ? 'File' : 'Message'} opened`
+            : (m.viewOnce && m.senderId !== currentUser._id ? 'View Once message' : (m.text || '')),
           timestamp: formatRelativeTime(m.createdAt),
           createdAt: m.createdAt,
           isMine: m.senderId === currentUser._id,
           isRead: Boolean(m.isRead),
           status: m.isRead ? 'read' : 'delivered',
           type: m.type || 'text',
-          mediaUrl: typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined,
-          audioUrl: typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined,
+          mediaUrl: m.viewOnce && (m.viewOnceOpened || m.senderId !== currentUser._id) ? undefined : (typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined),
+          audioUrl: m.viewOnce && (m.viewOnceOpened || m.senderId !== currentUser._id) ? undefined : (typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined),
           audioDuration: m.audioDuration,
           viewOnce: Boolean(m.viewOnce),
           viewOnceOpened: Boolean(m.viewOnceOpened),
@@ -692,10 +696,50 @@ export default {
       }
 
       if (operation === 'markViewOnceOpened') {
-        const messageId = typeof args.messageId === 'string' ? args.messageId : '';
+        const messageId = typeof args.messageId === 'string' ? args.messageId.trim() : '';
         if (!messageId) return jsonError('Message ID is required.', 400);
-        await admin.from('messages').update({ viewOnceOpened: true, viewOnceOpenedAt: Date.now() }).eq('_id', messageId);
-        return Response.json({ success: true });
+
+        const { data: msgRow, error: fetchErr } = await admin
+          .from('messages')
+          .select('*')
+          .eq('_id', messageId)
+          .maybeSingle();
+        if (fetchErr || !msgRow) return jsonError('Message not found.', 404);
+        if (!msgRow.viewOnce) return jsonError('This message is not a View Once message.', 400);
+        if (msgRow.senderId === currentUser._id) {
+          return jsonError('Sender cannot consume their own View Once message.', 403);
+        }
+
+        // Atomic one-time consumption guard: prevents concurrent opens from succeeding twice
+        const { data: consumedRow, error: consumeErr } = await admin
+          .from('messages')
+          .update({ viewOnceOpened: true, viewOnceOpenedAt: Date.now() })
+          .eq('_id', messageId)
+          .eq('viewOnce', true)
+          .eq('viewOnceOpened', false)
+          .select('*')
+          .maybeSingle();
+
+        if (consumeErr || !consumedRow) {
+          return jsonError('This View Once message has already been opened.', 410);
+        }
+
+        const resolveMedia = (val: any) => {
+          if (typeof val !== 'string' || !val) return undefined;
+          if (val.startsWith('https://')) return val;
+          return admin.storage.from('media').getPublicUrl(val).data?.publicUrl;
+        };
+
+        return Response.json({
+          success: true,
+          id: consumedRow._id,
+          type: consumedRow.type || 'text',
+          text: consumedRow.text || '',
+          mediaUrl: resolveMedia(consumedRow.mediaStorageId),
+          audioUrl: resolveMedia(consumedRow.audioStorageId),
+          audioDuration: consumedRow.audioDuration ?? undefined,
+          fileName: consumedRow.fileName ?? undefined,
+        });
       }
 
 
