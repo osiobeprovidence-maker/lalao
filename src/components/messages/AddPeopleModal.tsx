@@ -7,6 +7,8 @@ import {
   MapPin,
   Check,
   UserCheck,
+  Clock,
+  Link2,
 } from 'lucide-react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
@@ -33,6 +35,9 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
 
   const [searchQuery, setSearchQuery] = useState('');
   const [followingStates, setFollowingStates] = useState<Record<string, boolean>>({});
+  const [sentRequestIds, setSentRequestIds] = useState<Record<string, boolean>>({});
+  const [busyConnectId, setBusyConnectId] = useState<string | null>(null);
+  const [connRefreshKey, setConnRefreshKey] = useState(0);
 
   // Query real discoverable people from the backend
   const { data: discoverablePeople } = useSocialBackendQuery<User[]>(
@@ -42,9 +47,31 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
     0,
     isSupabasePeopleDiscoveryBackendEnabled(),
   );
+  const { data: connectionData } = useSocialBackendQuery<{
+    incoming: Array<{ id: string; senderId: string; user: User | null }>;
+    outgoing: Array<{ id: string; receiverId: string; user: User | null }>;
+    connectedUserIds: string[];
+    blockedUserIds: string[];
+  }>(
+    api.social.getDiscoverablePeople,
+    'listConnectionRequests',
+    {},
+    connRefreshKey,
+    true,
+  );
   const toggleFollowUser = useUserBackendMutation(
     api.social.toggleFollowUser,
     'toggleFollowUser',
+    'app-social',
+  );
+  const sendConnectionRequest = useUserBackendMutation(
+    api.social.toggleFollowUser,
+    'sendConnectionRequest',
+    'app-social',
+  );
+  const respondConnectionRequest = useUserBackendMutation(
+    api.social.toggleFollowUser,
+    'respondConnectionRequest',
     'app-social',
   );
 
@@ -86,11 +113,63 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
     return new Set(conversations.map((c) => c.participant?.id));
   }, [conversations]);
 
+  const connectedSet = useMemo(
+    () => new Set(connectionData?.connectedUserIds ?? []),
+    [connectionData],
+  );
+  const blockedSet = useMemo(
+    () => new Set(connectionData?.blockedUserIds ?? []),
+    [connectionData],
+  );
+  const outgoingSet = useMemo(
+    () => new Set((connectionData?.outgoing ?? []).map((r) => r.receiverId)),
+    [connectionData],
+  );
+  const incomingBySender = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of connectionData?.incoming ?? []) {
+      m.set(r.senderId, r.id);
+    }
+    return m;
+  }, [connectionData]);
+
   if (!isOpen) return null;
 
   const handleStartChat = (user: User) => {
     openChatWithUser(user);
     onClose();
+  };
+
+  const handleSendConnect = async (user: User) => {
+    if (busyConnectId || sentRequestIds[user.id] || outgoingSet.has(user.id)) return;
+    setBusyConnectId(user.id);
+    try {
+      await sendConnectionRequest({ targetUserId: user.id as any });
+      setSentRequestIds((prev) => ({ ...prev, [user.id]: true }));
+      setConnRefreshKey((k) => k + 1);
+      triggerShareToast(`Connection request sent to ${user.name}`);
+    } catch (err: any) {
+      triggerShareToast(err?.message || 'Could not send connection request');
+    } finally {
+      setBusyConnectId(null);
+    }
+  };
+
+  const handleRespondIncoming = async (requestId: string, action: 'accept' | 'decline', user: User) => {
+    setBusyConnectId(user.id);
+    try {
+      await respondConnectionRequest({ requestId, action } as any);
+      setConnRefreshKey((k) => k + 1);
+      triggerShareToast(
+        action === 'accept'
+          ? `Connected with ${user.name}! You can now message each other.`
+          : `Declined request from ${user.name}`,
+      );
+    } catch (err: any) {
+      triggerShareToast(err?.message || 'Could not update connection request');
+    } finally {
+      setBusyConnectId(null);
+    }
   };
 
   const handleToggleFollow = async (user: User) => {
@@ -193,6 +272,11 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
             availablePeople.map((user) => {
               const hasExistingChat = existingConvoUserIds.has(user.id);
               const isCurrentlyFollowing = followingStates[user.id] ?? user.isFollowing ?? false;
+              const isBlocked = blockedSet.has(user.id);
+              const isConnected = !isBlocked && (connectedSet.has(user.id) || hasExistingChat);
+              const isRequestSent = !isBlocked && !isConnected && (sentRequestIds[user.id] || outgoingSet.has(user.id));
+              const incomingRequestId = !isBlocked && !isConnected ? incomingBySender.get(user.id) : undefined;
+              const isBusy = busyConnectId === user.id;
 
               return (
                 <div
@@ -255,15 +339,55 @@ export const AddPeopleModal: React.FC<AddPeopleModalProps> = ({ isOpen, onClose 
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleStartChat(user)}
-                      className="px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs bg-theme-surface-hover dark:bg-[#202020] text-theme-primary border border-theme-divider hover:border-theme-divider-strong"
-                      title={hasExistingChat ? 'Continue chat' : 'Start chat'}
-                    >
-                      <MessageSquare className="w-3.5 h-3.5 text-[#5E43F3]" />
-                      Chat
-                    </button>
+                    {isBlocked ? null : isConnected ? (
+                      <button
+                        type="button"
+                        onClick={() => handleStartChat(user)}
+                        className="px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs bg-theme-surface-hover dark:bg-[#202020] text-theme-primary border border-theme-divider hover:border-theme-divider-strong"
+                        title="Message connected user"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-[#5E43F3]" />
+                        Message
+                      </button>
+                    ) : incomingRequestId ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleRespondIncoming(incomingRequestId, 'accept', user)}
+                          className="px-2.5 py-1.5 rounded-full text-xs font-bold bg-emerald-500 hover:bg-emerald-600 text-white cursor-pointer"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleRespondIncoming(incomingRequestId, 'decline', user)}
+                          className="px-2.5 py-1.5 rounded-full text-xs font-bold border border-theme-divider bg-theme-surface-hover text-theme-secondary cursor-pointer"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    ) : isRequestSent ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 bg-theme-surface-hover dark:bg-[#202020] text-theme-tertiary border border-theme-divider cursor-default"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        Request Sent
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleSendConnect(user)}
+                        className="px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs bg-theme-surface-hover dark:bg-[#202020] text-theme-primary border border-[#5E43F3]/40 hover:bg-[#5E43F3] hover:text-white"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        {isBusy ? 'Sending...' : 'Connect'}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

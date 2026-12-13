@@ -158,6 +158,8 @@ export default {
       'getDiscoverablePeople', 'getDiscoverablePeopleCount',
       'getMessageContacts',
       'getOrCreateConversation', 'listConversations', 'getConversationMessages',
+      'sendConnectionRequest', 'respondConnectionRequest', 'listConnectionRequests',
+      'blockUser', 'unblockUser',
       'sendMessage', 'editMessage', 'deleteMessage', 'markConversationRead',
       'updateDisappearingMessages', 'markViewOnceOpened',
       'createGroupChat', 'inviteUserToGroupChat', 'startPageConversation',
@@ -247,6 +249,41 @@ export default {
         if (Object.keys(args).some((key) => key !== 'otherUserId')) return jsonError('Invalid conversation request.', 400);
         const otherUserId = typeof args.otherUserId === 'string' ? args.otherUserId : '';
         if (!otherUserId) return jsonError('Other user ID is required.', 400);
+        if (otherUserId === currentUser._id) return jsonError('You cannot start a conversation with yourself.', 400);
+
+        // Enforce block check in both directions
+        const { data: blockRows } = await admin
+          .from('userBlocks')
+          .select('_id')
+          .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${otherUserId}),and(blockerId.eq.${otherUserId},blockedId.eq.${currentUser._id})`)
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return jsonError('Messaging is unavailable because one of you has blocked this account.', 403);
+        }
+
+        // Allow if an existing direct conversation already exists (preserves existing history) OR an accepted connection exists
+        const [{ data: existingConvs }, { data: acceptedConn }] = await Promise.all([
+          admin
+            .from('conversations')
+            .select('_id')
+            .is('groupChatId', null)
+            .is('pageB', null)
+            .or(`and(userA.eq.${currentUser._id},userB.eq.${otherUserId}),and(userA.eq.${otherUserId},userB.eq.${currentUser._id})`)
+            .limit(1),
+          admin
+            .from('connectionRequests')
+            .select('_id')
+            .eq('status', 'accepted')
+            .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${otherUserId}),and(senderId.eq.${otherUserId},receiverId.eq.${currentUser._id})`)
+            .limit(1),
+        ]);
+
+        const hasExistingConv = Array.isArray(existingConvs) && existingConvs.length > 0;
+        const hasAcceptedConnection = Array.isArray(acceptedConn) && acceptedConn.length > 0;
+        if (!hasExistingConv && !hasAcceptedConnection) {
+          return jsonError('You must have an accepted connection before starting a private conversation.', 403);
+        }
+
         const { data, error } = await admin.rpc('create_lalao_conversation', {
           p_caller_id: currentUser._id,
           p_other_user_id: otherUserId,
@@ -254,6 +291,213 @@ export default {
         if (error) return jsonError(error.message || 'Could not create conversation. Please try again.', 400);
         if (typeof data !== 'string') return jsonError('Could not create conversation. Please try again.', 500);
         return Response.json({ conversationId: data });
+      }
+
+      if (operation === 'sendConnectionRequest') {
+        const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+        if (!targetUserId) return jsonError('Target user ID is required.', 400);
+        if (targetUserId === currentUser._id) return jsonError('You cannot send a connection request to yourself.', 400);
+
+        const { data: blockRows } = await admin
+          .from('userBlocks')
+          .select('_id')
+          .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${targetUserId}),and(blockerId.eq.${targetUserId},blockedId.eq.${currentUser._id})`)
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return jsonError('Cannot connect with this user.', 403);
+        }
+
+        const { data: existingReqs } = await admin
+          .from('connectionRequests')
+          .select('*')
+          .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${targetUserId}),and(senderId.eq.${targetUserId},receiverId.eq.${currentUser._id})`);
+
+        const reqs = Array.isArray(existingReqs) ? existingReqs : [];
+        if (reqs.some((r: any) => r.status === 'accepted')) {
+          return Response.json({ status: 'connected', alreadyConnected: true });
+        }
+        const pendingReq = reqs.find((r: any) => r.status === 'pending');
+        if (pendingReq) {
+          if (pendingReq.senderId === currentUser._id) {
+            return Response.json({ id: pendingReq._id, status: 'pending', alreadySent: true });
+          }
+          return jsonError('This user already sent you a connection request. Check your Requests tab.', 409);
+        }
+
+        const now = Date.now();
+        const requestId = `conn_${crypto.randomUUID().replace(/-/g, '')}`;
+        const { error: insertErr } = await admin.from('connectionRequests').insert({
+          _id: requestId,
+          senderId: currentUser._id,
+          receiverId: targetUserId,
+          status: 'pending',
+          createdAt: now,
+          updatedAt: now,
+        });
+        if (insertErr) return jsonError(insertErr.message || 'Could not send connection request.', 400);
+
+        // Notify receiver
+        await admin.from('notifications').insert({
+          _id: `notif_${crypto.randomUUID().replace(/-/g, '')}`,
+          userId: targetUserId,
+          actorId: currentUser._id,
+          type: 'connection_request',
+          read: false,
+          createdAt: now,
+        }).then(() => null, () => null);
+
+        return Response.json({ id: requestId, status: 'pending', createdAt: now });
+      }
+
+      if (operation === 'respondConnectionRequest') {
+        const requestId = typeof args.requestId === 'string' ? args.requestId.trim() : '';
+        const action = args.action === 'accept' || args.action === 'decline' ? args.action : null;
+        if (!requestId || !action) return jsonError('Valid requestId and action (accept|decline) are required.', 400);
+
+        const { data: reqRow, error: fetchErr } = await admin
+          .from('connectionRequests')
+          .select('*')
+          .eq('_id', requestId)
+          .maybeSingle();
+        if (fetchErr || !reqRow) return jsonError('Connection request not found.', 404);
+        if (reqRow.receiverId !== currentUser._id) {
+          return jsonError('Only the recipient can accept or decline this connection request.', 403);
+        }
+        if (reqRow.status !== 'pending') {
+          return jsonError(`Connection request is already ${reqRow.status}.`, 400);
+        }
+
+        const { data: blockRows } = await admin
+          .from('userBlocks')
+          .select('_id')
+          .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${reqRow.senderId}),and(blockerId.eq.${reqRow.senderId},blockedId.eq.${currentUser._id})`)
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return jsonError('Cannot respond to a request from a blocked account.', 403);
+        }
+
+        const nextStatus = action === 'accept' ? 'accepted' : 'declined';
+        const now = Date.now();
+        const { error: updateErr } = await admin
+          .from('connectionRequests')
+          .update({ status: nextStatus, updatedAt: now })
+          .eq('_id', requestId);
+        if (updateErr) return jsonError(updateErr.message || 'Could not update connection request.', 500);
+
+        if (nextStatus === 'accepted') {
+          await admin.from('notifications').insert({
+            _id: `notif_${crypto.randomUUID().replace(/-/g, '')}`,
+            userId: reqRow.senderId,
+            actorId: currentUser._id,
+            type: 'connection_accepted',
+            read: false,
+            createdAt: now,
+          }).then(() => null, () => null);
+        }
+
+        return Response.json({ id: requestId, status: nextStatus, senderId: reqRow.senderId, updatedAt: now });
+      }
+
+      if (operation === 'listConnectionRequests') {
+        const [{ data: reqRows }, { data: blockRows }] = await Promise.all([
+          admin
+            .from('connectionRequests')
+            .select('*')
+            .or(`senderId.eq.${currentUser._id},receiverId.eq.${currentUser._id}`)
+            .order('createdAt', { ascending: false }),
+          admin
+            .from('userBlocks')
+            .select('blockerId,blockedId')
+            .or(`blockerId.eq.${currentUser._id},blockedId.eq.${currentUser._id}`),
+        ]);
+
+        const requests = Array.isArray(reqRows) ? reqRows : [];
+        const blocks = Array.isArray(blockRows) ? blockRows : [];
+        const blockedUserIds = [...new Set(blocks.map((b: any) =>
+          b.blockerId === currentUser._id ? String(b.blockedId) : String(b.blockerId)
+        ))];
+        const blockedSet = new Set(blockedUserIds);
+
+        const connectedUserIds = [...new Set(
+          requests
+            .filter((r: any) => r.status === 'accepted')
+            .map((r: any) => (r.senderId === currentUser._id ? String(r.receiverId) : String(r.senderId)))
+            .filter((uid) => !blockedSet.has(uid)),
+        )];
+
+        const incomingRaw = requests.filter((r: any) => r.receiverId === currentUser._id && r.status === 'pending' && !blockedSet.has(String(r.senderId)));
+        const outgoingRaw = requests.filter((r: any) => r.senderId === currentUser._id && r.status === 'pending' && !blockedSet.has(String(r.receiverId)));
+
+        const userIds = [...new Set([
+          ...incomingRaw.map((r: any) => String(r.senderId)),
+          ...outgoingRaw.map((r: any) => String(r.receiverId)),
+        ])];
+
+        const usersRes = userIds.length
+          ? await admin.from('users').select('_id,name,username,avatar,avatarUrl,bio,location,isOnline').in('_id', userIds)
+          : { data: [] };
+        const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), {
+          id: String(u._id),
+          name: u.name || 'Lalao User',
+          username: u.username || 'user',
+          avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+          bio: u.bio || '',
+          location: u.location || '',
+          isOnline: Boolean(u.isOnline),
+        }]));
+
+        return Response.json({
+          incoming: incomingRaw.map((r: any) => ({
+            id: r._id,
+            senderId: r.senderId,
+            receiverId: r.receiverId,
+            status: r.status,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+            user: usersMap.get(String(r.senderId)) ?? null,
+          })),
+          outgoing: outgoingRaw.map((r: any) => ({
+            id: r._id,
+            senderId: r.senderId,
+            receiverId: r.receiverId,
+            status: r.status,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+            user: usersMap.get(String(r.receiverId)) ?? null,
+          })),
+          connectedUserIds,
+          blockedUserIds,
+        });
+      }
+
+      if (operation === 'blockUser') {
+        const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+        if (!targetUserId || targetUserId === currentUser._id) return jsonError('Valid target user ID is required.', 400);
+        const now = Date.now();
+        await admin.from('userBlocks').upsert({
+          _id: `blk_${currentUser._id}_${targetUserId}`,
+          blockerId: currentUser._id,
+          blockedId: targetUserId,
+          createdAt: now,
+        }, { onConflict: 'blockerId,blockedId' });
+        // Immediately revoke any pending connection requests between the two users
+        await admin
+          .from('connectionRequests')
+          .update({ status: 'declined', updatedAt: now })
+          .eq('status', 'pending')
+          .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${targetUserId}),and(senderId.eq.${targetUserId},receiverId.eq.${currentUser._id})`);
+        return Response.json({ blocked: true, targetUserId });
+      }
+
+      if (operation === 'unblockUser') {
+        const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+        if (!targetUserId) return jsonError('Valid target user ID is required.', 400);
+        await admin
+          .from('userBlocks')
+          .delete()
+          .eq('blockerId', currentUser._id)
+          .eq('blockedId', targetUserId);
+        return Response.json({ blocked: false, targetUserId });
       }
 
       if (operation === 'listConversations') {
@@ -471,6 +715,27 @@ export default {
 
         if (!conversationId) return jsonError('Conversation ID is required.', 400);
         if (!text && !mediaStorageId) return jsonError('Message text or media is required.', 400);
+
+        // Enforce connection-first & block rules for direct private conversations (chatrooms remain independent)
+        const { data: convMeta } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId,pageB')
+          .eq('_id', conversationId)
+          .maybeSingle();
+
+        if (convMeta && !convMeta.groupChatId && !convMeta.pageB) {
+          const otherUserId = convMeta.userA === currentUser._id ? convMeta.userB : convMeta.userA;
+          if (otherUserId) {
+            const { data: blockRows } = await admin
+              .from('userBlocks')
+              .select('_id')
+              .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${otherUserId}),and(blockerId.eq.${otherUserId},blockedId.eq.${currentUser._id})`)
+              .limit(1);
+            if (Array.isArray(blockRows) && blockRows.length > 0) {
+              return jsonError('You cannot send messages because this user is blocked.', 403);
+            }
+          }
+        }
 
         const { data, error } = await admin.rpc('send_lalao_message', {
           p_caller_id: currentUser._id,
