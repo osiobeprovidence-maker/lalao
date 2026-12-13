@@ -2296,6 +2296,35 @@ export default {
           if (!groupId) return jsonError('Group ID is required.', 400);
           const { data: group } = await admin.from('groupChats').select('*').eq('_id', groupId).maybeSingle();
           if (!group) return jsonError('Group not found.', 404);
+
+          const { data: existingConv } = await admin
+            .from('conversations')
+            .select('_id,participantIds')
+            .eq('groupId', groupId)
+            .order('createdAt', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+
+          const { data: existingMembership } = await admin
+            .from('groupMembers')
+            .select('_id')
+            .eq('groupId', groupId)
+            .eq('userId', currentUser._id)
+            .limit(1)
+            .maybeSingle();
+
+          const alreadyMember =
+            Boolean(existingMembership)
+            || (Array.isArray(group.memberIds) && group.memberIds.includes(currentUser._id));
+
+          if (alreadyMember) {
+            if (existingConv && (!Array.isArray(existingConv.participantIds) || !existingConv.participantIds.includes(currentUser._id))) {
+              const nextParticipants = [...new Set([...(existingConv.participantIds || []), currentUser._id])];
+              await admin.from('conversations').update({ participantIds: nextParticipants }).eq('_id', existingConv._id);
+            }
+            return Response.json({ status: 'joined', conversationId: existingConv?._id ?? null });
+          }
+
           if (group.visibility === 'public' && !group.requiresJoinApproval) {
             const nextMembers = [...new Set([...(group.memberIds || []), currentUser._id])];
             await admin.from('groupChats').update({ memberIds: nextMembers, updatedAt: now }).eq('_id', groupId);
@@ -2303,14 +2332,19 @@ export default {
               _id: `gmem_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
               groupId, userId: currentUser._id, role: 'member', joinedAt: now,
             });
-            return Response.json({ status: 'joined' });
+            if (existingConv) {
+              const nextParticipants = [...new Set([...(existingConv.participantIds || []), currentUser._id])];
+              await admin.from('conversations').update({ participantIds: nextParticipants }).eq('_id', existingConv._id);
+            }
+            return Response.json({ status: 'joined', conversationId: existingConv?._id ?? null });
           }
+
           await admin.from('groupJoinRequests').insert({
             _id: `greq_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
             groupId, userId: currentUser._id, status: 'pending',
             message: typeof args.message === 'string' ? args.message : null, createdAt: now,
           });
-          return Response.json({ status: 'pending' });
+          return Response.json({ status: 'pending', conversationId: null });
         }
 
         if (operation === 'leaveGroup') {
