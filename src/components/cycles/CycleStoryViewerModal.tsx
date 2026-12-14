@@ -25,6 +25,8 @@ import { Avatar } from '../common/Avatar';
 import { UserIdentity } from '../common/UserIdentity';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { api } from '../../../convex/_generated/api';
+import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
+import { clampVisualizerScale } from '../../utils/cycleAudioExperience';
 
 export const CycleStoryViewerModal: React.FC = () => {
   const {
@@ -54,8 +56,10 @@ export const CycleStoryViewerModal: React.FC = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [showUnmuteHint, setShowUnmuteHint] = useState(false);
   const [readyMediaKey, setReadyMediaKey] = useState<string | null>(null);
+  const [isStoryAudioPlaying, setIsStoryAudioPlaying] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const storyAudioRef = useRef<HTMLAudioElement>(null);
   const commentInputRef = useRef<HTMLInputElement>(null);
   const STORY_DURATION = 5500; // 5.5 seconds per slide (used for non-video)
   const progressIntervalRef = useRef<number | null>(null);
@@ -83,6 +87,95 @@ export const CycleStoryViewerModal: React.FC = () => {
   const mediaKey = currentItem?.mediaUrl ? `${currentItem.id}:${currentItem.mediaUrl}` : '';
   const hasMedia = Boolean(currentItem?.mediaUrl && (currentItem.mediaType === 'image' || currentItem.mediaType === 'video'));
   const isMediaLoading = hasMedia && readyMediaKey !== mediaKey;
+
+  // Resolve persisted audio attachment from creativeElements or top-level audioUrl
+  const attachedAudio = React.useMemo(() => {
+    if (!currentItem) return null;
+    const elements: any[] = Array.isArray((currentItem as any).creativeElements)
+      ? (currentItem as any).creativeElements
+      : [];
+    const viz = elements.find((el) => el?.kind === 'audio_visualizer' && el?.audioUrl);
+    if (viz) {
+      return {
+        audioUrl: String(viz.audioUrl),
+        title: String(viz.title || (currentItem as any).audioTitle || 'Sound'),
+        artist: String(viz.artist || ''),
+        startSeconds: Number(viz.startSeconds || 0),
+        clipDurationSeconds: Number(viz.clipDurationSeconds || 30),
+        showVisualizer: viz.showVisualizer !== false,
+        visualizerStyle: viz.visualizerStyle || 'classic_equalizer',
+        visualizerX: typeof viz.visualizerX === 'number' ? viz.visualizerX : 0.5,
+        visualizerY: typeof viz.visualizerY === 'number' ? viz.visualizerY : 0.72,
+        visualizerScale: clampVisualizerScale(Number(viz.visualizerScale ?? 1)),
+        showSoundInfo: viz.showSoundInfo !== false,
+      };
+    }
+    if ((currentItem as any).audioUrl) {
+      return {
+        audioUrl: String((currentItem as any).audioUrl),
+        title: String((currentItem as any).audioTitle || 'Sound'),
+        artist: '',
+        startSeconds: 0,
+        clipDurationSeconds: 30,
+        showVisualizer: true,
+        visualizerStyle: 'classic_equalizer' as const,
+        visualizerX: 0.5,
+        visualizerY: 0.72,
+        visualizerScale: 1,
+        showSoundInfo: true,
+      };
+    }
+    return null;
+  }, [currentItem]);
+
+  // Synchronize & clean up published Cycle audio playback across slides, Cycles, and unmount
+  useEffect(() => {
+    const el = storyAudioRef.current;
+    if (!el) return;
+    el.pause();
+    setIsStoryAudioPlaying(false);
+    if (!activeCycleId || !attachedAudio?.audioUrl) {
+      el.src = '';
+      return;
+    }
+    el.src = attachedAudio.audioUrl;
+    el.muted = isMuted;
+    el.currentTime = attachedAudio.startSeconds || 0;
+    if (!isMuted) {
+      el.play().then(
+        () => setIsStoryAudioPlaying(true),
+        () => setIsStoryAudioPlaying(false), // Browser autoplay blocked -> Play button remains ready
+      );
+    }
+    return () => {
+      el.pause();
+      setIsStoryAudioPlaying(false);
+    };
+  }, [activeCycleId, currentItem?.id, attachedAudio?.audioUrl, isMuted]);
+
+  const handleTogglePublishedAudio = useCallback(async () => {
+    const el = storyAudioRef.current;
+    if (!el || !attachedAudio) return;
+    if (!el.paused) {
+      el.pause();
+      setIsStoryAudioPlaying(false);
+      return;
+    }
+    try {
+      el.muted = false;
+      setIsMuted(false);
+      const startAt = attachedAudio.startSeconds || 0;
+      const endAt = startAt + (attachedAudio.clipDurationSeconds || 30);
+      if (el.currentTime < startAt || el.currentTime >= endAt) {
+        el.currentTime = startAt;
+      }
+      await el.play();
+      setIsStoryAudioPlaying(true);
+    } catch {
+      setIsStoryAudioPlaying(false);
+      triggerShareToast('Could not play Cycle audio.');
+    }
+  }, [attachedAudio, triggerShareToast]);
 
   const formatTime = (timeStr?: string | number) => {
     if (!timeStr) return '';
@@ -530,6 +623,44 @@ export const CycleStoryViewerModal: React.FC = () => {
                 onError={() => setReadyMediaKey(mediaKey)}
               />
               <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
+              {attachedAudio && (
+                <>
+                  <audio
+                    ref={storyAudioRef}
+                    preload="auto"
+                    className="hidden"
+                    onPlay={() => setIsStoryAudioPlaying(true)}
+                    onPause={() => setIsStoryAudioPlaying(false)}
+                    onEnded={() => setIsStoryAudioPlaying(false)}
+                    onTimeUpdate={(e) => {
+                      const endAt = attachedAudio.startSeconds + attachedAudio.clipDurationSeconds;
+                      if (e.currentTarget.currentTime >= endAt) {
+                        e.currentTarget.pause();
+                        e.currentTarget.currentTime = attachedAudio.startSeconds;
+                        setIsStoryAudioPlaying(false);
+                      }
+                    }}
+                  />
+                  <div
+                    style={{
+                      left: `${Math.max(12, Math.min(88, attachedAudio.visualizerX * 100))}%`,
+                      top: `${Math.max(12, Math.min(85, attachedAudio.visualizerY * 100))}%`,
+                      transform: `translate(-50%, -50%) scale(${attachedAudio.visualizerScale})`,
+                    }}
+                    className="absolute z-30"
+                  >
+                    <AnimatedAudioVisualizer
+                      styleType={attachedAudio.visualizerStyle}
+                      isPlaying={isStoryAudioPlaying}
+                      showVisualizer={attachedAudio.showVisualizer}
+                      showSoundInfo={attachedAudio.showSoundInfo}
+                      title={attachedAudio.title}
+                      artist={attachedAudio.artist}
+                      onTogglePlay={() => void handleTogglePublishedAudio()}
+                    />
+                  </div>
+                </>
+              )}
               {currentItem.caption && (
                 <div className="absolute bottom-16 left-4 right-4 z-20 pointer-events-none text-center">
                   <p className="text-base font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] leading-snug whitespace-pre-wrap">
@@ -584,6 +715,44 @@ export const CycleStoryViewerModal: React.FC = () => {
                 </button>
               )}
               <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
+              {attachedAudio && (
+                <>
+                  <audio
+                    ref={storyAudioRef}
+                    preload="auto"
+                    className="hidden"
+                    onPlay={() => setIsStoryAudioPlaying(true)}
+                    onPause={() => setIsStoryAudioPlaying(false)}
+                    onEnded={() => setIsStoryAudioPlaying(false)}
+                    onTimeUpdate={(e) => {
+                      const endAt = attachedAudio.startSeconds + attachedAudio.clipDurationSeconds;
+                      if (e.currentTarget.currentTime >= endAt) {
+                        e.currentTarget.pause();
+                        e.currentTarget.currentTime = attachedAudio.startSeconds;
+                        setIsStoryAudioPlaying(false);
+                      }
+                    }}
+                  />
+                  <div
+                    style={{
+                      left: `${Math.max(12, Math.min(88, attachedAudio.visualizerX * 100))}%`,
+                      top: `${Math.max(12, Math.min(85, attachedAudio.visualizerY * 100))}%`,
+                      transform: `translate(-50%, -50%) scale(${attachedAudio.visualizerScale})`,
+                    }}
+                    className="absolute z-30"
+                  >
+                    <AnimatedAudioVisualizer
+                      styleType={attachedAudio.visualizerStyle}
+                      isPlaying={isStoryAudioPlaying}
+                      showVisualizer={attachedAudio.showVisualizer}
+                      showSoundInfo={attachedAudio.showSoundInfo}
+                      title={attachedAudio.title}
+                      artist={attachedAudio.artist}
+                      onTogglePlay={() => void handleTogglePublishedAudio()}
+                    />
+                  </div>
+                </>
+              )}
               {currentItem.caption && (
                 <div className="absolute bottom-16 left-4 right-4 z-20 pointer-events-none text-center">
                   <p className="text-base font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] leading-snug whitespace-pre-wrap">

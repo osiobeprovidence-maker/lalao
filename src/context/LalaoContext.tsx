@@ -2809,6 +2809,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
       likesCount: 0,
       isLiked: false,
       viewers: [],
+      ...(extraFields as any),
     };
 
     setCycles((prev) => {
