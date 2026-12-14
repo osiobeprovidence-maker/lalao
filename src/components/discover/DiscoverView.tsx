@@ -180,6 +180,13 @@ export const DiscoverView: React.FC = () => {
       return;
     }
 
+    if (room.isMember && typeof room.conversationId === 'string' && room.conversationId) {
+      setActiveGroupId(null);
+      setActiveChatId(room.conversationId);
+      setActiveTab('messages');
+      return;
+    }
+
     setJoiningChatroomId(room.id);
     try {
       const result = await requestToJoinRoom({ groupId: room.id });
@@ -187,11 +194,12 @@ export const DiscoverView: React.FC = () => {
         triggerShareToast('Join request sent to room admins');
         return;
       }
-      if (!result.conversationId) {
+      const targetConvId = result.conversationId || room.conversationId;
+      if (!targetConvId) {
         throw new Error('This room does not have a chat conversation yet.');
       }
       setActiveGroupId(null);
-      setActiveChatId(result.conversationId);
+      setActiveChatId(targetConvId);
       setActiveTab('messages');
     } catch (reason) {
       triggerShareToast(reason instanceof Error ? reason.message : 'Could not open this room.');

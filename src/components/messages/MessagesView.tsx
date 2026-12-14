@@ -24,6 +24,7 @@ import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { UserIdentity } from '../common/UserIdentity';
 import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
+import { CycleSettingsPanel } from '../cycles/CycleSettingsPanel';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { isSupabasePeopleDiscoveryBackendEnabled } from '../../lib/supabase';
 
@@ -51,8 +52,50 @@ export const MessagesView: React.FC = () => {
   );
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeMessagesTab, setActiveMessagesTab] = useState<'chats' | 'requests' | 'sent'>('chats');
+  const [connRefreshKey, setConnRefreshKey] = useState(0);
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'messages' | 'cycles'>('messages');
   const [isAddPeopleOpen, setIsAddPeopleOpen] = useState(false);
+
+  const { data: connectionData } = useSocialBackendQuery<{
+    incoming: Array<{ id: string; senderId: string; status: string; createdAt: number; user: any }>;
+    outgoing: Array<{ id: string; receiverId: string; status: string; createdAt: number; user: any }>;
+    connectedUserIds: string[];
+    blockedUserIds: string[];
+  }>(
+    api.social.getDiscoverablePeople,
+    'listConnectionRequests',
+    {},
+    connRefreshKey,
+    true,
+  );
+  const respondConnectionRequest = useBackendMutation(
+    api.social.toggleFollowUser,
+    'app-social',
+    'respondConnectionRequest',
+  );
+
+  const incomingRequests = connectionData?.incoming ?? [];
+  const outgoingRequests = connectionData?.outgoing ?? [];
+
+  const handleRespondRequest = async (requestId: string, action: 'accept' | 'decline', userName?: string) => {
+    setBusyRequestId(requestId);
+    try {
+      await respondConnectionRequest({ requestId, action } as any);
+      setConnRefreshKey((k) => k + 1);
+      triggerShareToast(
+        action === 'accept'
+          ? `Connected with ${userName || 'user'}! You can now message each other.`
+          : `Declined request from ${userName || 'user'}`,
+      );
+    } catch (err: any) {
+      triggerShareToast(err?.message || 'Could not update connection request');
+    } finally {
+      setBusyRequestId(null);
+    }
+  };
   
   const [selectedMode, setSelectedMode] = useState(currentUser?.disappearingMode || 'off');
   const [customValue, setCustomValue] = useState(currentUser?.disappearingCustomValue?.toString() || '1');
@@ -163,15 +206,17 @@ export const MessagesView: React.FC = () => {
     }
   };
 
-  // Current user's cycle
-  const myCycle = cycles.find(
-    (c) => c.user?.id === currentUser.id || c.id === 'cycle_user_me'
-  );
-  const myHasItems = myCycle && myCycle.items && myCycle.items.length > 0;
+  // Reliable ownership check: isOwnCycle = cycle.authorId === authenticatedUser.id
+  const isCycleOwnedByMe = (c: any) =>
+    Boolean(c?.isOwnCycle || c?.authorId === currentUser.id || c?.user?.id === currentUser.id || c?.id === 'cycle_user_me');
 
-  // Other community cycles
+  // Current user's own active Cycle (never treated as consumed/viewed)
+  const myCycle = cycles.find((c) => isCycleOwnedByMe(c));
+  const myHasItems = Boolean(myCycle && myCycle.items && myCycle.items.length > 0);
+
+  // Other community members' Cycles (independent viewing state)
   const otherCycles = cycles.filter(
-    (c) => c.user?.id !== currentUser.id && c.id !== 'cycle_user_me' && c.items && c.items.length > 0
+    (c) => !isCycleOwnedByMe(c) && c.items && c.items.length > 0
   );
 
   const unifiedChats = useMemo(() => {
@@ -225,7 +270,35 @@ export const MessagesView: React.FC = () => {
             </button>
           </div>
 
+          <div className="flex items-center gap-1 px-4 pt-2 border-b border-black/[0.04] dark:border-white/[0.06] shrink-0">
+            <button
+              type="button"
+              onClick={() => setSettingsTab('messages')}
+              className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                settingsTab === 'messages'
+                  ? 'border-[#2563EB] text-theme-primary'
+                  : 'border-transparent text-theme-tertiary hover:text-theme-secondary'
+              }`}
+            >
+              Disappearing Messages
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsTab('cycles')}
+              className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                settingsTab === 'cycles'
+                  ? 'border-[#2563EB] text-theme-primary'
+                  : 'border-transparent text-theme-tertiary hover:text-theme-secondary'
+              }`}
+            >
+              Cycle Settings
+            </button>
+          </div>
+
           <div className="flex-1 overflow-y-auto p-4 space-y-6">
+            {settingsTab === 'cycles' ? (
+              <CycleSettingsPanel onSaved={() => setIsSettingsOpen(false)} />
+            ) : (
             <div className="space-y-4">
               <div>
                 <h3 className="text-base font-semibold text-theme-primary flex items-center gap-2">
@@ -281,16 +354,19 @@ export const MessagesView: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
           </div>
 
+          {settingsTab === 'messages' && (
           <div className="p-4 border-t border-black/[0.04] dark:border-white/[0.06] shrink-0">
             <button
               onClick={handleSaveSettings}
-              className="w-full py-2.5 bg-[#5E43F3] text-white font-bold rounded-xl hover:bg-[#4E34E0] active:scale-95 transition-all text-sm shadow-sm"
+              className="w-full py-2.5 bg-[#2563EB] text-white font-bold rounded-xl hover:bg-[#1D4ED8] active:scale-95 transition-all text-sm shadow-sm"
             >
               Save Settings
             </button>
           </div>
+          )}
         </div>
       </div>
     )}
@@ -542,6 +618,144 @@ export const MessagesView: React.FC = () => {
           </div>
         )}
 
+        {/* Connection-First Messages Tabs: Chats | Requests | Sent */}
+        <div className="px-4 mb-3 flex items-center gap-1.5 border-b border-black/[0.06] dark:border-white/[0.08]">
+          {(
+            [
+              { id: 'chats', label: 'Chats', count: 0 },
+              { id: 'requests', label: 'Requests', count: incomingRequests.length },
+              { id: 'sent', label: 'Sent', count: outgoingRequests.length },
+            ] as const
+          ).map((tab) => {
+            const isActive = activeMessagesTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                id={`tab-messages-${tab.id}`}
+                onClick={() => setActiveMessagesTab(tab.id)}
+                className={`relative flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  isActive ? 'text-theme-primary' : 'text-theme-tertiary hover:text-theme-secondary'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.count > 0 && (
+                  <span className="rounded-full bg-[#5E43F3] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    {tab.count}
+                  </span>
+                )}
+                {isActive && (
+                  <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#5E43F3]" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeMessagesTab === 'requests' ? (
+          <div className="px-4 pb-8 space-y-2.5">
+            {incomingRequests.length === 0 ? (
+              <div className="py-12 text-center">
+                <p className="text-sm font-bold text-theme-primary">No incoming requests</p>
+                <p className="text-xs text-theme-tertiary mt-1">
+                  When someone wants to connect and message you, their request will appear here.
+                </p>
+              </div>
+            ) : (
+              incomingRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-theme-surface p-3.5"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Avatar
+                      src={req.user?.avatar}
+                      alt={req.user?.name || 'User'}
+                      size="md"
+                      online={req.user?.isOnline}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-theme-primary truncate">
+                        {req.user?.name || 'Lalao User'}
+                      </p>
+                      <p className="text-xs text-theme-tertiary truncate">
+                        @{req.user?.username || 'user'}
+                      </p>
+                      {req.user?.bio && (
+                        <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">
+                          {req.user.bio}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyRequestId === req.id}
+                      onClick={() => void handleRespondRequest(req.id, 'accept', req.user?.name)}
+                      className="px-3 py-1.5 rounded-full text-xs font-bold bg-[#5E43F3] hover:bg-[#4E34E0] text-white cursor-pointer"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyRequestId === req.id}
+                      onClick={() => void handleRespondRequest(req.id, 'decline', req.user?.name)}
+                      className="px-3 py-1.5 rounded-full text-xs font-bold border border-theme-divider bg-theme-surface-hover text-theme-secondary cursor-pointer"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        ) : activeMessagesTab === 'sent' ? (
+          <div className="px-4 pb-8 space-y-2.5">
+            {outgoingRequests.length === 0 ? (
+              <div className="py-12 text-center">
+                <p className="text-sm font-bold text-theme-primary">No pending sent requests</p>
+                <p className="text-xs text-theme-tertiary mt-1">
+                  People you invite to connect from Add People will appear here until they respond.
+                </p>
+              </div>
+            ) : (
+              outgoingRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-theme-surface p-3.5"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Avatar
+                      src={req.user?.avatar}
+                      alt={req.user?.name || 'User'}
+                      size="md"
+                      online={req.user?.isOnline}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-theme-primary truncate">
+                        {req.user?.name || 'Lalao User'}
+                      </p>
+                      <p className="text-xs text-theme-tertiary truncate">
+                        @{req.user?.username || 'user'}
+                      </p>
+                      {req.user?.bio && (
+                        <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">
+                          {req.user.bio}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-theme-divider bg-theme-surface-hover px-3 py-1 text-xs font-bold text-theme-tertiary shrink-0">
+                    <Clock className="w-3.5 h-3.5" />
+                    Request Sent
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+        <>
         <div className="px-4 mb-1 flex items-center justify-between">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#707070] dark:text-[#707070]">
             Direct Chats
@@ -665,6 +879,8 @@ export const MessagesView: React.FC = () => {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
 

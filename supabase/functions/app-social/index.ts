@@ -158,6 +158,8 @@ export default {
       'getDiscoverablePeople', 'getDiscoverablePeopleCount',
       'getMessageContacts',
       'getOrCreateConversation', 'listConversations', 'getConversationMessages',
+      'sendConnectionRequest', 'respondConnectionRequest', 'listConnectionRequests',
+      'blockUser', 'unblockUser',
       'sendMessage', 'editMessage', 'deleteMessage', 'markConversationRead',
       'updateDisappearingMessages', 'markViewOnceOpened',
       'createGroupChat', 'inviteUserToGroupChat', 'startPageConversation',
@@ -167,6 +169,8 @@ export default {
       'saveBulkContentPreferences', 'resetContentPreferences', 'updateUserHomePreference', 'addCustomTopic',
       'listActiveRallies', 'createRally', 'toggleJoinRally',
       'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'deleteStory',
+      'getCycleSettings', 'updateCycleSettings', 'listCycleAudioLibrary', 'uploadCycleAudio',
+      'listUserStickers', 'addUserSticker', 'renameStickerCollection', 'deleteUserSticker',
       'createReport', 'submitCommunitySuggestion',
       'listSounds', 'getSoundById', 'listVideosUsingSound', 'createSound', 'deleteSound', 'toggleFavouriteSound',
       'getSponsoredPlacement', 'getGroupAdPlacement', 'recordAdImpression', 'recordAdClick',
@@ -174,6 +178,7 @@ export default {
       'generateCloudinarySignature', 'generateUploadUrl', 'resolveStorageUrl',
       'listDiscoverableGroups', 'getMyGroups', 'getGroup', 'getGroupPosts', 'getGroupRallies',
       'getGroupMembers', 'getGroupJoinRequests', 'getGroupAnalytics', 'createGroup',
+      'updateRoomMemberRole',
       'requestToJoin', 'leaveGroup', 'toggleFollowGroup', 'setChatroomPresence', 'listChatroomMembers',
       // Live Rooms operations
       'getChatroomConversation', 'listRoomStatuses', 'getRoomTopics', 'listPinnedMessages',
@@ -246,6 +251,41 @@ export default {
         if (Object.keys(args).some((key) => key !== 'otherUserId')) return jsonError('Invalid conversation request.', 400);
         const otherUserId = typeof args.otherUserId === 'string' ? args.otherUserId : '';
         if (!otherUserId) return jsonError('Other user ID is required.', 400);
+        if (otherUserId === currentUser._id) return jsonError('You cannot start a conversation with yourself.', 400);
+
+        // Enforce block check in both directions
+        const { data: blockRows } = await admin
+          .from('userBlocks')
+          .select('_id')
+          .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${otherUserId}),and(blockerId.eq.${otherUserId},blockedId.eq.${currentUser._id})`)
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return jsonError('Messaging is unavailable because one of you has blocked this account.', 403);
+        }
+
+        // Allow if an existing direct conversation already exists (preserves existing history) OR an accepted connection exists
+        const [{ data: existingConvs }, { data: acceptedConn }] = await Promise.all([
+          admin
+            .from('conversations')
+            .select('_id')
+            .is('groupChatId', null)
+            .is('pageB', null)
+            .or(`and(userA.eq.${currentUser._id},userB.eq.${otherUserId}),and(userA.eq.${otherUserId},userB.eq.${currentUser._id})`)
+            .limit(1),
+          admin
+            .from('connectionRequests')
+            .select('_id')
+            .eq('status', 'accepted')
+            .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${otherUserId}),and(senderId.eq.${otherUserId},receiverId.eq.${currentUser._id})`)
+            .limit(1),
+        ]);
+
+        const hasExistingConv = Array.isArray(existingConvs) && existingConvs.length > 0;
+        const hasAcceptedConnection = Array.isArray(acceptedConn) && acceptedConn.length > 0;
+        if (!hasExistingConv && !hasAcceptedConnection) {
+          return jsonError('You must have an accepted connection before starting a private conversation.', 403);
+        }
+
         const { data, error } = await admin.rpc('create_lalao_conversation', {
           p_caller_id: currentUser._id,
           p_other_user_id: otherUserId,
@@ -253,6 +293,213 @@ export default {
         if (error) return jsonError(error.message || 'Could not create conversation. Please try again.', 400);
         if (typeof data !== 'string') return jsonError('Could not create conversation. Please try again.', 500);
         return Response.json({ conversationId: data });
+      }
+
+      if (operation === 'sendConnectionRequest') {
+        const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+        if (!targetUserId) return jsonError('Target user ID is required.', 400);
+        if (targetUserId === currentUser._id) return jsonError('You cannot send a connection request to yourself.', 400);
+
+        const { data: blockRows } = await admin
+          .from('userBlocks')
+          .select('_id')
+          .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${targetUserId}),and(blockerId.eq.${targetUserId},blockedId.eq.${currentUser._id})`)
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return jsonError('Cannot connect with this user.', 403);
+        }
+
+        const { data: existingReqs } = await admin
+          .from('connectionRequests')
+          .select('*')
+          .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${targetUserId}),and(senderId.eq.${targetUserId},receiverId.eq.${currentUser._id})`);
+
+        const reqs = Array.isArray(existingReqs) ? existingReqs : [];
+        if (reqs.some((r: any) => r.status === 'accepted')) {
+          return Response.json({ status: 'connected', alreadyConnected: true });
+        }
+        const pendingReq = reqs.find((r: any) => r.status === 'pending');
+        if (pendingReq) {
+          if (pendingReq.senderId === currentUser._id) {
+            return Response.json({ id: pendingReq._id, status: 'pending', alreadySent: true });
+          }
+          return jsonError('This user already sent you a connection request. Check your Requests tab.', 409);
+        }
+
+        const now = Date.now();
+        const requestId = `conn_${crypto.randomUUID().replace(/-/g, '')}`;
+        const { error: insertErr } = await admin.from('connectionRequests').insert({
+          _id: requestId,
+          senderId: currentUser._id,
+          receiverId: targetUserId,
+          status: 'pending',
+          createdAt: now,
+          updatedAt: now,
+        });
+        if (insertErr) return jsonError(insertErr.message || 'Could not send connection request.', 400);
+
+        // Notify receiver
+        await admin.from('notifications').insert({
+          _id: `notif_${crypto.randomUUID().replace(/-/g, '')}`,
+          userId: targetUserId,
+          actorId: currentUser._id,
+          type: 'connection_request',
+          read: false,
+          createdAt: now,
+        }).then(() => null, () => null);
+
+        return Response.json({ id: requestId, status: 'pending', createdAt: now });
+      }
+
+      if (operation === 'respondConnectionRequest') {
+        const requestId = typeof args.requestId === 'string' ? args.requestId.trim() : '';
+        const action = args.action === 'accept' || args.action === 'decline' ? args.action : null;
+        if (!requestId || !action) return jsonError('Valid requestId and action (accept|decline) are required.', 400);
+
+        const { data: reqRow, error: fetchErr } = await admin
+          .from('connectionRequests')
+          .select('*')
+          .eq('_id', requestId)
+          .maybeSingle();
+        if (fetchErr || !reqRow) return jsonError('Connection request not found.', 404);
+        if (reqRow.receiverId !== currentUser._id) {
+          return jsonError('Only the recipient can accept or decline this connection request.', 403);
+        }
+        if (reqRow.status !== 'pending') {
+          return jsonError(`Connection request is already ${reqRow.status}.`, 400);
+        }
+
+        const { data: blockRows } = await admin
+          .from('userBlocks')
+          .select('_id')
+          .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${reqRow.senderId}),and(blockerId.eq.${reqRow.senderId},blockedId.eq.${currentUser._id})`)
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return jsonError('Cannot respond to a request from a blocked account.', 403);
+        }
+
+        const nextStatus = action === 'accept' ? 'accepted' : 'declined';
+        const now = Date.now();
+        const { error: updateErr } = await admin
+          .from('connectionRequests')
+          .update({ status: nextStatus, updatedAt: now })
+          .eq('_id', requestId);
+        if (updateErr) return jsonError(updateErr.message || 'Could not update connection request.', 500);
+
+        if (nextStatus === 'accepted') {
+          await admin.from('notifications').insert({
+            _id: `notif_${crypto.randomUUID().replace(/-/g, '')}`,
+            userId: reqRow.senderId,
+            actorId: currentUser._id,
+            type: 'connection_accepted',
+            read: false,
+            createdAt: now,
+          }).then(() => null, () => null);
+        }
+
+        return Response.json({ id: requestId, status: nextStatus, senderId: reqRow.senderId, updatedAt: now });
+      }
+
+      if (operation === 'listConnectionRequests') {
+        const [{ data: reqRows }, { data: blockRows }] = await Promise.all([
+          admin
+            .from('connectionRequests')
+            .select('*')
+            .or(`senderId.eq.${currentUser._id},receiverId.eq.${currentUser._id}`)
+            .order('createdAt', { ascending: false }),
+          admin
+            .from('userBlocks')
+            .select('blockerId,blockedId')
+            .or(`blockerId.eq.${currentUser._id},blockedId.eq.${currentUser._id}`),
+        ]);
+
+        const requests = Array.isArray(reqRows) ? reqRows : [];
+        const blocks = Array.isArray(blockRows) ? blockRows : [];
+        const blockedUserIds = [...new Set(blocks.map((b: any) =>
+          b.blockerId === currentUser._id ? String(b.blockedId) : String(b.blockerId)
+        ))];
+        const blockedSet = new Set(blockedUserIds);
+
+        const connectedUserIds = [...new Set(
+          requests
+            .filter((r: any) => r.status === 'accepted')
+            .map((r: any) => (r.senderId === currentUser._id ? String(r.receiverId) : String(r.senderId)))
+            .filter((uid) => !blockedSet.has(uid)),
+        )];
+
+        const incomingRaw = requests.filter((r: any) => r.receiverId === currentUser._id && r.status === 'pending' && !blockedSet.has(String(r.senderId)));
+        const outgoingRaw = requests.filter((r: any) => r.senderId === currentUser._id && r.status === 'pending' && !blockedSet.has(String(r.receiverId)));
+
+        const userIds = [...new Set([
+          ...incomingRaw.map((r: any) => String(r.senderId)),
+          ...outgoingRaw.map((r: any) => String(r.receiverId)),
+        ])];
+
+        const usersRes = userIds.length
+          ? await admin.from('users').select('_id,name,username,avatar,avatarUrl,bio,location,isOnline').in('_id', userIds)
+          : { data: [] };
+        const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), {
+          id: String(u._id),
+          name: u.name || 'Lalao User',
+          username: u.username || 'user',
+          avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+          bio: u.bio || '',
+          location: u.location || '',
+          isOnline: Boolean(u.isOnline),
+        }]));
+
+        return Response.json({
+          incoming: incomingRaw.map((r: any) => ({
+            id: r._id,
+            senderId: r.senderId,
+            receiverId: r.receiverId,
+            status: r.status,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+            user: usersMap.get(String(r.senderId)) ?? null,
+          })),
+          outgoing: outgoingRaw.map((r: any) => ({
+            id: r._id,
+            senderId: r.senderId,
+            receiverId: r.receiverId,
+            status: r.status,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+            user: usersMap.get(String(r.receiverId)) ?? null,
+          })),
+          connectedUserIds,
+          blockedUserIds,
+        });
+      }
+
+      if (operation === 'blockUser') {
+        const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+        if (!targetUserId || targetUserId === currentUser._id) return jsonError('Valid target user ID is required.', 400);
+        const now = Date.now();
+        await admin.from('userBlocks').upsert({
+          _id: `blk_${currentUser._id}_${targetUserId}`,
+          blockerId: currentUser._id,
+          blockedId: targetUserId,
+          createdAt: now,
+        }, { onConflict: 'blockerId,blockedId' });
+        // Immediately revoke any pending connection requests between the two users
+        await admin
+          .from('connectionRequests')
+          .update({ status: 'declined', updatedAt: now })
+          .eq('status', 'pending')
+          .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${targetUserId}),and(senderId.eq.${targetUserId},receiverId.eq.${currentUser._id})`);
+        return Response.json({ blocked: true, targetUserId });
+      }
+
+      if (operation === 'unblockUser') {
+        const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+        if (!targetUserId) return jsonError('Valid target user ID is required.', 400);
+        await admin
+          .from('userBlocks')
+          .delete()
+          .eq('blockerId', currentUser._id)
+          .eq('blockedId', targetUserId);
+        return Response.json({ blocked: false, targetUserId });
       }
 
       if (operation === 'listConversations') {
@@ -275,7 +522,7 @@ export default {
           otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
           pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
           groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
-          admin.from('messages').select('*').in('conversationId', convIds).eq('isDeleted', false).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
+          admin.from('messages').select('*').in('conversationId', convIds).neq('isDeleted', true).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
         ]);
 
         const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
@@ -289,7 +536,9 @@ export default {
         }
 
         const msgsByConv = new Map<string, any[]>();
+        const nowMs = Date.now();
         for (const m of msgsRes.data ?? []) {
+          if (typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs) continue;
           const cid = String(m.conversationId);
           const arr = msgsByConv.get(cid) ?? [];
           if (arr.length < 40) arr.push(m);
@@ -306,7 +555,9 @@ export default {
               senderId: m.senderId,
               senderName: sender?.name || 'User',
               senderAvatar: sanitizeAvatarUrl(sender?.avatarUrl) || sanitizeAvatarUrl(sender?.avatar) || '',
-              text: m.viewOnce && m.viewOnceOpened ? 'Photo opened' : (m.text || ''),
+              text: m.viewOnce && m.viewOnceOpened
+                ? `${m.type === 'image' ? 'Photo' : m.type === 'video' ? 'Video' : m.type === 'voice' ? 'Voice note' : m.type === 'audio' ? 'Audio' : m.type === 'sticker' ? 'Sticker' : m.type === 'gif' ? 'GIF' : m.type === 'file' ? 'File' : 'Message'} opened`
+                : (m.viewOnce && m.senderId !== currentUser._id ? 'View Once message' : (m.text || '')),
               timestamp: formatRelativeTime(m.createdAt),
               createdAt: m.createdAt,
               isMine: m.senderId === currentUser._id,
@@ -421,19 +672,24 @@ export default {
           p_before_ms: beforeMs,
         });
         if (error) return jsonError(error.message || 'Could not load messages.', 400);
-        const rows = Array.isArray(data) ? data : [];
+        const nowMs = Date.now();
+        const rows = (Array.isArray(data) ? data : []).filter(
+          (m: any) => !(typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs),
+        );
         return Response.json(rows.reverse().map((m: any) => ({
           id: m.id || m._id,
           senderId: m.senderId,
-          text: m.viewOnce && m.viewOnceOpened ? 'Photo opened' : (m.text || ''),
+          text: m.viewOnce && m.viewOnceOpened
+            ? `${m.type === 'image' ? 'Photo' : m.type === 'video' ? 'Video' : m.type === 'voice' ? 'Voice note' : m.type === 'audio' ? 'Audio' : m.type === 'sticker' ? 'Sticker' : m.type === 'gif' ? 'GIF' : m.type === 'file' ? 'File' : 'Message'} opened`
+            : (m.viewOnce && m.senderId !== currentUser._id ? 'View Once message' : (m.text || '')),
           timestamp: formatRelativeTime(m.createdAt),
           createdAt: m.createdAt,
           isMine: m.senderId === currentUser._id,
           isRead: Boolean(m.isRead),
           status: m.isRead ? 'read' : 'delivered',
           type: m.type || 'text',
-          mediaUrl: typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined,
-          audioUrl: typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined,
+          mediaUrl: m.viewOnce && (m.viewOnceOpened || m.senderId !== currentUser._id) ? undefined : (typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined),
+          audioUrl: m.viewOnce && (m.viewOnceOpened || m.senderId !== currentUser._id) ? undefined : (typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined),
           audioDuration: m.audioDuration,
           viewOnce: Boolean(m.viewOnce),
           viewOnceOpened: Boolean(m.viewOnceOpened),
@@ -442,14 +698,66 @@ export default {
       }
 
       if (operation === 'updateDisappearingMessages') {
-        return Response.json({ success: true });
+        const validModes = new Set(['off', 'after_read', '24_hours', '7_days', '1_month', 'custom']);
+        const mode = typeof args.mode === 'string' && validModes.has(args.mode) ? args.mode : 'off';
+        const customValue = typeof args.customValue === 'number' ? Math.max(1, Math.floor(args.customValue)) : null;
+        const customUnit = typeof args.customUnit === 'string' ? args.customUnit : null;
+        await admin
+          .from('users')
+          .update({
+            disappearingMode: mode,
+            disappearingCustomValue: customValue,
+            disappearingCustomUnit: customUnit,
+          })
+          .eq('_id', currentUser._id);
+        return Response.json({ success: true, mode, customValue, customUnit });
       }
 
       if (operation === 'markViewOnceOpened') {
-        const messageId = typeof args.messageId === 'string' ? args.messageId : '';
+        const messageId = typeof args.messageId === 'string' ? args.messageId.trim() : '';
         if (!messageId) return jsonError('Message ID is required.', 400);
-        await admin.from('messages').update({ viewOnceOpened: true, viewOnceOpenedAt: Date.now() }).eq('_id', messageId);
-        return Response.json({ success: true });
+
+        const { data: msgRow, error: fetchErr } = await admin
+          .from('messages')
+          .select('*')
+          .eq('_id', messageId)
+          .maybeSingle();
+        if (fetchErr || !msgRow) return jsonError('Message not found.', 404);
+        if (!msgRow.viewOnce) return jsonError('This message is not a View Once message.', 400);
+        if (msgRow.senderId === currentUser._id) {
+          return jsonError('Sender cannot consume their own View Once message.', 403);
+        }
+
+        // Atomic one-time consumption guard: prevents concurrent opens from succeeding twice
+        const { data: consumedRow, error: consumeErr } = await admin
+          .from('messages')
+          .update({ viewOnceOpened: true, viewOnceOpenedAt: Date.now() })
+          .eq('_id', messageId)
+          .eq('viewOnce', true)
+          .eq('viewOnceOpened', false)
+          .select('*')
+          .maybeSingle();
+
+        if (consumeErr || !consumedRow) {
+          return jsonError('This View Once message has already been opened.', 410);
+        }
+
+        const resolveMedia = (val: any) => {
+          if (typeof val !== 'string' || !val) return undefined;
+          if (val.startsWith('https://')) return val;
+          return admin.storage.from('media').getPublicUrl(val).data?.publicUrl;
+        };
+
+        return Response.json({
+          success: true,
+          id: consumedRow._id,
+          type: consumedRow.type || 'text',
+          text: consumedRow.text || '',
+          mediaUrl: resolveMedia(consumedRow.mediaStorageId),
+          audioUrl: resolveMedia(consumedRow.audioStorageId),
+          audioDuration: consumedRow.audioDuration ?? undefined,
+          fileName: consumedRow.fileName ?? undefined,
+        });
       }
 
 
@@ -470,6 +778,27 @@ export default {
 
         if (!conversationId) return jsonError('Conversation ID is required.', 400);
         if (!text && !mediaStorageId) return jsonError('Message text or media is required.', 400);
+
+        // Enforce connection-first & block rules for direct private conversations (chatrooms remain independent)
+        const { data: convMeta } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId,pageB')
+          .eq('_id', conversationId)
+          .maybeSingle();
+
+        if (convMeta && !convMeta.groupChatId && !convMeta.pageB) {
+          const otherUserId = convMeta.userA === currentUser._id ? convMeta.userB : convMeta.userA;
+          if (otherUserId) {
+            const { data: blockRows } = await admin
+              .from('userBlocks')
+              .select('_id')
+              .or(`and(blockerId.eq.${currentUser._id},blockedId.eq.${otherUserId}),and(blockerId.eq.${otherUserId},blockedId.eq.${currentUser._id})`)
+              .limit(1);
+            if (Array.isArray(blockRows) && blockRows.length > 0) {
+              return jsonError('You cannot send messages because this user is blocked.', 403);
+            }
+          }
+        }
 
         const { data, error } = await admin.rpc('send_lalao_message', {
           p_caller_id: currentUser._id,
@@ -1744,7 +2073,64 @@ export default {
             .gt('expiresAt', now)
             .order('createdAt', { ascending: true })
             .limit(100);
-          const list = stories ?? [];
+          const rawList = stories ?? [];
+          if (!rawList.length) return Response.json([]);
+
+          // Server-side audience, exclusion, and block enforcement
+          const authorIdsAll = [...new Set(rawList.map((s: any) => String(s.authorId)))];
+          const [blocksRes, connsRes, followsRes, closeFriendsRes] = await Promise.all([
+            admin.from('userBlocks').select('blockerId,blockedId')
+              .or(`blockerId.eq.${currentUser._id},blockedId.eq.${currentUser._id}`),
+            admin.from('connectionRequests').select('senderId,receiverId')
+              .eq('status', 'accepted')
+              .or(`senderId.eq.${currentUser._id},receiverId.eq.${currentUser._id}`),
+            admin.from('follows').select('followerId,followingId')
+              .or(`followerId.eq.${currentUser._id},followingId.eq.${currentUser._id}`),
+            admin.from('closeFriends').select('userId,friendId')
+              .eq('friendId', currentUser._id)
+              .in('userId', authorIdsAll),
+          ]);
+
+          const blockedSet = new Set(
+            (blocksRes.data ?? []).map((b: any) =>
+              b.blockerId === currentUser._id ? String(b.blockedId) : String(b.blockerId)
+            ),
+          );
+          const connectedSet = new Set(
+            (connsRes.data ?? []).map((c: any) =>
+              c.senderId === currentUser._id ? String(c.receiverId) : String(c.senderId)
+            ),
+          );
+          const viewerFollowing = new Set(
+            (followsRes.data ?? []).filter((f: any) => f.followerId === currentUser._id).map((f: any) => String(f.followingId)),
+          );
+          const viewerFollowers = new Set(
+            (followsRes.data ?? []).filter((f: any) => f.followingId === currentUser._id).map((f: any) => String(f.followerId)),
+          );
+          const closeFriendOfAuthors = new Set(
+            (closeFriendsRes.data ?? []).map((cf: any) => String(cf.userId)),
+          );
+
+          const list = rawList.filter((s: any) => {
+            const aid = String(s.authorId);
+            if (aid === currentUser._id) return true;
+            if (blockedSet.has(aid)) return false;
+            const excluded: string[] = Array.isArray(s.excludedUserIds) ? s.excludedUserIds.map(String) : [];
+            if (excluded.includes(currentUser._id)) return false;
+
+            const aud = String(s.audience || 'everyone').toLowerCase();
+            if (aud === 'everyone' || aud === 'public') return true;
+            const allowed: string[] = Array.isArray(s.allowedUserIds) ? s.allowedUserIds.map(String) : [];
+            if (aud === 'selected_users') return allowed.includes(currentUser._id);
+            if (aud === 'close_friends') {
+              return allowed.includes(currentUser._id) || closeFriendOfAuthors.has(aid);
+            }
+            if (aud === 'my_contacts' || aud === 'friends') {
+              return connectedSet.has(aid) || (viewerFollowing.has(aid) && viewerFollowers.has(aid));
+            }
+            return true;
+          });
+
           if (!list.length) return Response.json([]);
           const authorIds = [...new Set(list.map((s: any) => String(s.authorId)))];
           const storyIds = list.map((s: any) => String(s._id));
@@ -1760,8 +2146,13 @@ export default {
             const aid = String(s.authorId);
             const u: any = usersMap.get(aid);
             if (!u) continue;
+            const isOwnCycle = aid === currentUser._id;
             const group = byAuthor.get(aid) ?? {
               id: `cycle_${aid}`,
+              authorId: aid,
+              isOwnCycle,
+              name: u.name || 'User',
+              avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
               user: {
                 id: u._id,
                 name: u.name || 'User',
@@ -1774,16 +2165,37 @@ export default {
                 ...resolveUserVerification(u),
               },
               stories: [],
+              items: [],
               hasUnviewed: false,
+              hasUnseen: false,
+              updatedAt: formatRelativeTime(s.createdAt),
             };
-            const isViewed = viewedIds.has(String(s._id));
-            if (!isViewed) group.hasUnviewed = true;
-            group.stories.push({
+            // Own Cycle is NEVER treated as an ordinary consumed/unviewed item
+            const isViewed = isOwnCycle ? false : viewedIds.has(String(s._id));
+            if (!isOwnCycle && !isViewed) {
+              group.hasUnviewed = true;
+              group.hasUnseen = true;
+            }
+            const remainingMs = Math.max(0, Number(s.expiresAt) - now);
+            const remainingHours = Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000)));
+            const storyPayload = {
               id: s._id,
+              authorId: aid,
+              isOwnCycle,
               mediaType: s.mediaType || 'photo',
               mediaUrl: sanitizeMediaUrl(s.mediaUrl) || s.mediaUrl,
               text: s.text,
               caption: s.caption,
+              linkUrl: s.linkUrl ?? undefined,
+              audioId: s.audioId ?? undefined,
+              audioUrl: s.audioUrl ?? undefined,
+              audioTitle: s.audioTitle ?? undefined,
+              creativeElements: Array.isArray(s.creativeElements) ? s.creativeElements : [],
+              publishingIdentity: s.publishingIdentity || 'personal',
+              linkForLinkEnabled: Boolean(s.linkForLinkEnabled),
+              audience: s.audience || 'everyone',
+              allowComments: s.allowComments !== false,
+              postToProfile: s.postToProfile !== false,
               backgroundColor: s.backgroundColor,
               textColor: s.textColor,
               duration: s.duration ?? 5,
@@ -1792,13 +2204,56 @@ export default {
               isViewed,
               isLiked: likedIds.has(String(s._id)),
               createdAt: formatRelativeTime(s.createdAt),
-            });
+              timeRemaining: `${remainingHours}h left`,
+              publishedAt: s.createdAt,
+              expiresAt: s.expiresAt,
+            };
+            group.stories.push(storyPayload);
+            group.items.push(storyPayload);
             byAuthor.set(aid, group);
           }
           return Response.json([...byAuthor.values()]);
         }
 
         if (operation === 'createStory') {
+          const validAudiences = new Set(['everyone', 'close_friends', 'my_contacts', 'selected_users', 'public', 'friends', 'nearby']);
+          const rawAudience = typeof args.audience === 'string' ? args.audience.toLowerCase() : 'everyone';
+          const audience = validAudiences.has(rawAudience) ? rawAudience : 'everyone';
+          const allowedUserIds = Array.isArray(args.allowedUserIds)
+            ? [...new Set(args.allowedUserIds.filter((x: any): x is string => typeof x === 'string' && x.trim().length > 0))]
+            : [];
+          const excludedUserIds = Array.isArray(args.excludedUserIds)
+            ? [...new Set(args.excludedUserIds.filter((x: any): x is string => typeof x === 'string' && x.trim().length > 0))]
+            : [];
+
+          if (audience === 'selected_users' && allowedUserIds.length === 0) {
+            return jsonError('Select at least one user for Selected Users audience.', 400);
+          }
+
+          if (audience === 'close_friends' && allowedUserIds.length > 0) {
+            await admin.from('closeFriends').delete().eq('userId', currentUser._id);
+            const cfRows = allowedUserIds
+              .filter((fid) => fid !== currentUser._id)
+              .map((fid) => ({
+                _id: `cf_${currentUser._id}_${fid}`,
+                userId: currentUser._id,
+                friendId: fid,
+                createdAt: now,
+              }));
+            if (cfRows.length > 0) {
+              await admin.from('closeFriends').upsert(cfRows, { onConflict: 'userId,friendId' });
+            }
+          }
+
+          const resolvedMediaUrl =
+            typeof args.mediaUrl === 'string' && args.mediaUrl.trim()
+              ? args.mediaUrl.trim()
+              : typeof args.mediaStorageId === 'string' && args.mediaStorageId.trim()
+                ? (args.mediaStorageId.startsWith('https://')
+                    ? args.mediaStorageId
+                    : admin.storage.from('media').getPublicUrl(args.mediaStorageId).data?.publicUrl ?? null)
+                : null;
+
           const id = `story_${crypto.randomUUID().replaceAll('-', '')}`;
           const row = {
             _id: id,
@@ -1806,13 +2261,24 @@ export default {
             authorId: currentUser._id,
             groupCycleId: typeof args.groupCycleId === 'string' ? args.groupCycleId : null,
             mediaType: typeof args.mediaType === 'string' ? args.mediaType : 'text',
-            mediaUrl: typeof args.mediaUrl === 'string' ? args.mediaUrl : null,
+            mediaUrl: resolvedMediaUrl,
             text: typeof args.text === 'string' ? args.text : null,
             caption: typeof args.caption === 'string' ? args.caption : null,
+            linkUrl: typeof args.linkUrl === 'string' ? args.linkUrl : null,
+            audioId: typeof args.audioId === 'string' ? args.audioId : null,
+            audioUrl: typeof args.audioUrl === 'string' ? args.audioUrl : null,
+            audioTitle: typeof args.audioTitle === 'string' ? args.audioTitle : null,
+            creativeElements: Array.isArray(args.creativeElements) ? args.creativeElements : [],
+            publishingIdentity: typeof args.publishingIdentity === 'string' ? args.publishingIdentity : 'personal',
+            linkForLinkEnabled: Boolean(args.linkForLinkEnabled),
             backgroundColor: typeof args.backgroundColor === 'string' ? args.backgroundColor : null,
             textColor: typeof args.textColor === 'string' ? args.textColor : null,
-            location: typeof args.location === 'string' ? args.location : null,
-            audience: typeof args.audience === 'string' ? args.audience : 'everyone',
+            location: typeof args.location === 'string' && args.location.trim() ? args.location.trim() : 'Nigeria',
+            audience,
+            allowedUserIds,
+            excludedUserIds,
+            allowComments: args.allowComments !== false,
+            postToProfile: args.postToProfile !== false,
             duration: typeof args.duration === 'number' ? args.duration : 5,
             viewsCount: 0,
             likesCount: 0,
@@ -1820,8 +2286,191 @@ export default {
             expiresAt: now + 24 * 60 * 60 * 1000,
           };
           const { error: sErr } = await admin.from('cycleStories').insert(row);
-          if (sErr) return jsonError('Could not publish cycle story.', 500);
+          if (sErr) {
+            console.error('[createStory] insert error:', sErr);
+            return jsonError(sErr.message || 'Could not publish cycle story.', 500);
+          }
           return Response.json(id);
+        }
+
+        if (operation === 'getCycleSettings') {
+          const [{ data: pref }, { data: cfRows }] = await Promise.all([
+            admin.from('cyclePreferences').select('*').eq('userId', currentUser._id).maybeSingle(),
+            admin.from('closeFriends').select('friendId').eq('userId', currentUser._id),
+          ]);
+          return Response.json({
+            defaultAudience: pref?.defaultAudience || 'everyone',
+            closeFriendIds: (cfRows ?? []).map((r: any) => String(r.friendId)),
+            selectedUserIds: Array.isArray(pref?.selectedUserIds) ? pref.selectedUserIds : [],
+            excludedUserIds: Array.isArray(pref?.excludedUserIds) ? pref.excludedUserIds : [],
+            allowComments: pref?.allowComments !== false,
+            postToProfile: pref?.postToProfile !== false,
+            linkForLinkEnabled: Boolean(pref?.linkForLinkEnabled),
+            publishingIdentity: pref?.publishingIdentity || 'personal',
+          });
+        }
+
+        if (operation === 'updateCycleSettings') {
+          const validAud = new Set(['everyone', 'close_friends', 'my_contacts', 'selected_users']);
+          const defaultAudience = typeof args.defaultAudience === 'string' && validAud.has(args.defaultAudience)
+            ? args.defaultAudience
+            : 'everyone';
+          const selectedUserIds = Array.isArray(args.selectedUserIds)
+            ? [...new Set(args.selectedUserIds.filter((x: any): x is string => typeof x === 'string'))]
+            : [];
+          const excludedUserIds = Array.isArray(args.excludedUserIds)
+            ? [...new Set(args.excludedUserIds.filter((x: any): x is string => typeof x === 'string'))]
+            : [];
+          const closeFriendIds = Array.isArray(args.closeFriendIds)
+            ? [...new Set(args.closeFriendIds.filter((x: any): x is string => typeof x === 'string' && x !== currentUser._id))]
+            : null;
+
+          await admin.from('cyclePreferences').upsert({
+            _id: `cpref_${currentUser._id}`,
+            userId: currentUser._id,
+            defaultAudience,
+            selectedUserIds,
+            excludedUserIds,
+            allowComments: args.allowComments !== false,
+            postToProfile: args.postToProfile !== false,
+            linkForLinkEnabled: Boolean(args.linkForLinkEnabled),
+            publishingIdentity: typeof args.publishingIdentity === 'string' ? args.publishingIdentity : 'personal',
+            updatedAt: now,
+          }, { onConflict: 'userId' });
+
+          if (closeFriendIds !== null) {
+            await admin.from('closeFriends').delete().eq('userId', currentUser._id);
+            if (closeFriendIds.length > 0) {
+              await admin.from('closeFriends').upsert(
+                closeFriendIds.map((fid) => ({
+                  _id: `cf_${currentUser._id}_${fid}`,
+                  userId: currentUser._id,
+                  friendId: fid,
+                  createdAt: now,
+                })),
+                { onConflict: 'userId,friendId' },
+              );
+            }
+          }
+
+          return Response.json({ saved: true });
+        }
+
+        if (operation === 'listCycleAudioLibrary') {
+          const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+          const { data: rows } = await admin
+            .from('cycleAudioLibrary')
+            .select('*')
+            .or(`isPublic.eq.true,creatorId.eq.${currentUser._id}`)
+            .order('createdAt', { ascending: false })
+            .limit(60);
+          const list = (rows ?? []).filter((r: any) =>
+            !q ||
+            String(r.title || '').toLowerCase().includes(q) ||
+            String(r.creatorName || '').toLowerCase().includes(q),
+          );
+          return Response.json(list.map((r: any) => ({
+            id: r._id,
+            title: r.title,
+            creatorId: r.creatorId,
+            creatorName: r.creatorName,
+            audioUrl: r.audioUrl,
+            durationSeconds: r.durationSeconds ?? 0,
+            isPublic: Boolean(r.isPublic),
+            usageCount: r.usageCount ?? 1,
+            createdAt: r.createdAt,
+          })));
+        }
+
+        if (operation === 'uploadCycleAudio') {
+          const title = typeof args.title === 'string' ? args.title.trim() : '';
+          const audioUrl = typeof args.audioUrl === 'string' ? args.audioUrl.trim() : '';
+          if (!title || !audioUrl) return jsonError('Audio title and URL are required.', 400);
+          const id = `audio_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            title: title.slice(0, 80),
+            creatorId: currentUser._id,
+            creatorName: currentUser.name || currentUser.username || 'LaLao Creator',
+            audioUrl,
+            durationSeconds: typeof args.durationSeconds === 'number' ? Math.max(0, Math.round(args.durationSeconds)) : 0,
+            isPublic: args.isPublic !== false,
+            usageCount: 1,
+            createdAt: now,
+          };
+          const { error: aErr } = await admin.from('cycleAudioLibrary').insert(row);
+          if (aErr) return jsonError('Could not save audio to library.', 500);
+          return Response.json({ id, ...row });
+        }
+
+        if (operation === 'listUserStickers') {
+          const { data: rows } = await admin
+            .from('userStickers')
+            .select('*')
+            .eq('userId', currentUser._id)
+            .order('createdAt', { ascending: false })
+            .limit(200);
+          const list = (rows ?? []).map((r: any) => ({
+            id: r._id,
+            collectionName: r.collectionName || 'My Stickers',
+            title: r.title || 'Sticker',
+            imageUrl: r.imageUrl,
+            mimeType: r.mimeType || 'image/png',
+            createdAt: r.createdAt,
+          }));
+          const collections = [...new Set(list.map((s) => s.collectionName))];
+          return Response.json({ stickers: list, collections });
+        }
+
+        if (operation === 'addUserSticker') {
+          const imageUrl = typeof args.imageUrl === 'string' ? args.imageUrl.trim() : '';
+          const mimeType = typeof args.mimeType === 'string' ? args.mimeType.trim().toLowerCase() : 'image/png';
+          const allowedMimes = new Set(['image/png', 'image/webp', 'image/gif']);
+          if (!imageUrl || !allowedMimes.has(mimeType)) {
+            return jsonError('Only PNG, WebP, and GIF sticker images are supported.', 400);
+          }
+          const collectionName = typeof args.collectionName === 'string' && args.collectionName.trim()
+            ? args.collectionName.trim().slice(0, 40)
+            : 'My Stickers';
+          const title = typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim().slice(0, 60)
+            : 'Sticker';
+          const id = `stk_${crypto.randomUUID().replaceAll('-', '')}`;
+          const row = {
+            _id: id,
+            userId: currentUser._id,
+            collectionName,
+            title,
+            imageUrl,
+            mimeType,
+            createdAt: now,
+          };
+          const { error: insErr } = await admin.from('userStickers').insert(row);
+          if (insErr) return jsonError(insErr.message || 'Could not save sticker.', 500);
+          return Response.json({ id, collectionName, title, imageUrl, mimeType, createdAt: now });
+        }
+
+        if (operation === 'renameStickerCollection') {
+          const oldName = typeof args.oldName === 'string' ? args.oldName.trim() : '';
+          const newName = typeof args.newName === 'string' ? args.newName.trim().slice(0, 40) : '';
+          if (!oldName || !newName) return jsonError('Both oldName and newName are required.', 400);
+          await admin
+            .from('userStickers')
+            .update({ collectionName: newName })
+            .eq('userId', currentUser._id)
+            .eq('collectionName', oldName);
+          return Response.json({ renamed: true, oldName, newName });
+        }
+
+        if (operation === 'deleteUserSticker') {
+          const stickerId = typeof args.stickerId === 'string' ? args.stickerId.trim() : '';
+          if (!stickerId) return jsonError('Sticker ID is required.', 400);
+          await admin
+            .from('userStickers')
+            .delete()
+            .eq('_id', stickerId)
+            .eq('userId', currentUser._id);
+          return Response.json({ deleted: true, id: stickerId });
         }
 
         if (operation === 'createGroupCycle') {
@@ -1847,6 +2496,19 @@ export default {
           const storyId = typeof args.storyId === 'string' ? args.storyId : '';
           const type = typeof args.type === 'string' ? args.type : 'view';
           if (!storyId) return jsonError('Story ID is required.', 400);
+
+          // Never mark owner's own Cycle as consumed/viewed
+          if (type === 'view') {
+            const { data: storyRow } = await admin
+              .from('cycleStories')
+              .select('authorId')
+              .eq('_id', storyId)
+              .maybeSingle();
+            if (storyRow && String(storyRow.authorId) === currentUser._id) {
+              return Response.json({ skippedOwnView: true });
+            }
+          }
+
           const { data: existing } = await admin.from('cycleStoryInteractions')
             .select('_id').eq('storyId', storyId).eq('userId', currentUser._id).eq('type', type).maybeSingle();
           if (!existing) {
@@ -2116,7 +2778,13 @@ export default {
           if (uploadErr || !data?.signedUrl) {
             return Response.json({ error: uploadErr?.message || 'Unable to generate upload URL.' }, { status: 500 });
           }
-          return Response.json({ uploadUrl: data.signedUrl, storageId: objectPath, token: data.token });
+          const { data: pub } = admin.storage.from('media').getPublicUrl(objectPath);
+          return Response.json({
+            uploadUrl: data.signedUrl,
+            storageId: objectPath,
+            token: data.token,
+            publicUrl: pub?.publicUrl ?? null,
+          });
         }
 
         if (operation === 'resolveStorageUrl') {
@@ -2296,6 +2964,42 @@ export default {
           if (!groupId) return jsonError('Group ID is required.', 400);
           const { data: group } = await admin.from('groupChats').select('*').eq('_id', groupId).maybeSingle();
           if (!group) return jsonError('Group not found.', 404);
+
+          let { data: existingConv } = await admin
+            .from('conversations')
+            .select('_id')
+            .eq('groupChatId', groupId)
+            .order('_creationTime', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+
+          const { data: existingMembership } = await admin
+            .from('groupMembers')
+            .select('_id')
+            .eq('groupId', groupId)
+            .eq('userId', currentUser._id)
+            .limit(1)
+            .maybeSingle();
+
+          const alreadyMember =
+            Boolean(existingMembership)
+            || (Array.isArray(group.memberIds) && group.memberIds.includes(currentUser._id));
+
+          if (alreadyMember) {
+            if (!existingConv) {
+              const newConvId = `conv_${crypto.randomUUID().replaceAll('-', '')}`;
+              const { error: convErr } = await admin.from('conversations').insert({
+                _id: newConvId,
+                _creationTime: now,
+                userA: group.creatorId || currentUser._id,
+                groupChatId: groupId,
+                updatedAt: now,
+              });
+              if (!convErr) existingConv = { _id: newConvId };
+            }
+            return Response.json({ status: 'joined', conversationId: existingConv?._id ?? null });
+          }
+
           if (group.visibility === 'public' && !group.requiresJoinApproval) {
             const nextMembers = [...new Set([...(group.memberIds || []), currentUser._id])];
             await admin.from('groupChats').update({ memberIds: nextMembers, updatedAt: now }).eq('_id', groupId);
@@ -2303,14 +3007,26 @@ export default {
               _id: `gmem_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
               groupId, userId: currentUser._id, role: 'member', joinedAt: now,
             });
-            return Response.json({ status: 'joined' });
+            if (!existingConv) {
+              const newConvId = `conv_${crypto.randomUUID().replaceAll('-', '')}`;
+              const { error: convErr } = await admin.from('conversations').insert({
+                _id: newConvId,
+                _creationTime: now,
+                userA: group.creatorId || currentUser._id,
+                groupChatId: groupId,
+                updatedAt: now,
+              });
+              if (!convErr) existingConv = { _id: newConvId };
+            }
+            return Response.json({ status: 'joined', conversationId: existingConv?._id ?? null });
           }
+
           await admin.from('groupJoinRequests').insert({
             _id: `greq_${crypto.randomUUID().replaceAll('-', '')}`, _creationTime: now,
             groupId, userId: currentUser._id, status: 'pending',
             message: typeof args.message === 'string' ? args.message : null, createdAt: now,
           });
-          return Response.json({ status: 'pending' });
+          return Response.json({ status: 'pending', conversationId: null });
         }
 
         if (operation === 'leaveGroup') {
@@ -2323,6 +3039,72 @@ export default {
           }
           await admin.from('groupMembers').delete().eq('groupId', groupId).eq('userId', currentUser._id);
           return Response.json({ left: true });
+        }
+
+        if (operation === 'updateRoomMemberRole') {
+          const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+          const targetUserId = typeof args.targetUserId === 'string' ? args.targetUserId.trim() : '';
+          const nextRole = typeof args.role === 'string' ? args.role.trim().toLowerCase() : '';
+          if (!groupId || !targetUserId || !nextRole) {
+            return jsonError('Invalid role update request.', 400);
+          }
+
+          const adminAssignableRoles = new Set(['admin', 'moderator', 'vip', 'member', 'newcomer']);
+          const selfAssignableRoles = new Set([
+            'music_producer', 'afrobeats_fan', 'football_fan', 'gamer', 'artist', 'student', 'entrepreneur',
+          ]);
+
+          if (nextRole === 'owner') {
+            return jsonError('Room ownership cannot be assigned through ordinary role updates.', 403);
+          }
+          if (!adminAssignableRoles.has(nextRole) && !selfAssignableRoles.has(nextRole)) {
+            return jsonError('Unsupported room role.', 400);
+          }
+
+          const { data: group } = await admin.from('groupChats').select('_id,creatorId,memberIds').eq('_id', groupId).maybeSingle();
+          if (!group) return jsonError('Room not found.', 404);
+
+          if (targetUserId === group.creatorId && !selfAssignableRoles.has(nextRole)) {
+            return jsonError('Room owner cannot be demoted through ordinary role changes.', 403);
+          }
+
+          const { data: callerRow } = await admin
+            .from('groupMembers')
+            .select('role')
+            .eq('groupId', groupId)
+            .eq('userId', currentUser._id)
+            .limit(1)
+            .maybeSingle();
+
+          const callerRole = group.creatorId === currentUser._id
+            ? 'owner'
+            : String(callerRow?.role || '').toLowerCase();
+
+          if (selfAssignableRoles.has(nextRole)) {
+            const isMember = Boolean(callerRow) || (Array.isArray(group.memberIds) && group.memberIds.includes(currentUser._id));
+            if (targetUserId !== currentUser._id || !isMember) {
+              return jsonError('You can only claim a self-assignable role for your own membership.', 403);
+            }
+            const { error: updateErr } = await admin
+              .from('groupMembers')
+              .update({ role: nextRole })
+              .eq('groupId', groupId)
+              .eq('userId', currentUser._id);
+            if (updateErr) return jsonError('Could not update your room role.', 500);
+            return Response.json({ updated: true, role: nextRole, isSelfAssignable: true });
+          }
+
+          if (callerRole !== 'owner' && callerRole !== 'admin') {
+            return jsonError('Only room owners and admins can assign administrative roles.', 403);
+          }
+
+          const { error: roleErr } = await admin
+            .from('groupMembers')
+            .update({ role: nextRole })
+            .eq('groupId', groupId)
+            .eq('userId', targetUserId);
+          if (roleErr) return jsonError('Could not update member role.', 500);
+          return Response.json({ updated: true, role: nextRole, targetUserId });
         }
 
         if (operation === 'toggleFollowGroup') {
@@ -2393,7 +3175,7 @@ export default {
           if (!groupId) return jsonError('Room ID is required.', 400);
           const access = await requireRoomAccess(groupId);
           if ('error' in access) return access.error;
-          const { data: conv } = await admin.from('conversations').select('*').eq('groupId', groupId).maybeSingle();
+          const { data: conv } = await admin.from('conversations').select('*').eq('groupChatId', groupId).order('_creationTime', { ascending: true }).limit(1).maybeSingle();
           if (!conv) return Response.json(null);
           const [msgsRes, topicsRes] = await Promise.all([
             admin.from('messages').select('*').eq('conversationId', conv._id).order('createdAt', { ascending: true }).limit(150),

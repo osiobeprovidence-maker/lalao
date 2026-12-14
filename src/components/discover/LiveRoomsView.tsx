@@ -30,6 +30,14 @@ import { Avatar } from '../common/Avatar';
 import { UserIdentity } from '../common/UserIdentity';
 import { SponsoredPostCard } from '../feed/SponsoredPostCard';
 import { RoomAdPurchaseModal } from '../ads/RoomAdPurchaseModal';
+import {
+  ROOMS_2_CATEGORIES,
+  filterActiveNowRooms,
+  filterDiscoverRooms,
+  filterMyRooms,
+  type RoomsDiscoveryTab,
+} from '../../utils/roomsDiscovery';
+import { filterActiveRoomStatuses } from '../../utils/roomRolesAndStatuses';
 import type { User } from '../../types';
 
 type Room = {
@@ -78,8 +86,30 @@ export const LiveRoomsView: React.FC = () => {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [discoveryTab, setDiscoveryTab] = useState<RoomsDiscoveryTab>('discover');
   const [category, setCategory] = useState('All');
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [recentRoomIds, setRecentRoomIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('lalao_recent_rooms');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!selectedRoomId) return;
+    setRecentRoomIds((prev) => {
+      const next = [selectedRoomId, ...prev.filter((id) => id !== selectedRoomId)].slice(0, 12);
+      try {
+        localStorage.setItem('lalao_recent_rooms', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, [selectedRoomId]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +127,7 @@ export const LiveRoomsView: React.FC = () => {
   const audioChunksRef = useRef<BlobPart[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const composerRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const statusFileRef = useRef<HTMLInputElement | null>(null);
   const chatFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -373,11 +403,17 @@ export const LiveRoomsView: React.FC = () => {
     const adPlacement = roomAdPlacement?.placement;
     return (
       <section className="overflow-hidden rounded-2xl border border-theme-divider bg-theme-surface">
-        {/* ─── Header ─── */}
-        <header className="flex items-center gap-3 border-b border-theme-divider p-4">
+        {/* ─── Sticky Mobile-First Room Header ─── */}
+        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-theme-divider bg-theme-surface p-4 pt-[max(1rem,env(safe-area-inset-top))]">
           <button type="button" onClick={() => { setSelectedRoomId(null); setShowPinned(false); }} aria-label="Back to rooms" className="rounded-lg p-2 hover:bg-theme-surface-hover">
             <ArrowLeft size={18} />
           </button>
+          <Avatar
+            src={(selectedRoom as any)?.avatarUrl || selectedRoom?.host?.avatar}
+            alt={selectedRoom?.name ?? 'Live Room'}
+            size="sm"
+            className="shrink-0"
+          />
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-bold text-theme-primary">{selectedRoom?.name ?? 'Live Room'}</h2>
             <div className="flex flex-wrap items-center gap-x-1 text-xs text-theme-tertiary">
@@ -499,33 +535,38 @@ export const LiveRoomsView: React.FC = () => {
           </div>
         )}
 
-        {/* ─── Member status strip ─── */}
-        <div className="flex items-center gap-3 overflow-x-auto border-b border-theme-divider p-3">
-          <button type="button" onClick={() => statusFileRef.current?.click()} aria-label="Add a status" className="group flex shrink-0 flex-col items-center gap-1">
-            <span className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-[#5E43F3]/50 bg-[#5E43F3]/10 text-[#5E43F3] transition-colors group-hover:bg-[#5E43F3] group-hover:text-white">
-              <Plus size={22} />
-            </span>
-            <span className="text-[10px] font-medium text-theme-tertiary">Status</span>
-          </button>
-          <input ref={statusFileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void submitStatus(file); event.target.value = ''; }} />
-          {(roomStatuses?.members ?? []).length === 0 && (
-            <p className="text-[11px] text-theme-tertiary">No statuses yet. Tap + to post the first one.</p>
-          )}
-          {(roomStatuses?.members ?? []).map((member: any) => (
-            <button key={member.id} type="button" onClick={() => setViewingStatus({ memberIdx: 0, storyIdx: flatStories.findIndex((entry) => entry.story._id === member.stories[0]._id) })} className="flex shrink-0 flex-col items-center gap-1">
-              <span className="rounded-full bg-gradient-to-tr from-[#818CF8] via-[#5E43F3] to-[#06B6D4] p-[2px]">
-                <Avatar src={member.avatarUrl} alt={member.name} size="md" className="border-2 border-theme-surface" />
-              </span>
-              {member.isOwn ?? false
-                ? <span className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary">You</span>
-                : <UserIdentity
-                    user={{ ...member, name: member.name.split(' ')[0] }}
-                    className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary"
-                    badgeSize="xs"
-                  />}
-            </button>
-          ))}
-        </div>
+        {/* ─── Conditional member status strip (hidden when 0 active statuses exist) ─── */}
+        <input ref={statusFileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void submitStatus(file); event.target.value = ''; }} />
+        {(() => {
+          const activeMembers = (roomStatuses?.members ?? []).filter(
+            (m: any) => filterActiveRoomStatuses(m?.stories ?? []).length > 0,
+          );
+          if (activeMembers.length === 0) return null;
+          return (
+            <div className="flex items-center gap-3 overflow-x-auto border-b border-theme-divider p-3">
+              <button type="button" onClick={() => statusFileRef.current?.click()} aria-label="Add a status" className="group flex shrink-0 flex-col items-center gap-1">
+                <span className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-[#5E43F3]/50 bg-[#5E43F3]/10 text-[#5E43F3] transition-colors group-hover:bg-[#5E43F3] group-hover:text-white">
+                  <Plus size={22} />
+                </span>
+                <span className="text-[10px] font-medium text-theme-tertiary">Add Status</span>
+              </button>
+              {activeMembers.map((member: any) => (
+                <button key={member.id} type="button" onClick={() => setViewingStatus({ memberIdx: 0, storyIdx: flatStories.findIndex((entry) => entry.story._id === member.stories[0]._id) })} className="flex shrink-0 flex-col items-center gap-1">
+                  <span className="rounded-full bg-gradient-to-tr from-[#818CF8] via-[#5E43F3] to-[#06B6D4] p-[2px]">
+                    <Avatar src={member.avatarUrl} alt={member.name} size="md" className="border-2 border-theme-surface" />
+                  </span>
+                  {member.isOwn ?? false
+                    ? <span className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary">You</span>
+                    : <UserIdentity
+                        user={{ ...member, name: member.name.split(' ')[0] }}
+                        className="max-w-[3.5rem] truncate text-[10px] font-medium text-theme-secondary"
+                        badgeSize="xs"
+                      />}
+                </button>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* ─── Chat ─── */}
         {error && <p role="alert" className="m-3 rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
@@ -645,8 +686,8 @@ export const LiveRoomsView: React.FC = () => {
               </div>
             )}
 
-            {/* Composer */}
-            <form onSubmit={submitMessage} className="flex items-center gap-2 border-t border-theme-divider p-3">
+            {/* Expanding Multiline Mobile-First Composer */}
+            <form onSubmit={submitMessage} className="sticky bottom-0 z-10 flex items-end gap-2 border-t border-theme-divider bg-theme-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <input ref={chatFileRef} type="file" accept="image/*,video/*" capture="environment" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadAndSend(file); event.target.value = ''; }} />
               <button type="button" onClick={() => chatFileRef.current?.click()} aria-label="Attach photo or video" className="rounded-lg p-2 text-theme-tertiary hover:bg-theme-surface-hover hover:text-theme-primary">
                 <ImageIcon size={18} />
@@ -664,9 +705,42 @@ export const LiveRoomsView: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <input ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message" maxLength={4000} placeholder="Message · @mention members · #topic" className="min-w-0 flex-1 rounded-xl border border-theme-divider bg-theme-base px-4 py-2.5 text-sm text-theme-primary outline-none focus:border-[#5E43F3]" />
+                  <textarea
+                    ref={composerRef}
+                    rows={1}
+                    value={draft}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      const el = event.target;
+                      el.style.height = 'auto';
+                      el.style.height = `${Math.min(120, el.scrollHeight)}px`;
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        if (draft.trim() && !busy) {
+                          void submitMessage(event as unknown as React.FormEvent);
+                          if (composerRef.current) composerRef.current.style.height = 'auto';
+                        }
+                      }
+                    }}
+                    aria-label="Message"
+                    maxLength={4000}
+                    placeholder="Message · @mention members · #topic"
+                    className="min-w-0 flex-1 resize-none rounded-xl border border-theme-divider bg-theme-base px-4 py-2.5 text-sm text-theme-primary outline-none focus:border-[#5E43F3] max-h-[120px] leading-snug"
+                  />
                   <button type="button" onClick={() => void startRecording()} aria-label="Record voice note" className="rounded-lg p-2 text-theme-tertiary hover:bg-theme-surface-hover hover:text-theme-primary"><Mic size={18} /></button>
-                  <button type="submit" disabled={busy || !draft.trim()} aria-label="Send message" className="rounded-lg bg-[#5E43F3] p-2 text-white disabled:opacity-50"><Send size={18} /></button>
+                  <button
+                    type="submit"
+                    disabled={busy || !draft.trim()}
+                    onClick={() => {
+                      if (composerRef.current) composerRef.current.style.height = 'auto';
+                    }}
+                    aria-label="Send message"
+                    className="rounded-lg bg-[#5E43F3] p-2 text-white disabled:opacity-50"
+                  >
+                    <Send size={18} />
+                  </button>
                 </>
               )}
             </form>
@@ -719,20 +793,116 @@ export const LiveRoomsView: React.FC = () => {
     );
   }
 
+  const allRoomsList = rooms ?? [];
+  const activeNowRooms = useMemo(() => filterActiveNowRooms(allRoomsList), [allRoomsList]);
+  const myRoomsList = useMemo(
+    () => filterMyRooms(allRoomsList, undefined, recentRoomIds),
+    [allRoomsList, recentRoomIds],
+  );
+  const discoverRoomsList = useMemo(
+    () => filterDiscoverRooms(allRoomsList, { category, search: debouncedSearch }),
+    [allRoomsList, category, debouncedSearch],
+  );
+  const displayedRooms =
+    discoveryTab === 'active_now'
+      ? activeNowRooms
+      : discoveryTab === 'my_rooms'
+        ? myRoomsList
+        : discoverRoomsList;
+
   return (
     <section className="space-y-4">
-      <div><h2 className="text-xl font-bold text-theme-primary">Live Rooms</h2><p className="mt-1 text-sm text-theme-tertiary">Find and join community conversations.</p></div>
+      <div className="flex flex-col gap-1">
+        <h2 className="text-xl font-bold text-theme-primary">Live Rooms</h2>
+        <p className="text-sm text-theme-tertiary">Discover live conversations, meet people, and join communities.</p>
+      </div>
+
+      {/* Rooms 2.0 Primary Discovery Tabs: Discover | Active Now | My Rooms */}
+      <div className="flex items-center gap-1 border-b border-theme-divider">
+        {(
+          [
+            { id: 'discover', label: 'Discover' },
+            { id: 'active_now', label: 'Active Now', count: activeNowRooms.length },
+            { id: 'my_rooms', label: 'My Rooms', count: myRoomsList.length },
+          ] as Array<{ id: RoomsDiscoveryTab; label: string; count?: number }>
+        ).map((tab) => {
+          const isActive = discoveryTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              id={`tab-rooms-${tab.id}`}
+              onClick={() => setDiscoveryTab(tab.id)}
+              className={`relative flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-bold transition-colors cursor-pointer ${
+                isActive ? 'text-theme-primary' : 'text-theme-tertiary hover:text-theme-secondary'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {typeof tab.count === 'number' && tab.count > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    tab.id === 'active_now'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-theme-surface-hover text-theme-secondary'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+              {isActive && (
+                <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#5E43F3]" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {!isAuthenticated && <p className="rounded-xl border border-theme-divider bg-theme-surface p-3 text-sm text-theme-secondary">You can browse public rooms. Sign in to join and chat.</p>}
       {error && <p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <input aria-label="Search rooms" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search rooms" className="min-w-0 flex-1 rounded-xl border border-theme-divider bg-theme-surface px-4 py-2 text-sm text-theme-primary" />
-        <select aria-label="Room category" value={category} onChange={(event) => setCategory(event.target.value)} className="rounded-xl border border-theme-divider bg-theme-surface px-3 py-2 text-sm text-theme-primary">
-          {['All', 'General', 'Social', 'Entertainment', 'Discussion', 'Nigeria', 'Education', 'Technology', 'Other'].map((item) => <option key={item}>{item}</option>)}
-        </select>
-      </div>
-      {rooms === undefined ? <p className="py-8 text-center text-sm text-theme-tertiary" role="status">Loading rooms…</p>
-        : rooms.length === 0 ? <p className="rounded-2xl border border-theme-divider p-8 text-center text-sm text-theme-tertiary">No active rooms found.</p>
-        : <div className="grid gap-3 sm:grid-cols-2">{rooms.map((room) => {
+
+      {discoveryTab === 'discover' && (
+        <div className="space-y-2.5">
+          <input
+            aria-label="Search rooms"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search rooms by name, topic, or interest"
+            className="w-full rounded-xl border border-theme-divider bg-theme-surface px-4 py-2 text-sm text-theme-primary outline-none focus:border-[#5E43F3]"
+          />
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {ROOMS_2_CATEGORIES.map((item) => {
+              const isSelected = category === item;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setCategory(item)}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#5E43F3] text-white'
+                      : 'bg-theme-surface-hover text-theme-secondary hover:text-theme-primary'
+                  }`}
+                >
+                  {item}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {rooms === undefined ? (
+        <p className="py-8 text-center text-sm text-theme-tertiary" role="status">Loading rooms…</p>
+      ) : displayedRooms.length === 0 ? (
+        <p className="rounded-2xl border border-theme-divider p-8 text-center text-sm text-theme-tertiary">
+          {discoveryTab === 'active_now'
+            ? 'No rooms have active participants right now. Explore Discover to start a live conversation.'
+            : discoveryTab === 'my_rooms'
+              ? "You haven't joined or visited any rooms yet. Browse Discover to find communities."
+              : 'No matching public rooms found.'}
+        </p>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">{displayedRooms.map((room) => {
           const status = joinStates[room.id];
           const isMember = room.isMember || status === 'joined';
           return (
@@ -771,7 +941,8 @@ export const LiveRoomsView: React.FC = () => {
               </div>
             </article>
           );
-        })}</div>}
+        })}</div>
+      )}
     </section>
   );
 };

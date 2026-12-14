@@ -240,14 +240,14 @@ interface LalaoContextType {
     audioStorageId?: string, 
     audioDuration?: number,
     options?: {
-      type?: 'text' | 'image' | 'video';
+      type?: 'text' | 'image' | 'video' | 'audio' | 'voice' | 'sticker' | 'gif' | 'file';
       mediaStorageId?: string;
       mimeType?: string;
       fileName?: string;
       fileSize?: number;
       viewOnce?: boolean;
     }
-  ) => void;
+  ) => Promise<void>;
   editMessage: (messageId: string, newText: string) => void;
   deleteMessage: (messageId: string) => void;
   markConversationRead: (conversationId: string) => void;
@@ -914,10 +914,26 @@ const toggleLikePostMutation = useSocialBackendMutation(
   const [cycles, setCycles] = useState<Cycle[]>(EMPTY_CYCLES);
 
   useEffect(() => {
-    if (activeCyclesQuery) {
-      setCycles(activeCyclesQuery as Cycle[]);
+    if (Array.isArray(activeCyclesQuery)) {
+      const normalized = activeCyclesQuery.map((c: any) => {
+        const items = Array.isArray(c.items)
+          ? c.items
+          : Array.isArray(c.stories)
+            ? c.stories
+            : [];
+        const isOwn = Boolean(c.isOwnCycle || c.authorId === currentUser.id || c.user?.id === currentUser.id);
+        return {
+          ...c,
+          isOwnCycle: isOwn,
+          name: c.name || c.user?.name || 'User',
+          avatar: c.avatar || c.user?.avatar || '',
+          items,
+          hasUnseen: isOwn ? false : Boolean(c.hasUnseen ?? c.hasUnviewed),
+        };
+      });
+      setCycles(normalized as Cycle[]);
     }
-  }, [activeCyclesQuery]);
+  }, [activeCyclesQuery, currentUser.id]);
 
   const backendConversations = useSocialBackendQuery<any[]>(
     api.social.listConversations,
@@ -2764,6 +2780,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
     audience,
     location: storyLoc,
     duration,
+    ...extraFields
   }: {
     mediaType: 'image' | 'video' | 'audio' | 'text';
     mediaUrl?: string;
@@ -2771,9 +2788,10 @@ const toggleLikePostMutation = useSocialBackendMutation(
     text?: string;
     backgroundColor?: string;
     caption?: string;
-    audience?: 'community' | 'nearby' | 'friends';
+    audience?: 'community' | 'nearby' | 'friends' | 'everyone' | 'close_friends' | 'my_contacts' | 'selected_users';
     location?: string;
     duration?: number;
+    [key: string]: any;
   }) => {
     const newItem: CycleStoryItem = {
       id: `si_${Date.now()}`,
@@ -2826,7 +2844,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
     try {
       await postCycleStoryMutation({
         mediaType,
-        mediaUrl: mediaStorageId ? undefined : mediaUrl,
+        mediaUrl: mediaUrl || undefined,
         mediaStorageId: mediaStorageId as any,
         text,
         backgroundColor,
@@ -2836,9 +2854,10 @@ const toggleLikePostMutation = useSocialBackendMutation(
         latitude: location.latitude,
         longitude: location.longitude,
         duration,
+        ...(extraFields as any),
       });
     } catch (err) {
-      console.error('Failed to persist cycle story to Convex:', err);
+      console.error('Failed to persist cycle story to backend:', err);
     }
   };
 
@@ -2946,7 +2965,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
     }
   };
 
-  const sendDirectMessage = (
+  const sendDirectMessage = async (
     conversationId: string, 
     text: string, 
     stickerId?: string, 
@@ -2954,14 +2973,14 @@ const toggleLikePostMutation = useSocialBackendMutation(
     audioStorageId?: string, 
     audioDuration?: number,
     options?: {
-      type?: 'text' | 'image' | 'video';
+      type?: 'text' | 'image' | 'video' | 'audio' | 'voice' | 'sticker' | 'gif' | 'file';
       mediaStorageId?: string;
       mimeType?: string;
       fileName?: string;
       fileSize?: number;
       viewOnce?: boolean;
     }
-  ) => {
+  ): Promise<void> => {
     if (!text.trim() && !stickerId && !audioStorageId && !options?.mediaStorageId) return;
     
     let msgText = text.trim();
@@ -2970,23 +2989,29 @@ const toggleLikePostMutation = useSocialBackendMutation(
     else if (options?.type === 'video') msgText = text.trim() || '🎥 Video';
     else if (stickerId) msgText = text.trim() || 'Sent a sticker';
 
-    // Always send through the backend — the reactive useQuery(listConversations)
-    // will automatically deliver the message to both sender and recipient.
+    // Always send through the backend — await confirmation so callers can handle errors & rollback.
     if (!conversationId.startsWith('mock_')) {
-      sendMessageMutation({
-        conversationId: conversationId as any,
-        text: msgText,
-        pageSenderId: undefined,
-        replyToMessageId: replyToMessageId as any,
-        audioStorageId: audioStorageId as any,
-        audioDuration,
-        type: options?.type,
-        mediaStorageId: options?.mediaStorageId as any,
-        mimeType: options?.mimeType,
-        fileName: options?.fileName,
-        fileSize: options?.fileSize,
-        viewOnce: options?.viewOnce,
-      }).catch(console.error);
+      try {
+        await sendMessageMutation({
+          conversationId: conversationId as any,
+          text: msgText,
+          pageSenderId: undefined,
+          replyToMessageId: replyToMessageId as any,
+          audioStorageId: audioStorageId as any,
+          audioDuration,
+          type: options?.type,
+          mediaStorageId: options?.mediaStorageId as any,
+          mimeType: options?.mimeType,
+          fileName: options?.fileName,
+          fileSize: options?.fileSize,
+          viewOnce: options?.viewOnce,
+        });
+        backendConversations?.refetch?.();
+      } catch (err: any) {
+        console.error('[sendDirectMessage] Failed to send message:', err);
+        triggerShareToast(err?.message || 'Could not send message. Please try again.');
+        throw err;
+      }
     }
   };
 

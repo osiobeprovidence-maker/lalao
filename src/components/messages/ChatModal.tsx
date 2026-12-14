@@ -463,7 +463,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [isViewOnce, setIsViewOnce] = useState(false);
-  const [activeViewOnceMedia, setActiveViewOnceMedia] = useState<{ id: string, url: string, type: 'image' | 'video' | 'voice', duration?: number } | null>(null);
+  const [locallyConsumedIds, setLocallyConsumedIds] = useState<Set<string>>(() => new Set());
+  const [activeViewOnceMedia, setActiveViewOnceMedia] = useState<{
+    id: string;
+    url?: string;
+    text?: string;
+    fileName?: string;
+    type: 'image' | 'video' | 'voice' | 'audio' | 'text' | 'sticker' | 'gif' | 'file';
+    duration?: number;
+  } | null>(null);
   const generateUploadUrl = useBackendMutation(null, 'app-social', 'generateUploadUrl');
   const markViewOnceOpenedMutation = useBackendMutation(null, 'app-social', 'markViewOnceOpened');
   const setChatroomPresence = useBackendMutation(null, 'app-social', 'setChatroomPresence');
@@ -504,15 +512,36 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const roomId = roomChat?.isChatroom ? String(roomChat._id ?? roomChat.id ?? (conv as any)?.groupChatId ?? '') : '';
   const isBackendConversation = Boolean(activeChatId && !activeChatId.startsWith('conv_') && !activeChatId.startsWith('mock_'));
   const [messageLimit, setMessageLimit] = useState(50);
+  const [realtimeTick, setRealtimeTick] = useState(0);
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [optimisticMessages, setOptimisticMessages] = useState<DirectMessage[]>([]);
+
   useEffect(() => {
     setMessageLimit(50);
+    setOptimisticMessages([]);
+    setSendError(null);
   }, [activeChatId]);
+
+  // Active-chat 3s visibility-aware sync (works cleanly under strict service_role RLS without creating extra clients)
+  useEffect(() => {
+    if (!isBackendConversation || !activeChatId) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setRealtimeTick((t) => t + 1);
+      }
+    }, 3000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [isBackendConversation, activeChatId]);
+
   const messagesResponse = useBackendQuery<any>(
     null,
     'app-social',
     'getConversationMessages',
     isBackendConversation && activeChatId
-      ? { conversationId: activeChatId, limit: messageLimit }
+      ? { conversationId: activeChatId, limit: messageLimit, _rt: realtimeTick }
       : 'skip',
   );
   const paginatedMessages = useMemo(() => {
@@ -541,9 +570,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
       const source = paginatedMessages.results.length
         ? paginatedMessages.results as DirectMessage[]
         : conv?.messages ?? [];
-      return [...source].sort((a, b) => a.createdAt - b.createdAt);
+      const merged = [...source];
+      for (const opt of optimisticMessages) {
+        if (!merged.some((m) => m.id === opt.id || (m.isMine && m.text === opt.text && Math.abs((m.createdAt || 0) - (opt.createdAt || 0)) < 15000))) {
+          merged.push(opt);
+        }
+      }
+      return merged.sort((a, b) => a.createdAt - b.createdAt);
     },
-    [conv?.messages, paginatedMessages.results],
+    [conv?.messages, paginatedMessages.results, optimisticMessages],
   );
   const [expiryTick, setExpiryTick] = useState(0);
   const visibleMessages = useMemo(
@@ -953,14 +988,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     setVoiceState('sending');
 
     try {
-      const uploadUrl = await generateUploadUrl();
-      const result = await fetch(uploadUrl, {
-        method: 'POST',
+      const uploadMeta: any = await generateUploadUrl();
+      const signedUrl = typeof uploadMeta === 'string' ? uploadMeta : uploadMeta?.uploadUrl;
+      if (!signedUrl) throw new Error('Unable to generate upload URL');
+      const result = await fetch(signedUrl, {
+        method: typeof uploadMeta === 'string' ? 'POST' : 'PUT',
         headers: { 'Content-Type': previewBlob.type || 'audio/webm' },
         body: previewBlob,
       });
       if (!result.ok) throw new Error(`Upload failed: ${result.status}`);
-      const { storageId } = await result.json();
+      let storageId: string | undefined = typeof uploadMeta === 'object' ? (uploadMeta?.publicUrl || uploadMeta?.storageId) : undefined;
+      if (!storageId) {
+        try {
+          const body = await result.json();
+          storageId = body?.storageId;
+        } catch {}
+      }
 
       sendDirectMessage(
         conv.id,
@@ -969,7 +1012,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
         replyingTo?.id,
         storageId,
         previewDuration || 1,
-        { viewOnce: isViewOnce }
+        { type: 'voice', viewOnce: isViewOnce }
       );
 
       // Clean up
@@ -1007,21 +1050,60 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
 
   // ── Text send ────────────────────────────────────────────────────────────
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputMessage.trim()) return;
+    const trimmed = inputMessage.trim();
+    if (!trimmed || isSending) return;
+    setSendError(null);
     if (editingMsg) {
-      editMessage(editingMsg.id, inputMessage.trim());
+      editMessage(editingMsg.id, trimmed);
       setEditingMsg(null);
-    } else {
-      sendDirectMessage(conv.id, inputMessage.trim(), undefined, replyingTo?.id);
-      setReplyingTo(null);
+      setInputMessage('');
+      return;
     }
-    setInputMessage('');
+    const tempId = `opt_${Date.now()}`;
+    const optimistic: DirectMessage = {
+      id: tempId,
+      senderId: currentUser?.id || '',
+      senderName: currentUser?.name || 'You',
+      text: trimmed,
+      timestamp: 'Just now',
+      createdAt: Date.now(),
+      isMine: true,
+      isRead: false,
+      status: 'sending' as any,
+      type: 'text',
+      viewOnce: isViewOnce,
+    };
+    setIsSending(true);
+    setOptimisticMessages((prev) => [...prev, optimistic]);
+    try {
+      await sendDirectMessage(conv.id, trimmed, undefined, replyingTo?.id, undefined, undefined, {
+        type: 'text',
+        viewOnce: isViewOnce,
+      });
+      setInputMessage('');
+      setReplyingTo(null);
+      setIsViewOnce(false);
+      setRealtimeTick((t) => t + 1);
+      window.setTimeout(() => {
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== tempId));
+      }, 4000);
+    } catch (err: any) {
+      // Roll back optimistic message and preserve user's input text so nothing is silently lost
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setSendError(err?.message || 'Message failed to send. Tap Send to retry.');
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleSendSticker = (sticker: StickerItem) => {
-    sendDirectMessage(conv.id, `Sent ${sticker.name}`, sticker.id);
+    sendDirectMessage(conv.id, `Sent ${sticker.name}`, sticker.id, undefined, undefined, undefined, {
+      type: 'sticker',
+      viewOnce: isViewOnce,
+    });
+    setIsViewOnce(false);
     triggerShareToast(`Sent sticker to ${conv.participant.name}`);
   };
 
@@ -1071,15 +1153,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
 
   // ── Media handling ───────────────────────────────────────────────────────
 
-  const handleOpenViewOnce = (msg: DirectMessage) => {
-    if (msg.isMine || msg.viewOnceOpened) return;
-    
-    markViewOnceOpenedMutation({ messageId: msg.id as any }).catch(console.error);
-    
-    if (msg.audioUrl) {
-      setActiveViewOnceMedia({ id: msg.id, url: msg.audioUrl, type: 'voice', duration: msg.audioDuration });
-    } else if (msg.mediaUrl) {
-      setActiveViewOnceMedia({ id: msg.id, url: msg.mediaUrl, type: (msg.type as 'image'|'video') || 'image' });
+  const handleOpenViewOnce = async (msg: DirectMessage) => {
+    if (msg.isMine || msg.viewOnceOpened || locallyConsumedIds.has(msg.id)) return;
+    setLocallyConsumedIds((prev) => new Set(prev).add(msg.id));
+    try {
+      const res: any = await markViewOnceOpenedMutation({ messageId: msg.id as any });
+      const resolvedType = (res?.type || msg.type || (res?.audioUrl || msg.audioUrl ? 'voice' : res?.mediaUrl || msg.mediaUrl ? 'image' : 'text')) as any;
+      setActiveViewOnceMedia({
+        id: msg.id,
+        url: res?.audioUrl || res?.mediaUrl || msg.audioUrl || msg.mediaUrl,
+        text: res?.text ?? msg.text,
+        fileName: res?.fileName,
+        type: resolvedType,
+        duration: res?.audioDuration ?? msg.audioDuration,
+      });
+    } catch (err: any) {
+      triggerShareToast(err?.message || 'This View Once message is no longer available.');
     }
   };
 
@@ -1118,15 +1207,23 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
         ? await compressImage(mediaFile, { maxWidth: 1400, quality: 0.82 })
         : mediaFile;
 
-      const uploadUrl = await generateUploadUrl();
-      const result = await fetch(uploadUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': fileToUpload.type },
+      const uploadMeta: any = await generateUploadUrl();
+      const signedUrl = typeof uploadMeta === 'string' ? uploadMeta : uploadMeta?.uploadUrl;
+      if (!signedUrl) throw new Error('Unable to generate upload URL');
+      const result = await fetch(signedUrl, {
+        method: typeof uploadMeta === 'string' ? 'POST' : 'PUT',
+        headers: { 'Content-Type': fileToUpload.type || 'application/octet-stream' },
         body: fileToUpload,
       });
       
       if (!result.ok) throw new Error('Failed to upload media');
-      const { storageId } = await result.json();
+      let storageId: string | undefined = typeof uploadMeta === 'object' ? (uploadMeta?.publicUrl || uploadMeta?.storageId) : undefined;
+      if (!storageId) {
+        try {
+          const body = await result.json();
+          storageId = body?.storageId;
+        } catch {}
+      }
       
       sendDirectMessage(activeChatId, inputMessage.trim(), undefined, replyingTo?.id, undefined, undefined, {
         type: mediaType as 'image' | 'video',
@@ -1152,7 +1249,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const isVoiceActive = voiceState !== 'idle';
 
   return (
-    <div id="chat-screen" className="w-full h-full min-h-0 flex-1 bg-theme-base flex justify-center overflow-hidden animate-in fade-in duration-200">
+    <div
+      id="chat-screen"
+      className={`w-full h-full min-h-0 flex-1 flex justify-center overflow-hidden animate-in fade-in duration-200 ${
+        isRoomChat ? 'dark bg-[#0B0C10] text-white' : 'bg-theme-base'
+      }`}
+    >
       
       {/* ── VIEW ONCE PLAYER ─────────────────────────────────────────────────── */}
       {activeViewOnceMedia && (
@@ -1163,33 +1265,71 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
             </button>
           </div>
           <div className="flex-1 flex items-center justify-center p-4">
-            {activeViewOnceMedia.type === 'image' && (
+            {(activeViewOnceMedia.type === 'image' || activeViewOnceMedia.type === 'gif') && activeViewOnceMedia.url && (
               <img src={activeViewOnceMedia.url} alt="View Once" className="max-w-full max-h-full object-contain" />
             )}
-            {activeViewOnceMedia.type === 'video' && (
-              <video src={activeViewOnceMedia.url} autoPlay controls className="max-w-full max-h-full object-contain" />
+            {activeViewOnceMedia.type === 'video' && activeViewOnceMedia.url && (
+              <video
+                src={activeViewOnceMedia.url}
+                autoPlay
+                playsInline
+                onEnded={() => setActiveViewOnceMedia(null)}
+                className="max-w-full max-h-full object-contain"
+              />
             )}
-            {activeViewOnceMedia.type === 'voice' && (
+            {(activeViewOnceMedia.type === 'voice' || activeViewOnceMedia.type === 'audio') && activeViewOnceMedia.url && (
               <div className="w-full max-w-md bg-[#1a1a1a] rounded-2xl p-6 border border-white/10">
                 <div className="flex flex-col items-center gap-4">
-                  <div className="w-16 h-16 rounded-full bg-[#5E43F3]/20 flex items-center justify-center text-[#5E43F3]">
+                  <div className="w-16 h-16 rounded-full bg-[#2563EB]/20 flex items-center justify-center text-[#3B82F6]">
                     <Mic className="w-8 h-8" />
                   </div>
-                  <span className="text-white font-medium">Voice message</span>
+                  <span className="text-white font-medium">View Once Audio</span>
                   <div className="w-full">
                     <CustomAudioPlayer url={activeViewOnceMedia.url} duration={activeViewOnceMedia.duration} isMine={false} />
                   </div>
                 </div>
               </div>
             )}
+            {(activeViewOnceMedia.type === 'text' || activeViewOnceMedia.type === 'sticker' || activeViewOnceMedia.type === 'file') && (
+              <div className="w-full max-w-md bg-[#1a1a1a] rounded-2xl p-6 border border-white/10 text-center space-y-3">
+                <span className="inline-block rounded-full bg-[#2563EB]/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#60A5FA]">
+                  View Once {activeViewOnceMedia.type}
+                </span>
+                <p className="text-base font-medium text-white whitespace-pre-wrap break-words">
+                  {activeViewOnceMedia.text || activeViewOnceMedia.fileName || 'View Once content'}
+                </p>
+                {activeViewOnceMedia.url && (
+                  <a
+                    href={activeViewOnceMedia.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Open Attachment Once
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      <div className="w-full h-full bg-theme-base flex flex-col border-x border-black/[0.04] dark:border-white/[0.06] min-h-0 overflow-hidden">
+      <div
+        className={`w-full h-full flex flex-col border-x min-h-0 overflow-hidden ${
+          isRoomChat
+            ? 'bg-[#0B0C10] text-white border-white/10'
+            : 'bg-theme-base border-black/[0.04] dark:border-white/[0.06]'
+        }`}
+      >
 
         {/* Header */}
-        <header className="sticky top-0 z-20 shrink-0 border-b border-theme-divider/70 bg-theme-base/95 shadow-2xs backdrop-blur-md px-3 sm:px-4 py-2.5">
+        <header
+          className={`sticky top-0 z-20 shrink-0 border-b shadow-2xs backdrop-blur-md px-3 sm:px-4 py-2.5 ${
+            isRoomChat
+              ? 'border-white/10 bg-[#111218]/95 text-white'
+              : 'border-theme-divider/70 bg-theme-base/95'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
@@ -1683,6 +1823,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                 />
 
                 <div className="absolute bottom-1.5 right-2 flex items-center gap-0.5 text-theme-tertiary">
+                  <button
+                    type="button"
+                    onClick={() => setIsViewOnce((v) => !v)}
+                    className={`flex h-6 w-6 items-center justify-center rounded-full border text-[10px] font-bold transition-colors cursor-pointer ${
+                      isViewOnce
+                        ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                        : 'border-theme-divider-strong text-theme-tertiary hover:bg-theme-surface-hover'
+                    }`}
+                    title={isViewOnce ? 'View Once enabled (click to cancel)' : 'Send as View Once'}
+                    aria-pressed={isViewOnce}
+                  >
+                    1
+                  </button>
                   <label className="cursor-pointer rounded-full p-1.5 text-theme-tertiary transition-colors hover:bg-theme-surface-hover hover:text-theme-secondary" title="Attach photo or video">
                     <ImageIcon className="h-4 w-4" />
                     <input type="file" accept="image/*,video/*" className="hidden" onChange={handleMediaSelect} />
@@ -1700,9 +1853,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
               <button
                 id="btn-send-message"
                 type="submit"
-                disabled={!inputMessage.trim()}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all ${inputMessage.trim() ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/20 hover:bg-[#4E34E0] active:scale-95 cursor-pointer' : 'bg-theme-surface-active text-theme-tertiary'}`}
-                title="Send message"
+                disabled={!inputMessage.trim() || isSending}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all ${inputMessage.trim() && !isSending ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/20 hover:bg-[#4E34E0] active:scale-95 cursor-pointer' : 'bg-theme-surface-active text-theme-tertiary'}`}
+                title={isSending ? 'Sending...' : 'Send message'}
               >
                 <Send className="h-4 w-4" />
               </button>
