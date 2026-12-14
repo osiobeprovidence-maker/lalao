@@ -42,7 +42,17 @@ import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
 import { CycleCreativeToolsPanel, type CycleAudioSelection } from './CycleCreativeToolsPanel';
 import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
-import { clampVisualizerScale, resolveVideoAudioPriority, createFreshCycleDraftSession } from '../../utils/cycleAudioExperience';
+import {
+  clampCycleMusicDuration,
+  clampCycleTrimRange,
+  clampVisualizerScale,
+  createFreshCycleDraftSession,
+  CYCLE_DURATION_EXCEEDED_MESSAGE,
+  formatAudioTime,
+  MAX_CYCLE_DURATION_SECONDS,
+  resolveVideoAudioPriority,
+  validateCycleVideoDuration,
+} from '../../utils/cycleAudioExperience';
 import {
   type CycleAudience,
   type EditorTool,
@@ -138,9 +148,20 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   const activeStrokeRef = useRef<DrawStroke | null>(null);
   const draggingLayerRef = useRef<{ kind: 'sticker' | 'text' | 'shape'; id: string } | null>(null);
 
-  // Video playback state
+  // Video playback & 60-second duration/trim state
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
+  const [videoDurationSeconds, setVideoDurationSeconds] = useState<number>(0);
+  const [trimStartSeconds, setTrimStartSeconds] = useState<number>(0);
+  const [trimEndSeconds, setTrimEndSeconds] = useState<number>(0);
+
+  const videoDurationCheck = useMemo(
+    () =>
+      activeMedia?.type === 'video' && videoDurationSeconds > 0
+        ? validateCycleVideoDuration(videoDurationSeconds, trimStartSeconds, trimEndSeconds || videoDurationSeconds)
+        : { effectiveDuration: 0, isValid: true, needsTrim: false, message: null },
+    [activeMedia?.type, videoDurationSeconds, trimStartSeconds, trimEndSeconds],
+  );
 
   // Publish details (Post Cycle Audience & Privacy + Link-for-Link)
   const [caption, setCaption] = useState('');
@@ -568,6 +589,10 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
 
   const handleProceedToPublish = async () => {
     if (!activeMedia) return;
+    if (activeMedia.type === 'video' && !videoDurationCheck.isValid) {
+      triggerShareToast(CYCLE_DURATION_EXCEEDED_MESSAGE);
+      return;
+    }
     setToolsOpen(false);
     setSelectedLayer(null);
     if (activeMedia.type === 'image') {
@@ -586,6 +611,10 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
 
   const handlePublishCycle = async () => {
     if (!activeMedia || isPublishing) return;
+    if (activeMedia.type === 'video' && !videoDurationCheck.isValid) {
+      triggerShareToast(CYCLE_DURATION_EXCEEDED_MESSAGE);
+      return;
+    }
     if (audience === 'selected_users' && selectedUserIds.length === 0) {
       triggerShareToast('Select at least one person for Selected Users.');
       return;
@@ -830,9 +859,30 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                       loop
                       playsInline
                       muted={resolveVideoAudioPriority({ hasAddedMusic: Boolean(selectedAudio), userMuted: isMuted }).videoMuted}
+                      onLoadedMetadata={(e) => {
+                        const dur = Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0;
+                        setVideoDurationSeconds(dur);
+                        setTrimStartSeconds(0);
+                        setTrimEndSeconds(dur);
+                        if (dur > MAX_CYCLE_DURATION_SECONDS) {
+                          triggerShareToast(CYCLE_DURATION_EXCEEDED_MESSAGE);
+                        }
+                      }}
+                      onTimeUpdate={(e) => {
+                        const v = e.currentTarget;
+                        const capEnd = Math.min(
+                          trimEndSeconds > trimStartSeconds ? trimEndSeconds : v.duration || MAX_CYCLE_DURATION_SECONDS,
+                          trimStartSeconds + MAX_CYCLE_DURATION_SECONDS,
+                        );
+                        if (v.currentTime >= capEnd) {
+                          v.currentTime = trimStartSeconds;
+                          if (selectedAudio && photoAudioRef.current) {
+                            photoAudioRef.current.currentTime = selectedAudio.startSeconds || 0;
+                          }
+                        }
+                      }}
                       onPlay={() => {
                         if (selectedAudio && photoAudioRef.current && photoAudioRef.current.paused) {
-                          photoAudioRef.current.currentTime = selectedAudio.startSeconds || 0;
                           void photoAudioRef.current.play().catch(() => {});
                         }
                       }}
@@ -851,6 +901,38 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                         transform: `scaleX(${snapshot.flipH ? -1 : 1}) rotate(${snapshot.rotation}deg)`,
                       }}
                     />
+                    {videoDurationSeconds > 0 && (
+                      <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-[11px] font-semibold text-white">
+                        <span>{formatAudioTime(videoDurationCheck.effectiveDuration)}</span>
+                        <span className="text-white/50">/</span>
+                        <span className={videoDurationCheck.needsTrim ? 'text-red-400' : 'text-emerald-400'}>
+                          Max {MAX_CYCLE_DURATION_SECONDS}s
+                        </span>
+                      </div>
+                    )}
+                    {videoDurationCheck.needsTrim && (
+                      <div className="absolute inset-x-3 bottom-16 z-30 rounded-xl bg-red-950/95 border border-red-400/40 p-3 text-white shadow-xl space-y-2">
+                        <p className="text-xs font-semibold leading-snug">{CYCLE_DURATION_EXCEEDED_MESSAGE}</p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const clamped = clampCycleTrimRange(videoDurationSeconds, trimStartSeconds, trimStartSeconds + MAX_CYCLE_DURATION_SECONDS);
+                              setTrimStartSeconds(clamped.trimStart);
+                              setTrimEndSeconds(clamped.trimEnd);
+                              if (videoRef.current) videoRef.current.currentTime = clamped.trimStart;
+                              triggerShareToast('Trimmed Cycle video to 60 seconds.');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-bold text-white cursor-pointer"
+                          >
+                            Trim to 60s
+                          </button>
+                          <span className="text-[11px] text-white/75">
+                            Current: {formatAudioTime(videoDurationCheck.effectiveDuration)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                     <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
                       <button
                         type="button"
@@ -939,7 +1021,13 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                       onPlay={() => setIsPhotoAudioPlaying(true)}
                       onPause={() => setIsPhotoAudioPlaying(false)}
                       onTimeUpdate={(e) => {
-                        const endAt = selectedAudio.startSeconds + selectedAudio.clipDurationSeconds;
+                        const maxClip = clampCycleMusicDuration(
+                          selectedAudio.clipDurationSeconds,
+                          activeMedia.type === 'video' && videoDurationCheck.effectiveDuration > 0
+                            ? videoDurationCheck.effectiveDuration
+                            : MAX_CYCLE_DURATION_SECONDS,
+                        );
+                        const endAt = selectedAudio.startSeconds + maxClip;
                         if (e.currentTarget.currentTime >= endAt) {
                           e.currentTarget.pause();
                           e.currentTarget.currentTime = selectedAudio.startSeconds;
