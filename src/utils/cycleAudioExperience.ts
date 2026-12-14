@@ -25,6 +25,7 @@ export interface CycleAudioConfig {
   visualizerStyle: AudioVisualizerStyle;
   visualizerX: number; // normalized 0..1
   visualizerY: number; // normalized 0..1
+  visualizerScale?: number; // clamped 0.7..1.6
   showSoundInfo: boolean;
 }
 
@@ -41,6 +42,11 @@ export const AUDIO_DISCOVERY_TABS: Array<{ id: AudioDiscoveryTab; label: string 
   { id: 'uploaded', label: 'Uploaded' },
   { id: 'recently_used', label: 'Recent' },
 ];
+
+export function clampVisualizerScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.max(0.7, Math.min(1.6, Math.round(scale * 100) / 100));
+}
 
 export function formatAudioTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));

@@ -42,6 +42,7 @@ import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
 import { CycleCreativeToolsPanel, type CycleAudioSelection } from './CycleCreativeToolsPanel';
 import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
+import { clampVisualizerScale } from '../../utils/cycleAudioExperience';
 import {
   type CycleAudience,
   type EditorTool,
@@ -159,17 +160,53 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   const [isPhotoAudioPlaying, setIsPhotoAudioPlaying] = useState(false);
   const photoAudioRef = useRef<HTMLAudioElement | null>(null);
   const draggingAudioVizRef = useRef(false);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartScaleRef = useRef<number>(1);
 
-  // Stop photo audio cleanly when composer closes or audio is removed
+  // Stop previous audio and load new source cleanly when audio changes or composer closes
   useEffect(() => {
+    const el = photoAudioRef.current;
     if (!isOpen || !selectedAudio) {
-      if (photoAudioRef.current) {
-        photoAudioRef.current.pause();
-        photoAudioRef.current.currentTime = 0;
+      if (el) {
+        el.pause();
+        el.currentTime = 0;
       }
       setIsPhotoAudioPlaying(false);
+      return;
     }
-  }, [isOpen, selectedAudio]);
+    if (el) {
+      el.pause();
+      el.src = selectedAudio.audioUrl;
+      el.load();
+      setIsPhotoAudioPlaying(false);
+    }
+  }, [isOpen, selectedAudio?.audioUrl]);
+
+  const handleTogglePhotoAudio = useCallback(async () => {
+    const el = photoAudioRef.current;
+    if (!el || !selectedAudio) return;
+    if (!el.paused) {
+      el.pause();
+      setIsPhotoAudioPlaying(false);
+      return;
+    }
+    try {
+      if (el.src !== selectedAudio.audioUrl) {
+        el.src = selectedAudio.audioUrl;
+        el.load();
+      }
+      const startAt = selectedAudio.startSeconds || 0;
+      const endAt = startAt + (selectedAudio.clipDurationSeconds || 15);
+      if (el.currentTime < startAt || el.currentTime >= endAt) {
+        el.currentTime = startAt;
+      }
+      await el.play();
+      setIsPhotoAudioPlaying(true);
+    } catch {
+      setIsPhotoAudioPlaying(false);
+      triggerShareToast('Could not play this audio track.');
+    }
+  }, [selectedAudio, triggerShareToast]);
 
   const selectablePeople = React.useMemo(() => {
     const map = new Map<string, any>();
@@ -624,6 +661,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                 visualizerStyle: selectedAudio.visualizerStyle,
                 visualizerX: selectedAudio.visualizerX,
                 visualizerY: selectedAudio.visualizerY,
+                visualizerScale: clampVisualizerScale(selectedAudio.visualizerScale ?? 1),
                 showSoundInfo: selectedAudio.showSoundInfo,
               },
             ]
@@ -867,13 +905,16 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                   );
                 })}
 
-                {/* Draggable Animated Audio Visualizer & Sound Info Overlay */}
+                {/* Draggable & Resizable Animated Audio Visualizer & Sound Info Overlay */}
                 {selectedAudio && (
                   <>
                     <audio
                       ref={photoAudioRef}
                       src={selectedAudio.audioUrl}
+                      preload="auto"
                       className="hidden"
+                      onPlay={() => setIsPhotoAudioPlaying(true)}
+                      onPause={() => setIsPhotoAudioPlaying(false)}
                       onTimeUpdate={(e) => {
                         const endAt = selectedAudio.startSeconds + selectedAudio.clipDurationSeconds;
                         if (e.currentTarget.currentTime >= endAt) {
@@ -889,26 +930,36 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                         e.stopPropagation();
                         draggingAudioVizRef.current = true;
                       }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const el = photoAudioRef.current;
-                        if (!el) return;
-                        if (isPhotoAudioPlaying) {
-                          el.pause();
-                          setIsPhotoAudioPlaying(false);
-                        } else {
-                          el.currentTime = selectedAudio.startSeconds || 0;
-                          void el.play();
-                          setIsPhotoAudioPlaying(true);
+                      onTouchStart={(e) => {
+                        if (e.touches.length === 2) {
+                          e.stopPropagation();
+                          draggingAudioVizRef.current = false;
+                          const dx = e.touches[0].clientX - e.touches[1].clientX;
+                          const dy = e.touches[0].clientY - e.touches[1].clientY;
+                          pinchStartDistRef.current = Math.hypot(dx, dy);
+                          pinchStartScaleRef.current = selectedAudio.visualizerScale ?? 1;
                         }
                       }}
-                      style={{
-                        left: `${(selectedAudio.visualizerX ?? 0.5) * 100}%`,
-                        top: `${(selectedAudio.visualizerY ?? 0.78) * 100}%`,
-                        transform: 'translate(-50%, -50%)',
+                      onTouchMove={(e) => {
+                        if (e.touches.length === 2 && pinchStartDistRef.current) {
+                          e.stopPropagation();
+                          const dx = e.touches[0].clientX - e.touches[1].clientX;
+                          const dy = e.touches[0].clientY - e.touches[1].clientY;
+                          const ratio = Math.hypot(dx, dy) / pinchStartDistRef.current;
+                          const nextScale = clampVisualizerScale(pinchStartScaleRef.current * ratio);
+                          setSelectedAudio((prev) => (prev ? { ...prev, visualizerScale: nextScale } : prev));
+                        }
                       }}
-                      className="absolute z-20 cursor-move"
-                      title="Drag to reposition · Tap to play/pause audio"
+                      onTouchEnd={() => {
+                        pinchStartDistRef.current = null;
+                      }}
+                      style={{
+                        left: `${Math.max(12, Math.min(88, (selectedAudio.visualizerX ?? 0.5) * 100))}%`,
+                        top: `${Math.max(10, Math.min(90, (selectedAudio.visualizerY ?? 0.78) * 100))}%`,
+                        transform: `translate(-50%, -50%) scale(${clampVisualizerScale(selectedAudio.visualizerScale ?? 1)})`,
+                      }}
+                      className="absolute z-20 cursor-move touch-none"
+                      title="Drag to move · Pinch or use +/- to resize"
                     >
                       <AnimatedAudioVisualizer
                         styleType={selectedAudio.visualizerStyle}
@@ -917,6 +968,18 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                         showSoundInfo={selectedAudio.showSoundInfo}
                         title={selectedAudio.title}
                         artist={selectedAudio.creatorName}
+                        onTogglePlay={() => void handleTogglePhotoAudio()}
+                        interactive
+                        onResize={(delta) =>
+                          setSelectedAudio((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  visualizerScale: clampVisualizerScale((prev.visualizerScale ?? 1) + delta),
+                                }
+                              : prev,
+                          )
+                        }
                       />
                     </div>
                   </>
