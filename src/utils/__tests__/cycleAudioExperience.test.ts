@@ -6,6 +6,8 @@ import {
   formatAudioTime,
   clampAudioSegment,
   filterAudioTracks,
+  resolveVideoAudioPriority,
+  createFreshCycleDraftSession,
   type CycleAudioTrack,
 } from '../cycleAudioExperience';
 
@@ -39,4 +41,26 @@ test('3. Discovery tab filtering supports trending, my_sounds, recently_used, an
 
   const recent = filterAudioTracks({ tracks, tab: 'recently_used', query: '', recentIds: ['a2'] });
   assert.deepEqual(recent.map((t) => t.id), ['a2']);
+});
+
+test('4. Audio priority mutes original video completely when added music is active and restores when removed', () => {
+  const withMusic = resolveVideoAudioPriority({ hasAddedMusic: true, userMuted: false });
+  assert.equal(withMusic.videoMuted, true);
+  assert.equal(withMusic.playAddedMusic, true);
+  assert.equal(withMusic.dominantSource, 'added_music');
+
+  const withoutMusic = resolveVideoAudioPriority({ hasAddedMusic: false, userMuted: false });
+  assert.equal(withoutMusic.videoMuted, false);
+  assert.equal(withoutMusic.playAddedMusic, false);
+  assert.equal(withoutMusic.dominantSource, 'original_video');
+});
+
+test('5. Every new Cycle draft session starts completely fresh with null audio and empty caption', () => {
+  const s1 = createFreshCycleDraftSession();
+  const s2 = createFreshCycleDraftSession();
+  assert.equal(s1.selectedAudio, null);
+  assert.equal(s1.caption, '');
+  assert.equal(s1.cycleLink, '');
+  assert.equal(s1.isPhotoAudioPlaying, false);
+  assert.notEqual(s1.sessionId, s2.sessionId);
 });

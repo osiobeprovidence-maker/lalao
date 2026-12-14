@@ -48,6 +48,43 @@ export function clampVisualizerScale(scale: number): number {
   return Math.max(0.7, Math.min(1.6, Math.round(scale * 100) / 100));
 }
 
+/**
+ * Centralized audio priority controller for Cycles.
+ * - When added music is attached, original video audio MUST be completely muted (videoMuted = true).
+ * - When added music is removed, original video audio is restored (videoMuted = userMuted).
+ */
+export function resolveVideoAudioPriority(params: {
+  hasAddedMusic: boolean;
+  userMuted: boolean;
+}): {
+  videoMuted: boolean;
+  playAddedMusic: boolean;
+  dominantSource: 'added_music' | 'original_video' | 'muted';
+} {
+  if (params.hasAddedMusic) {
+    return {
+      videoMuted: true,
+      playAddedMusic: !params.userMuted,
+      dominantSource: params.userMuted ? 'muted' : 'added_music',
+    };
+  }
+  return {
+    videoMuted: params.userMuted,
+    playAddedMusic: false,
+    dominantSource: params.userMuted ? 'muted' : 'original_video',
+  };
+}
+
+export function createFreshCycleDraftSession() {
+  return {
+    sessionId: `cycle_draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    selectedAudio: null as CycleAudioConfig | null,
+    caption: '',
+    cycleLink: '',
+    isPhotoAudioPlaying: false,
+  };
+}
+
 export function formatAudioTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
   const m = Math.floor(s / 60);
