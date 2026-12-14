@@ -155,14 +155,6 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   const [trimStartSeconds, setTrimStartSeconds] = useState<number>(0);
   const [trimEndSeconds, setTrimEndSeconds] = useState<number>(0);
 
-  const videoDurationCheck = useMemo(
-    () =>
-      activeMedia?.type === 'video' && videoDurationSeconds > 0
-        ? validateCycleVideoDuration(videoDurationSeconds, trimStartSeconds, trimEndSeconds || videoDurationSeconds)
-        : { effectiveDuration: 0, isValid: true, needsTrim: false, message: null },
-    [activeMedia?.type, videoDurationSeconds, trimStartSeconds, trimEndSeconds],
-  );
-
   // Publish details (Post Cycle Audience & Privacy + Link-for-Link)
   const [caption, setCaption] = useState('');
   const [cycleLink, setCycleLink] = useState('');
@@ -262,6 +254,14 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
 
   const snapshot = history.present;
   const activeMedia = mediaItems[activeMediaIdx] ?? null;
+
+  const videoDurationCheck = useMemo(
+    () =>
+      activeMedia?.type === 'video' && videoDurationSeconds > 0
+        ? validateCycleVideoDuration(videoDurationSeconds, trimStartSeconds, trimEndSeconds || videoDurationSeconds)
+        : { effectiveDuration: 0, isValid: true, needsTrim: false, message: null },
+    [activeMedia?.type, videoDurationSeconds, trimStartSeconds, trimEndSeconds],
+  );
 
   // Trigger native file picker immediately when opened with no media yet
   useEffect(() => {
