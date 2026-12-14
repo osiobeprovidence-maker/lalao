@@ -4520,7 +4520,7 @@ export default {
       const { data: posts } = await admin
         .from('posts')
         .select('*')
-        .neq('isDeleted', true)
+        .or('isDeleted.is.null,isDeleted.eq.false')
         .order('createdAt', { ascending: false })
         .limit(40);
       const publicPosts = (posts ?? []).filter((p: any) => {
