@@ -173,7 +173,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
       'listActiveTopics', 'listPlatformTopics', 'getMyContentPreferences',
       'saveBulkContentPreferences', 'resetContentPreferences', 'updateUserHomePreference', 'addCustomTopic',
       'listActiveRallies', 'createRally', 'toggleJoinRally',
-      'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'deleteStory',
+      'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'getStoryInsights', 'deleteStory',
       'getCycleSettings', 'updateCycleSettings', 'listCycleAudioLibrary', 'uploadCycleAudio',
       'listUserStickers', 'addUserSticker', 'renameStickerCollection', 'deleteUserSticker',
       'createReport', 'submitCommunitySuggestion',
@@ -2583,41 +2583,185 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         }
 
         if (operation === 'recordStoryInteraction') {
-          const storyId = typeof args.storyId === 'string' ? args.storyId : '';
+          const storyId = typeof args.storyId === 'string' ? args.storyId.trim() : '';
           const type = typeof args.type === 'string' ? args.type : 'view';
           if (!storyId) return jsonError('Story ID is required.', 400);
+          if (!['view', 'like', 'reply'].includes(type)) return jsonError('Invalid interaction type.', 400);
 
-          // Never mark owner's own Cycle as consumed/viewed
-          if (type === 'view') {
-            const { data: storyRow } = await admin
-              .from('cycleStories')
-              .select('authorId')
-              .eq('_id', storyId)
-              .maybeSingle();
-            if (storyRow && String(storyRow.authorId) === currentUser._id) {
-              return Response.json({ skippedOwnView: true });
+          const { data: storyRow } = await admin
+            .from('cycleStories')
+            .select('_id,authorId,viewsCount,likesCount')
+            .eq('_id', storyId)
+            .maybeSingle();
+          if (!storyRow) return jsonError('Status not found.', 404);
+
+          // Never count owner's own view
+          if (type === 'view' && String(storyRow.authorId) === currentUser._id) {
+            return Response.json({ skippedOwnView: true, viewsCount: Number(storyRow.viewsCount) || 0 });
+          }
+
+          if (type === 'reply') {
+            const replyText = typeof args.replyText === 'string' ? args.replyText.trim() : '';
+            if (!replyText) return jsonError('Reply text is required.', 400);
+            const id = `csi_${crypto.randomUUID().replaceAll('-', '')}`;
+            await admin.from('cycleStoryInteractions').insert({
+              _id: id,
+              _creationTime: now,
+              storyId,
+              userId: currentUser._id,
+              type: 'reply',
+              replyText: replyText.slice(0, 500),
+              createdAt: now,
+            });
+            if (String(storyRow.authorId) !== currentUser._id) {
+              await admin.from('notifications').insert({
+                _id: `notif_${crypto.randomUUID().replaceAll('-', '')}`,
+                userId: storyRow.authorId,
+                actorId: currentUser._id,
+                type: 'cycle_reply',
+                read: false,
+                createdAt: now,
+              }).then(() => null, () => null);
+            }
+            return Response.json({ success: true, id });
+          }
+
+          const { data: existing } = await admin
+            .from('cycleStoryInteractions')
+            .select('_id')
+            .eq('storyId', storyId)
+            .eq('userId', currentUser._id)
+            .eq('type', type)
+            .maybeSingle();
+
+          if (type === 'like') {
+            if (existing) {
+              await admin.from('cycleStoryInteractions').delete().eq('_id', existing._id);
+              const { count } = await admin
+                .from('cycleStoryInteractions')
+                .select('_id', { count: 'exact', head: true })
+                .eq('storyId', storyId)
+                .eq('type', 'like');
+              const nextLikes = count ?? Math.max(0, (Number(storyRow.likesCount) || 1) - 1);
+              await admin.from('cycleStories').update({ likesCount: nextLikes }).eq('_id', storyId);
+              return Response.json({ success: true, liked: false, likesCount: nextLikes });
+            } else {
+              await admin.from('cycleStoryInteractions').insert({
+                _id: `csi_${crypto.randomUUID().replaceAll('-', '')}`,
+                _creationTime: now,
+                storyId,
+                userId: currentUser._id,
+                type: 'like',
+                replyText: null,
+                createdAt: now,
+              });
+              const { count } = await admin
+                .from('cycleStoryInteractions')
+                .select('_id', { count: 'exact', head: true })
+                .eq('storyId', storyId)
+                .eq('type', 'like');
+              const nextLikes = count ?? (Number(storyRow.likesCount) || 0) + 1;
+              await admin.from('cycleStories').update({ likesCount: nextLikes }).eq('_id', storyId);
+              return Response.json({ success: true, liked: true, likesCount: nextLikes });
             }
           }
 
-          const { data: existing } = await admin.from('cycleStoryInteractions')
-            .select('_id').eq('storyId', storyId).eq('userId', currentUser._id).eq('type', type).maybeSingle();
+          // type === 'view' (non-owner)
           if (!existing) {
             await admin.from('cycleStoryInteractions').insert({
               _id: `csi_${crypto.randomUUID().replaceAll('-', '')}`,
               _creationTime: now,
               storyId,
               userId: currentUser._id,
-              type,
-              replyText: typeof args.replyText === 'string' ? args.replyText : null,
+              type: 'view',
+              replyText: null,
               createdAt: now,
             });
-            const { data: story } = await admin.from('cycleStories').select('viewsCount,likesCount').eq('_id', storyId).maybeSingle();
-            if (story) {
-              if (type === 'view') await admin.from('cycleStories').update({ viewsCount: (Number(story.viewsCount) || 0) + 1 }).eq('_id', storyId);
-              if (type === 'like') await admin.from('cycleStories').update({ likesCount: (Number(story.likesCount) || 0) + 1 }).eq('_id', storyId);
+            const { count } = await admin
+              .from('cycleStoryInteractions')
+              .select('_id', { count: 'exact', head: true })
+              .eq('storyId', storyId)
+              .eq('type', 'view')
+              .neq('userId', storyRow.authorId);
+            const nextViews = count ?? (Number(storyRow.viewsCount) || 0) + 1;
+            await admin.from('cycleStories').update({ viewsCount: nextViews }).eq('_id', storyId);
+            return Response.json({ success: true, viewsCount: nextViews });
+          }
+          return Response.json({ success: true, viewsCount: Number(storyRow.viewsCount) || 0 });
+        }
+
+        if (operation === 'getStoryInsights') {
+          const storyId = typeof args.storyId === 'string' ? args.storyId.trim() : '';
+          if (!storyId) return jsonError('Story ID is required.', 400);
+
+          const { data: storyRow } = await admin
+            .from('cycleStories')
+            .select('_id,authorId')
+            .eq('_id', storyId)
+            .maybeSingle();
+          if (!storyRow) return jsonError('Status not found.', 404);
+          if (String(storyRow.authorId) !== currentUser._id) {
+            return jsonError('Only the status owner can view insights.', 403);
+          }
+
+          const { data: rows } = await admin
+            .from('cycleStoryInteractions')
+            .select('*')
+            .eq('storyId', storyId)
+            .order('createdAt', { ascending: false })
+            .limit(300);
+
+          const interactions = Array.isArray(rows) ? rows : [];
+          const userIds = [...new Set(interactions.map((r: any) => String(r.userId)).filter(Boolean))];
+          const usersRes = userIds.length
+            ? await admin.from('users').select(feedUserSelect).in('_id', userIds)
+            : { data: [] };
+          const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+
+          const projectUser = (uid: string) => {
+            const u: any = usersMap.get(uid);
+            return {
+              id: uid,
+              name: u?.name || 'Lalao User',
+              username: u?.username || 'user',
+              avatar: sanitizeAvatarUrl(u?.avatarUrl) || sanitizeAvatarUrl(u?.avatar) || '',
+              ...resolveUserVerification(u || {}),
+            };
+          };
+
+          const seenViewers = new Set<string>();
+          const viewers: any[] = [];
+          const seenLikers = new Set<string>();
+          const likers: any[] = [];
+          const replies: any[] = [];
+
+          for (const r of interactions) {
+            const uid = String(r.userId);
+            if (r.type === 'view' && uid !== currentUser._id && !seenViewers.has(uid)) {
+              seenViewers.add(uid);
+              viewers.push({ ...projectUser(uid), viewedAt: formatRelativeTime(r.createdAt) });
+            } else if (r.type === 'like' && !seenLikers.has(uid)) {
+              seenLikers.add(uid);
+              likers.push({ ...projectUser(uid), likedAt: formatRelativeTime(r.createdAt) });
+            } else if (r.type === 'reply' && r.replyText) {
+              replies.push({
+                id: r._id,
+                userId: uid,
+                ...projectUser(uid),
+                text: r.replyText,
+                createdAt: formatRelativeTime(r.createdAt),
+              });
             }
           }
-          return Response.json({ success: true });
+
+          return Response.json({
+            viewers,
+            likers,
+            replies,
+            viewsCount: viewers.length,
+            likesCount: likers.length,
+            repliesCount: replies.length,
+          });
         }
 
         if (operation === 'deleteStory') {
