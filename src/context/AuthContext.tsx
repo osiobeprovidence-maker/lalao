@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { User, onAuthStateChanged, signOut } from 'firebase/auth';
+import { User, onIdTokenChanged, signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import {
   getPlaysoleSession,
@@ -34,6 +34,7 @@ interface AuthContextType {
   authError: string | null;
   fetchAccessToken: (args: { forceRefreshToken: boolean }) => Promise<string | null>;
   selectFirebaseIdentity: () => Promise<void>;
+  syncFirebaseUser: (user: User | null) => void;
   clearRejectedSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -46,6 +47,7 @@ const AuthContext = createContext<AuthContextType>({
   authError: null,
   fetchAccessToken: async () => null,
   selectFirebaseIdentity: async () => {},
+  syncFirebaseUser: () => {},
   clearRejectedSession: async () => {},
   logout: async () => {},
 });
@@ -73,18 +75,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Listen to Firebase Auth state (only when Firebase is configured for this environment)
+  // Listen to Firebase Auth + ID token state and await authStateReady() before
+  // clearing isLoading so persisted sessions are never treated as signed-out during hydration.
   useEffect(() => {
     if (!auth) {
       setIsLoading(false);
       return undefined;
     }
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    let active = true;
+    const unsubscribe = onIdTokenChanged(auth, (currentUser) => {
+      if (!active) return;
       setFirebaseUser(currentUser);
       setIsLoading(false);
     });
 
-    return () => unsubscribe();
+    if (typeof auth.authStateReady === 'function') {
+      auth.authStateReady()
+        .then(() => {
+          if (!active) return;
+          setFirebaseUser(auth.currentUser);
+          setIsLoading(false);
+        })
+        .catch(() => {
+          if (active) setIsLoading(false);
+        });
+    }
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   // Once Playsole is selected, refresh failure keeps that identity selected
@@ -144,10 +164,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   fetchAccessTokenRef.current = fetchAccessToken;
   const sessionResetInFlightRef = useRef(false);
 
-  // Register once on mount and read latest fetchAccessToken via ref so child useEffects
-  // (e.g. useCurrentUserQuery on fresh Google/Firebase sign-in) never observe a null provider.
+  // Register synchronously so child useEffects (which run before parent useEffects in React)
+  // never observe a null token provider during initial hydration or StrictMode double-mount.
+  setSupabaseAccessTokenProvider((opts) =>
+    fetchAccessTokenRef.current({ forceRefreshToken: Boolean(opts?.forceRefresh) }),
+  );
+
   useEffect(() => {
-    setSupabaseAccessTokenProvider(() => fetchAccessTokenRef.current({ forceRefreshToken: false }));
+    setSupabaseAccessTokenProvider((opts) =>
+      fetchAccessTokenRef.current({ forceRefreshToken: Boolean(opts?.forceRefresh) }),
+    );
     return () => setSupabaseAccessTokenProvider(null);
   }, []);
 
@@ -204,6 +230,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPlaysoleSession(null);
     setPlaysoleAuthError(null);
   }, [playsoleSession, playsoleAuthError]);
+
+  const syncFirebaseUser = useCallback((nextUser: User | null) => {
+    setFirebaseUser(nextUser);
+    setIsLoading(false);
+  }, []);
 
   /**
    * Reconcile only the currently selected client session when the backend
@@ -277,9 +308,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authError: playsoleAuthError,
     fetchAccessToken,
     selectFirebaseIdentity,
+    syncFirebaseUser,
     clearRejectedSession,
     logout,
-  }), [unifiedUser, isLoading, playsoleSelected, playsoleAuthError, fetchAccessToken, selectFirebaseIdentity, clearRejectedSession, logout]);
+  }), [unifiedUser, isLoading, playsoleSelected, playsoleAuthError, fetchAccessToken, selectFirebaseIdentity, syncFirebaseUser, clearRejectedSession, logout]);
 
   return (
     <AuthContext.Provider value={contextValue}>

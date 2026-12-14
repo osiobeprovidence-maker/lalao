@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { shouldUseSupabaseBackend } from './backendMode';
 
-export type SupabaseAccessTokenProvider = () => Promise<string | null>;
+export type SupabaseAccessTokenProvider = (options?: { forceRefresh?: boolean }) => Promise<string | null>;
 export type SupabasePublicConfig = { url: string; publishableKey: string };
 
 /** Validate browser-safe Supabase settings without revealing their values. */
@@ -152,11 +152,15 @@ export async function invokeSupabaseFunction<T>(
 ): Promise<T> {
   if (!/^[a-z][a-z0-9-]*$/.test(functionName)) throw new Error('Invalid Supabase function name.');
   const trimmedToken = typeof options?.accessToken === 'string' ? options.accessToken.trim() : '';
-  const invokeOptions: { body: Record<string, unknown>; headers?: Record<string, string> } = { body };
-  if (trimmedToken) {
-    invokeOptions.headers = { Authorization: `Bearer ${trimmedToken}` };
-  }
-  const { data, error } = await getClient().functions.invoke<T>(functionName, invokeOptions);
+  const executeInvoke = async (overrideToken?: string) => {
+    const invokeOptions: { body: Record<string, unknown>; headers?: Record<string, string> } = { body };
+    if (overrideToken) {
+      invokeOptions.headers = { Authorization: `Bearer ${overrideToken}` };
+    }
+    return getClient().functions.invoke<T>(functionName, invokeOptions);
+  };
+
+  let { data, error } = await executeInvoke(trimmedToken || undefined);
   if (error) {
     // Edge functions may return safe user-facing JSON errors. Do not log the SDK error or request headers.
     let message = 'Supabase request failed. Please try again.';
@@ -174,6 +178,35 @@ export async function invokeSupabaseFunction<T>(
         // Keep the generic message when the server response is not safe JSON.
       }
     }
+
+    // On a standard 401 (not a server-mandated global session reset), attempt one
+    // forced token refresh and retry transparently before surfacing an auth error.
+    if (status === 401 && code !== 'SESSION_RESET_REQUIRED' && !trimmedToken) {
+      try {
+        const refreshedToken = await accessTokenProvider({ forceRefresh: true });
+        if (refreshedToken && refreshedToken.trim()) {
+          const retryResult = await executeInvoke(refreshedToken.trim());
+          if (!retryResult.error) {
+            return retryResult.data as T;
+          }
+          error = retryResult.error;
+          if ('context' in error && error.context instanceof Response) {
+            status = error.context.status;
+            try {
+              const payload = await error.context.clone().json();
+              if (typeof payload?.error === 'string') message = payload.error;
+              if (typeof payload?.code === 'string') code = payload.code;
+              if (typeof payload?.sessionGeneration === 'string') sessionGeneration = payload.sessionGeneration;
+            } catch {
+              // Keep existing message
+            }
+          }
+        }
+      } catch {
+        // Fall through to surface the original 401 error
+      }
+    }
+
     if (status === 401 && code === 'SESSION_RESET_REQUIRED') {
       notifySessionResetRequired({ sessionGeneration });
     }

@@ -88,12 +88,27 @@ function SupabaseCurrentUserProvider({ children }: { children: React.ReactNode }
 
     void (async () => {
       try {
-        const token = await fetchAccessToken({ forceRefreshToken: false });
+        let token = await fetchAccessToken({ forceRefreshToken: false });
         if (!active) return;
+        if (!token) {
+          // Do not call app-user without a token (which would return 401 and falsely
+          // sign out a valid user). Try one forced refresh first.
+          token = await fetchAccessToken({ forceRefreshToken: true });
+          if (!active) return;
+        }
+        if (!token) {
+          // Transient token unavailability (e.g. offline/network hiccup) must NOT
+          // destroy the persisted Firebase/Playsole session.
+          setState({
+            data: undefined,
+            error: new Error('Could not verify your session right now. Please check your connection and retry.'),
+          });
+          return;
+        }
         const data = await invokeSupabaseFunction<any | null>(
           'app-user',
           { operation: 'getCurrentUser' },
-          token ? { accessToken: token } : undefined,
+          { accessToken: token },
         );
         if (active) {
           lastClearedUidRef.current = null;
@@ -103,22 +118,29 @@ function SupabaseCurrentUserProvider({ children }: { children: React.ReactNode }
         if (!active) return;
         const firstClassified = classifyCurrentUserQueryError(firstError);
         if (firstClassified.shouldClearSession) {
-          // Retry once with a forced token refresh before treating a fresh sign-in as rejected.
+          // Retry once with a forced token refresh before treating a session as rejected.
           try {
             const refreshedToken = await fetchAccessToken({ forceRefreshToken: true });
             if (!active) return;
-            if (refreshedToken) {
-              const data = await invokeSupabaseFunction<any | null>(
-                'app-user',
-                { operation: 'getCurrentUser' },
-                { accessToken: refreshedToken },
-              );
-              if (active) {
-                lastClearedUidRef.current = null;
-                setState({ data, error: null });
-              }
+            if (!refreshedToken) {
+              // Network/refresh failure without a fresh token — keep the session intact
+              // and let the user retry instead of logging them out.
+              setState({
+                data: undefined,
+                error: new Error('Could not refresh your session right now. Please retry.'),
+              });
               return;
             }
+            const data = await invokeSupabaseFunction<any | null>(
+              'app-user',
+              { operation: 'getCurrentUser' },
+              { accessToken: refreshedToken },
+            );
+            if (active) {
+              lastClearedUidRef.current = null;
+              setState({ data, error: null });
+            }
+            return;
           } catch (retryError: unknown) {
             if (!active) return;
             const retryClassified = classifyCurrentUserQueryError(retryError);
@@ -131,10 +153,6 @@ function SupabaseCurrentUserProvider({ children }: { children: React.ReactNode }
           }
         }
         setState({ data: firstClassified.data, error: firstClassified.error });
-        if (firstClassified.shouldClearSession && lastClearedUidRef.current !== currentUid) {
-          lastClearedUidRef.current = currentUid;
-          void clearRejectedSession();
-        }
       }
     })();
     return () => { active = false; };

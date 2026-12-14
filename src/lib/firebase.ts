@@ -1,5 +1,12 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, setPersistence, browserLocalPersistence, type Auth } from "firebase/auth";
+import {
+  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  type Auth,
+} from "firebase/auth";
 import { getStorage, ref, uploadBytes, getDownloadURL, type FirebaseStorage } from "firebase/storage";
 import { getMessaging, getToken, onMessage, type Messaging } from "firebase/messaging";
 import { buildFirebaseConfig } from "./firebaseConfig";
@@ -14,14 +21,22 @@ export const FIREBASE_ENABLED = configured !== null;
 // must not attempt network calls against production infrastructure.
 const app: FirebaseApp | null = configured ? initializeApp(configured) : null;
 
-export const auth: Auth | null = app ? getAuth(app) : null;
+function createPersistentAuth(firebaseApp: FirebaseApp): Auth {
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Fallback when auth was already initialized (e.g., Vite HMR).
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth: Auth | null = app ? createPersistentAuth(app) : null;
 
 export function isFirebaseReady(): boolean {
   return app !== null;
-}
-
-if (app && auth) {
-  setPersistence(auth, browserLocalPersistence).catch(console.error);
 }
 
 export const storage: FirebaseStorage | null = app ? getStorage(app, configured!.storageBucket) : null;

@@ -27,7 +27,7 @@ export const LoginPage: React.FC = () => {
   const redirectTo = safeRedirect(searchParams.get('redirect'));
   const signupPath = redirectTo !== '/app' ? `/signup?redirect=${encodeURIComponent(redirectTo)}` : '/signup';
   const canUsePlaysole = PLAYSOLE_ENABLED && isSupabaseConfigured();
-  const { selectFirebaseIdentity } = useAuth();
+  const { selectFirebaseIdentity, syncFirebaseUser } = useAuth();
   const provisionUserRecord = async (
     hints: { email?: string; name?: string; avatarUrl?: string },
     options?: { accessToken?: string | null },
@@ -66,6 +66,7 @@ export const LoginPage: React.FC = () => {
       }
     }
     if (attempts >= maxAttempts) throw new Error('Server authentication timeout.');
+    syncFirebaseUser(readyUser);
     navigate(redirectTo, { replace: true });
   };
 
@@ -141,7 +142,8 @@ export const LoginPage: React.FC = () => {
       }
       if (attempts >= maxAttempts) throw new Error('Server authentication timeout.');
 
-      navigate(redirectTo);
+      syncFirebaseUser(readyUser);
+      navigate(redirectTo, { replace: true });
     } catch (err: any) {
       setError(err.message || 'Invalid email or password.');
     } finally {
