@@ -514,33 +514,45 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const isBackendConversation = Boolean(activeChatId && !activeChatId.startsWith('conv_') && !activeChatId.startsWith('mock_'));
   const [messageLimit, setMessageLimit] = useState(50);
   const [realtimeTick, setRealtimeTick] = useState(0);
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [optimisticMessages, setOptimisticMessages] = useState<DirectMessage[]>([]);
 
   useEffect(() => {
     setMessageLimit(50);
+    setOptimisticMessages([]);
+    setSendError(null);
   }, [activeChatId]);
 
-  // Subscribe to Supabase Realtime INSERTs for the active conversation so recipients receive messages immediately
+  // Subscribe to Supabase Realtime INSERTs + 3s active-chat sync fallback (works even under strict service_role RLS)
   useEffect(() => {
     if (!isBackendConversation || !activeChatId) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setRealtimeTick((t) => t + 1);
+      }
+    }, 3000);
     const sb = createLalaoSupabaseClient();
-    if (!sb) return;
     const channel = sb
-      .channel(`direct-chat-${activeChatId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages',
-          filter: `conversationId=eq.${activeChatId}`,
-        },
-        () => {
-          setRealtimeTick((t) => t + 1);
-        },
-      )
-      .subscribe();
+      ? sb
+          .channel(`direct-chat-${activeChatId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'messages',
+              filter: `conversationId=eq.${activeChatId}`,
+            },
+            () => {
+              setRealtimeTick((t) => t + 1);
+            },
+          )
+          .subscribe()
+      : null;
     return () => {
-      void sb.removeChannel(channel);
+      window.clearInterval(interval);
+      if (sb && channel) void sb.removeChannel(channel);
     };
   }, [isBackendConversation, activeChatId]);
 
@@ -578,9 +590,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
       const source = paginatedMessages.results.length
         ? paginatedMessages.results as DirectMessage[]
         : conv?.messages ?? [];
-      return [...source].sort((a, b) => a.createdAt - b.createdAt);
+      const merged = [...source];
+      for (const opt of optimisticMessages) {
+        if (!merged.some((m) => m.id === opt.id || (m.isMine && m.text === opt.text && Math.abs((m.createdAt || 0) - (opt.createdAt || 0)) < 15000))) {
+          merged.push(opt);
+        }
+      }
+      return merged.sort((a, b) => a.createdAt - b.createdAt);
     },
-    [conv?.messages, paginatedMessages.results],
+    [conv?.messages, paginatedMessages.results, optimisticMessages],
   );
   const [expiryTick, setExpiryTick] = useState(0);
   const visibleMessages = useMemo(
@@ -1052,21 +1070,52 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
 
   // ── Text send ────────────────────────────────────────────────────────────
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputMessage.trim()) return;
+    const trimmed = inputMessage.trim();
+    if (!trimmed || isSending) return;
+    setSendError(null);
     if (editingMsg) {
-      editMessage(editingMsg.id, inputMessage.trim());
+      editMessage(editingMsg.id, trimmed);
       setEditingMsg(null);
-    } else {
-      sendDirectMessage(conv.id, inputMessage.trim(), undefined, replyingTo?.id, undefined, undefined, {
+      setInputMessage('');
+      return;
+    }
+    const tempId = `opt_${Date.now()}`;
+    const optimistic: DirectMessage = {
+      id: tempId,
+      senderId: currentUser?.id || '',
+      senderName: currentUser?.name || 'You',
+      text: trimmed,
+      timestamp: 'Just now',
+      createdAt: Date.now(),
+      isMine: true,
+      isRead: false,
+      status: 'sending' as any,
+      type: 'text',
+      viewOnce: isViewOnce,
+    };
+    setIsSending(true);
+    setOptimisticMessages((prev) => [...prev, optimistic]);
+    try {
+      await sendDirectMessage(conv.id, trimmed, undefined, replyingTo?.id, undefined, undefined, {
         type: 'text',
         viewOnce: isViewOnce,
       });
+      setInputMessage('');
       setReplyingTo(null);
       setIsViewOnce(false);
+      setRealtimeTick((t) => t + 1);
+      window.setTimeout(() => {
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== tempId));
+      }, 4000);
+    } catch (err: any) {
+      // Roll back optimistic message and preserve user's input text so nothing is silently lost
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setSendError(err?.message || 'Message failed to send. Tap Send to retry.');
+    } finally {
+      setIsSending(false);
     }
-    setInputMessage('');
   };
 
   const handleSendSticker = (sticker: StickerItem) => {
@@ -1220,7 +1269,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const isVoiceActive = voiceState !== 'idle';
 
   return (
-    <div id="chat-screen" className="w-full h-full min-h-0 flex-1 bg-theme-base flex justify-center overflow-hidden animate-in fade-in duration-200">
+    <div
+      id="chat-screen"
+      className={`w-full h-full min-h-0 flex-1 flex justify-center overflow-hidden animate-in fade-in duration-200 ${
+        isRoomChat ? 'dark bg-[#0B0C10] text-white' : 'bg-theme-base'
+      }`}
+    >
       
       {/* ── VIEW ONCE PLAYER ─────────────────────────────────────────────────── */}
       {activeViewOnceMedia && (
@@ -1280,10 +1334,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
         </div>
       )}
 
-      <div className="w-full h-full bg-theme-base flex flex-col border-x border-black/[0.04] dark:border-white/[0.06] min-h-0 overflow-hidden">
+      <div
+        className={`w-full h-full flex flex-col border-x min-h-0 overflow-hidden ${
+          isRoomChat
+            ? 'bg-[#0B0C10] text-white border-white/10'
+            : 'bg-theme-base border-black/[0.04] dark:border-white/[0.06]'
+        }`}
+      >
 
         {/* Header */}
-        <header className="sticky top-0 z-20 shrink-0 border-b border-theme-divider/70 bg-theme-base/95 shadow-2xs backdrop-blur-md px-3 sm:px-4 py-2.5">
+        <header
+          className={`sticky top-0 z-20 shrink-0 border-b shadow-2xs backdrop-blur-md px-3 sm:px-4 py-2.5 ${
+            isRoomChat
+              ? 'border-white/10 bg-[#111218]/95 text-white'
+              : 'border-theme-divider/70 bg-theme-base/95'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
@@ -1807,9 +1873,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
               <button
                 id="btn-send-message"
                 type="submit"
-                disabled={!inputMessage.trim()}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all ${inputMessage.trim() ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/20 hover:bg-[#4E34E0] active:scale-95 cursor-pointer' : 'bg-theme-surface-active text-theme-tertiary'}`}
-                title="Send message"
+                disabled={!inputMessage.trim() || isSending}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all ${inputMessage.trim() && !isSending ? 'bg-[#5E43F3] text-white shadow-md shadow-[#5E43F3]/20 hover:bg-[#4E34E0] active:scale-95 cursor-pointer' : 'bg-theme-surface-active text-theme-tertiary'}`}
+                title={isSending ? 'Sending...' : 'Send message'}
               >
                 <Send className="h-4 w-4" />
               </button>

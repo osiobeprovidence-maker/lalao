@@ -240,14 +240,14 @@ interface LalaoContextType {
     audioStorageId?: string, 
     audioDuration?: number,
     options?: {
-      type?: 'text' | 'image' | 'video';
+      type?: 'text' | 'image' | 'video' | 'audio' | 'voice' | 'sticker' | 'gif' | 'file';
       mediaStorageId?: string;
       mimeType?: string;
       fileName?: string;
       fileSize?: number;
       viewOnce?: boolean;
     }
-  ) => void;
+  ) => Promise<void>;
   editMessage: (messageId: string, newText: string) => void;
   deleteMessage: (messageId: string) => void;
   markConversationRead: (conversationId: string) => void;
@@ -2965,7 +2965,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
     }
   };
 
-  const sendDirectMessage = (
+  const sendDirectMessage = async (
     conversationId: string, 
     text: string, 
     stickerId?: string, 
@@ -2973,14 +2973,14 @@ const toggleLikePostMutation = useSocialBackendMutation(
     audioStorageId?: string, 
     audioDuration?: number,
     options?: {
-      type?: 'text' | 'image' | 'video';
+      type?: 'text' | 'image' | 'video' | 'audio' | 'voice' | 'sticker' | 'gif' | 'file';
       mediaStorageId?: string;
       mimeType?: string;
       fileName?: string;
       fileSize?: number;
       viewOnce?: boolean;
     }
-  ) => {
+  ): Promise<void> => {
     if (!text.trim() && !stickerId && !audioStorageId && !options?.mediaStorageId) return;
     
     let msgText = text.trim();
@@ -2989,30 +2989,29 @@ const toggleLikePostMutation = useSocialBackendMutation(
     else if (options?.type === 'video') msgText = text.trim() || '🎥 Video';
     else if (stickerId) msgText = text.trim() || 'Sent a sticker';
 
-    // Always send through the backend — the reactive useQuery(listConversations)
-    // will automatically deliver the message to both sender and recipient.
+    // Always send through the backend — await confirmation so callers can handle errors & rollback.
     if (!conversationId.startsWith('mock_')) {
-      sendMessageMutation({
-        conversationId: conversationId as any,
-        text: msgText,
-        pageSenderId: undefined,
-        replyToMessageId: replyToMessageId as any,
-        audioStorageId: audioStorageId as any,
-        audioDuration,
-        type: options?.type,
-        mediaStorageId: options?.mediaStorageId as any,
-        mimeType: options?.mimeType,
-        fileName: options?.fileName,
-        fileSize: options?.fileSize,
-        viewOnce: options?.viewOnce,
-      })
-        .then(() => {
-          backendConversations?.refetch?.();
-        })
-        .catch((err: any) => {
-          console.error('[sendDirectMessage] Failed to send message:', err);
-          triggerShareToast(err?.message || 'Could not send message. Please try again.');
+      try {
+        await sendMessageMutation({
+          conversationId: conversationId as any,
+          text: msgText,
+          pageSenderId: undefined,
+          replyToMessageId: replyToMessageId as any,
+          audioStorageId: audioStorageId as any,
+          audioDuration,
+          type: options?.type,
+          mediaStorageId: options?.mediaStorageId as any,
+          mimeType: options?.mimeType,
+          fileName: options?.fileName,
+          fileSize: options?.fileSize,
+          viewOnce: options?.viewOnce,
         });
+        backendConversations?.refetch?.();
+      } catch (err: any) {
+        console.error('[sendDirectMessage] Failed to send message:', err);
+        triggerShareToast(err?.message || 'Could not send message. Please try again.');
+        throw err;
+      }
     }
   };
 
