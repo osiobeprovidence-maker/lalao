@@ -536,7 +536,9 @@ export default {
         }
 
         const msgsByConv = new Map<string, any[]>();
+        const nowMs = Date.now();
         for (const m of msgsRes.data ?? []) {
+          if (typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs) continue;
           const cid = String(m.conversationId);
           const arr = msgsByConv.get(cid) ?? [];
           if (arr.length < 40) arr.push(m);
@@ -670,7 +672,10 @@ export default {
           p_before_ms: beforeMs,
         });
         if (error) return jsonError(error.message || 'Could not load messages.', 400);
-        const rows = Array.isArray(data) ? data : [];
+        const nowMs = Date.now();
+        const rows = (Array.isArray(data) ? data : []).filter(
+          (m: any) => !(typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs),
+        );
         return Response.json(rows.reverse().map((m: any) => ({
           id: m.id || m._id,
           senderId: m.senderId,
@@ -693,7 +698,19 @@ export default {
       }
 
       if (operation === 'updateDisappearingMessages') {
-        return Response.json({ success: true });
+        const validModes = new Set(['off', 'after_read', '24_hours', '7_days', '1_month', 'custom']);
+        const mode = typeof args.mode === 'string' && validModes.has(args.mode) ? args.mode : 'off';
+        const customValue = typeof args.customValue === 'number' ? Math.max(1, Math.floor(args.customValue)) : null;
+        const customUnit = typeof args.customUnit === 'string' ? args.customUnit : null;
+        await admin
+          .from('users')
+          .update({
+            disappearingMode: mode,
+            disappearingCustomValue: customValue,
+            disappearingCustomUnit: customUnit,
+          })
+          .eq('_id', currentUser._id);
+        return Response.json({ success: true, mode, customValue, customUnit });
       }
 
       if (operation === 'markViewOnceOpened') {
