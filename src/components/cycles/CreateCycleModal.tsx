@@ -42,7 +42,7 @@ import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
 import { CycleCreativeToolsPanel, type CycleAudioSelection } from './CycleCreativeToolsPanel';
 import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
-import { clampVisualizerScale } from '../../utils/cycleAudioExperience';
+import { clampVisualizerScale, resolveVideoAudioPriority, createFreshCycleDraftSession } from '../../utils/cycleAudioExperience';
 import {
   type CycleAudience,
   type EditorTool,
@@ -253,17 +253,24 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
     }
   }, [isOpen, mediaItems.length]);
 
-  // Clean up object URLs on unmount or close
+  // Clean up object URLs and reset ALL creative & audio state for a fresh next session
   const cleanupAndClose = useCallback(() => {
     mediaItems.forEach((m) => URL.revokeObjectURL(m.url));
     if (editedPreviewUrl) URL.revokeObjectURL(editedPreviewUrl);
+    if (photoAudioRef.current) {
+      photoAudioRef.current.pause();
+      photoAudioRef.current.src = '';
+    }
+    const fresh = createFreshCycleDraftSession();
     setMediaItems([]);
     setActiveMediaIdx(0);
     setHistory(createInitialHistory());
     setToolsOpen(false);
     setSelectedLayer(null);
-    setCaption('');
-    setCycleLink('');
+    setSelectedAudio(fresh.selectedAudio);
+    setIsPhotoAudioPlaying(fresh.isPhotoAudioPlaying);
+    setCaption(fresh.caption);
+    setCycleLink(fresh.cycleLink);
     setLinkError(null);
     setEditedPreviewUrl(null);
     setStage('pick');
@@ -822,7 +829,23 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                       autoPlay
                       loop
                       playsInline
-                      muted={isMuted}
+                      muted={resolveVideoAudioPriority({ hasAddedMusic: Boolean(selectedAudio), userMuted: isMuted }).videoMuted}
+                      onPlay={() => {
+                        if (selectedAudio && photoAudioRef.current && photoAudioRef.current.paused) {
+                          photoAudioRef.current.currentTime = selectedAudio.startSeconds || 0;
+                          void photoAudioRef.current.play().catch(() => {});
+                        }
+                      }}
+                      onPause={() => {
+                        if (photoAudioRef.current && !photoAudioRef.current.paused) {
+                          photoAudioRef.current.pause();
+                        }
+                      }}
+                      onEnded={() => {
+                        if (photoAudioRef.current) {
+                          photoAudioRef.current.pause();
+                        }
+                      }}
                       className="w-full h-full object-contain transition-transform duration-150"
                       style={{
                         transform: `scaleX(${snapshot.flipH ? -1 : 1}) rotate(${snapshot.rotation}deg)`,

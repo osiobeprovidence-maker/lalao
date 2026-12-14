@@ -26,7 +26,7 @@ import { UserIdentity } from '../common/UserIdentity';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { api } from '../../../convex/_generated/api';
 import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
-import { clampVisualizerScale } from '../../utils/cycleAudioExperience';
+import { clampVisualizerScale, resolveVideoAudioPriority } from '../../utils/cycleAudioExperience';
 
 export const CycleStoryViewerModal: React.FC = () => {
   const {
@@ -613,6 +613,45 @@ export const CycleStoryViewerModal: React.FC = () => {
 
         {/* 4. STORY CONTENT CANVAS */}
         <div className="flex-1 w-full h-full flex items-center justify-center overflow-hidden relative bg-[#000000]">
+          {/* Shared Audio Controller & Visualizer for BOTH Image-with-Audio and Video-with-Audio */}
+          {attachedAudio && (
+            <>
+              <audio
+                ref={storyAudioRef}
+                preload="auto"
+                className="hidden"
+                onPlay={() => setIsStoryAudioPlaying(true)}
+                onPause={() => setIsStoryAudioPlaying(false)}
+                onEnded={() => setIsStoryAudioPlaying(false)}
+                onTimeUpdate={(e) => {
+                  const endAt = attachedAudio.startSeconds + attachedAudio.clipDurationSeconds;
+                  if (e.currentTarget.currentTime >= endAt) {
+                    e.currentTarget.pause();
+                    e.currentTarget.currentTime = attachedAudio.startSeconds;
+                    setIsStoryAudioPlaying(false);
+                  }
+                }}
+              />
+              <div
+                style={{
+                  left: `${Math.max(12, Math.min(88, attachedAudio.visualizerX * 100))}%`,
+                  top: `${Math.max(12, Math.min(85, attachedAudio.visualizerY * 100))}%`,
+                  transform: `translate(-50%, -50%) scale(${attachedAudio.visualizerScale})`,
+                }}
+                className="absolute z-30"
+              >
+                <AnimatedAudioVisualizer
+                  styleType={attachedAudio.visualizerStyle}
+                  isPlaying={isStoryAudioPlaying}
+                  showVisualizer={attachedAudio.showVisualizer}
+                  showSoundInfo={attachedAudio.showSoundInfo}
+                  title={attachedAudio.title}
+                  artist={attachedAudio.artist}
+                  onTogglePlay={() => void handleTogglePublishedAudio()}
+                />
+              </div>
+            </>
+          )}
           {currentItem.mediaType === 'image' && currentItem.mediaUrl ? (
             <div className="w-full h-full relative flex items-center justify-center">
               <img
@@ -623,44 +662,6 @@ export const CycleStoryViewerModal: React.FC = () => {
                 onError={() => setReadyMediaKey(mediaKey)}
               />
               <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
-              {attachedAudio && (
-                <>
-                  <audio
-                    ref={storyAudioRef}
-                    preload="auto"
-                    className="hidden"
-                    onPlay={() => setIsStoryAudioPlaying(true)}
-                    onPause={() => setIsStoryAudioPlaying(false)}
-                    onEnded={() => setIsStoryAudioPlaying(false)}
-                    onTimeUpdate={(e) => {
-                      const endAt = attachedAudio.startSeconds + attachedAudio.clipDurationSeconds;
-                      if (e.currentTarget.currentTime >= endAt) {
-                        e.currentTarget.pause();
-                        e.currentTarget.currentTime = attachedAudio.startSeconds;
-                        setIsStoryAudioPlaying(false);
-                      }
-                    }}
-                  />
-                  <div
-                    style={{
-                      left: `${Math.max(12, Math.min(88, attachedAudio.visualizerX * 100))}%`,
-                      top: `${Math.max(12, Math.min(85, attachedAudio.visualizerY * 100))}%`,
-                      transform: `translate(-50%, -50%) scale(${attachedAudio.visualizerScale})`,
-                    }}
-                    className="absolute z-30"
-                  >
-                    <AnimatedAudioVisualizer
-                      styleType={attachedAudio.visualizerStyle}
-                      isPlaying={isStoryAudioPlaying}
-                      showVisualizer={attachedAudio.showVisualizer}
-                      showSoundInfo={attachedAudio.showSoundInfo}
-                      title={attachedAudio.title}
-                      artist={attachedAudio.artist}
-                      onTogglePlay={() => void handleTogglePublishedAudio()}
-                    />
-                  </div>
-                </>
-              )}
               {currentItem.caption && (
                 <div className="absolute bottom-16 left-4 right-4 z-20 pointer-events-none text-center">
                   <p className="text-base font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] leading-snug whitespace-pre-wrap">
@@ -687,7 +688,26 @@ export const CycleStoryViewerModal: React.FC = () => {
                 src={currentItem.mediaUrl}
                 className="relative z-10 w-full h-full object-contain"
                 playsInline
-                muted={isMuted}
+                muted={resolveVideoAudioPriority({ hasAddedMusic: Boolean(attachedAudio), userMuted: isMuted }).videoMuted}
+                onPlay={() => {
+                  if (attachedAudio && storyAudioRef.current && storyAudioRef.current.paused && !isMuted) {
+                    storyAudioRef.current.currentTime = attachedAudio.startSeconds || 0;
+                    void storyAudioRef.current.play().catch(() => {});
+                  }
+                }}
+                onPause={() => {
+                  if (storyAudioRef.current && !storyAudioRef.current.paused) {
+                    storyAudioRef.current.pause();
+                  }
+                }}
+                onSeeked={(e) => {
+                  if (attachedAudio && storyAudioRef.current) {
+                    storyAudioRef.current.currentTime = (attachedAudio.startSeconds || 0) + e.currentTarget.currentTime;
+                  }
+                }}
+                onEnded={() => {
+                  if (storyAudioRef.current) storyAudioRef.current.pause();
+                }}
                 onLoadStart={() => setReadyMediaKey(null)}
                 onLoadedData={() => setReadyMediaKey(mediaKey)}
                 onCanPlay={() => setReadyMediaKey(mediaKey)}
@@ -715,44 +735,6 @@ export const CycleStoryViewerModal: React.FC = () => {
                 </button>
               )}
               <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
-              {attachedAudio && (
-                <>
-                  <audio
-                    ref={storyAudioRef}
-                    preload="auto"
-                    className="hidden"
-                    onPlay={() => setIsStoryAudioPlaying(true)}
-                    onPause={() => setIsStoryAudioPlaying(false)}
-                    onEnded={() => setIsStoryAudioPlaying(false)}
-                    onTimeUpdate={(e) => {
-                      const endAt = attachedAudio.startSeconds + attachedAudio.clipDurationSeconds;
-                      if (e.currentTarget.currentTime >= endAt) {
-                        e.currentTarget.pause();
-                        e.currentTarget.currentTime = attachedAudio.startSeconds;
-                        setIsStoryAudioPlaying(false);
-                      }
-                    }}
-                  />
-                  <div
-                    style={{
-                      left: `${Math.max(12, Math.min(88, attachedAudio.visualizerX * 100))}%`,
-                      top: `${Math.max(12, Math.min(85, attachedAudio.visualizerY * 100))}%`,
-                      transform: `translate(-50%, -50%) scale(${attachedAudio.visualizerScale})`,
-                    }}
-                    className="absolute z-30"
-                  >
-                    <AnimatedAudioVisualizer
-                      styleType={attachedAudio.visualizerStyle}
-                      isPlaying={isStoryAudioPlaying}
-                      showVisualizer={attachedAudio.showVisualizer}
-                      showSoundInfo={attachedAudio.showSoundInfo}
-                      title={attachedAudio.title}
-                      artist={attachedAudio.artist}
-                      onTogglePlay={() => void handleTogglePublishedAudio()}
-                    />
-                  </div>
-                </>
-              )}
               {currentItem.caption && (
                 <div className="absolute bottom-16 left-4 right-4 z-20 pointer-events-none text-center">
                   <p className="text-base font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] leading-snug whitespace-pre-wrap">
