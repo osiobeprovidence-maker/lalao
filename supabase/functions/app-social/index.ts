@@ -4520,7 +4520,6 @@ export default {
       const { data: posts } = await admin
         .from('posts')
         .select('*')
-        .or('isDeleted.is.null,isDeleted.eq.false')
         .order('createdAt', { ascending: false })
         .limit(40);
       const publicPosts = (posts ?? []).filter((p: any) => {
@@ -4528,6 +4527,7 @@ export default {
         const aud = String(p.audience || '').toLowerCase();
         const mod = String(p.moderationStatus || '').toLowerCase();
         return (
+          !p.isDeleted &&
           !p.isHidden &&
           mod !== 'removed' &&
           mod !== 'hidden' &&
