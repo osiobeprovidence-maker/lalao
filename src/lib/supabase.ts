@@ -137,6 +137,16 @@ function getClient(): SupabaseClient {
   return client;
 }
 
+/** Return the shared browser Supabase client for Realtime Broadcast channels when configured. */
+export function getSupabaseRealtimeClient(): SupabaseClient | null {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    return getClient();
+  } catch {
+    return null;
+  }
+}
+
 export const SESSION_RESET_REQUIRED_EVENT = 'lalao:session-reset-required';
 
 export function notifySessionResetRequired(detail?: { sessionGeneration?: string }) {

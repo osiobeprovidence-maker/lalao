@@ -22,6 +22,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
+import { useConversationTyping } from '../../lib/realtimeTyping';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
@@ -516,6 +517,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [optimisticMessages, setOptimisticMessages] = useState<DirectMessage[]>([]);
+
+  const { typingUsers, typingText, notifyTyping, stopTyping } = useConversationTyping({
+    conversationId: isBackendConversation ? activeChatId : null,
+    currentUserId: currentUser?.id,
+    currentUserName: currentUser?.name || currentUser?.username,
+    currentUserAvatar: currentUser?.avatar,
+    enabled: Boolean(isBackendConversation && activeChatId && currentUser?.id),
+  });
 
   useEffect(() => {
     setMessageLimit(50);
@@ -1076,6 +1085,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
       viewOnce: isViewOnce,
     };
     setIsSending(true);
+    stopTyping();
     setOptimisticMessages((prev) => [...prev, optimistic]);
     try {
       await sendDirectMessage(conv.id, trimmed, undefined, replyingTo?.id, undefined, undefined, {
@@ -1350,14 +1360,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                       {roomChat.name || conv.participant.name}
                     </h1>
                     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-[11px] leading-tight text-theme-tertiary">
-                      <span className="truncate">
-                        {roomMemberCount} {roomMemberCount === 1 ? 'member' : 'members'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        {roomOnlineMemberCount} online
-                      </span>
+                      {typingText ? (
+                        <span className="truncate font-semibold text-[#5E43F3] dark:text-indigo-400">
+                          {typingText}
+                        </span>
+                      ) : (
+                        <>
+                          <span className="truncate">
+                            {roomMemberCount} {roomMemberCount === 1 ? 'member' : 'members'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            {roomOnlineMemberCount} online
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1375,7 +1393,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                   <div className="flex items-center gap-1.5">
                     <UserIdentity user={conv.participant} className="text-sm font-bold text-theme-primary" badgeSize="xs" />
                   </div>
-                  {(conv as any).isGroupChat && (
+                  {typingText ? (
+                    <span className="block truncate text-[11px] font-semibold text-[#5E43F3] dark:text-indigo-400">
+                      {typingText}
+                    </span>
+                  ) : (conv as any).isGroupChat && (
                     <span className="block truncate text-[11px] text-theme-tertiary">
                       {`${conv.participant.followersCount || 1} members`}
                     </span>
@@ -1688,6 +1710,21 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
           );
         })}
           {isRoomChat && visibleMessages.length === 0 && roomAdSlot}
+          {typingUsers.length > 0 && (
+            <div className="flex items-end gap-2 mt-1" role="status" aria-live="polite" aria-label={typingText || 'Typing'}>
+              <Avatar
+                src={typingUsers[0]?.avatar || (!isRoomChat ? conv.participant.avatar : undefined)}
+                alt={typingUsers[0]?.name || 'Typing'}
+                size="xs"
+                className="w-7 h-7 shrink-0"
+              />
+              <div className="px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-theme-surface border border-black/[0.06] dark:border-white/[0.08] flex items-center gap-1.5 shadow-2xs">
+                <span className="w-1.5 h-1.5 rounded-full bg-theme-tertiary motion-safe:animate-bounce motion-reduce:animate-pulse [animation-delay:0ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-theme-tertiary motion-safe:animate-bounce motion-reduce:animate-pulse [animation-delay:150ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-theme-tertiary motion-safe:animate-bounce motion-reduce:animate-pulse [animation-delay:300ms]" />
+              </div>
+            </div>
+          )}
       </div>
 
         <footer className="sticky bottom-0 z-20 shrink-0 border-t border-black/[0.04] dark:border-white/[0.06] bg-theme-base/95 backdrop-blur-md px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2.5 sm:px-4">
@@ -1775,7 +1812,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
               <input
                 type="text"
                 value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInputMessage(val);
+                  if (val.trim().length > 0) {
+                    notifyTyping();
+                  } else {
+                    stopTyping();
+                  }
+                }}
                 placeholder="Add a caption (optional)"
                 className="w-full rounded-md border border-theme-divider bg-theme-base px-3 py-2 text-sm text-theme-primary outline-none focus:border-[#5E43F3]"
               />
