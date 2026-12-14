@@ -11,7 +11,7 @@ import { ensureCurrentUserRecord, invokeSupabaseFunction, isSupabaseConfigured, 
 export const SignUpPage: React.FC = () => {
   const navigate = useNavigate();
   const canUsePlaysole = PLAYSOLE_ENABLED && isSupabaseConfigured();
-  const { selectFirebaseIdentity } = useAuth();
+  const { selectFirebaseIdentity, syncFirebaseUser } = useAuth();
   const provisionUserRecord = async (
     hints: { email?: string; name?: string; avatarUrl?: string },
     options?: { accessToken?: string | null },
@@ -80,6 +80,7 @@ export const SignUpPage: React.FC = () => {
         setError(otpErr?.message || 'Could not send the verification code. Please try again.');
         return;
       }
+      syncFirebaseUser(readyUser);
       navigate('/verify', { state: { email: readyUser.email ?? undefined } });
     } catch (err: any) {
       if (err?.code === 'auth/email-already-in-use' || String(err?.message || '').includes('already use this email')) {
