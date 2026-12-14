@@ -15,6 +15,9 @@ import {
 import { isPostMatchingTopic } from '../_shared/topicKeywords.ts';
 import { sanitizeAvatarUrl, sanitizeMediaUrl } from '../_shared/mediaUrl.ts';
 
+const AFTER_READ_MESSAGE_TTL_MS = 60_000;
+const MESSAGE_READ_CLOCK_SKEW_MS = 5_000;
+
 function jsonError(error: string, status: number): Response {
   return Response.json({ error }, { status });
 }
@@ -915,13 +918,15 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         const conversationId = typeof args.conversationId === 'string' ? args.conversationId : '';
         if (!conversationId) return jsonError('Conversation ID is required.', 400);
 
+        const readStartedAt = Date.now();
         const { data, error } = await admin.rpc('mark_lalao_conversation_read', {
           p_caller_id: currentUser._id,
           p_conversation_id: conversationId,
         });
         if (error) return jsonError(error.message || 'Could not mark conversation as read. Please try again.', 400);
 
-        // If the other party's disappearingMode is 'after_read', expire their read messages now (both sides).
+        // If the sender uses After Read, expire only messages newly read in this request.
+        // Keep them visible for one minute, matching the "shortly after" setting description.
         // Off, 24_hours, 7_days, and 1_month messages are NEVER touched by reading.
         const { data: convMeta } = await admin
           .from('conversations')
@@ -937,13 +942,16 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
               .eq('_id', otherUserId)
               .maybeSingle();
             if (otherUser?.disappearingMode === 'after_read') {
+              const readAtUpperBound = Date.now() + MESSAGE_READ_CLOCK_SKEW_MS;
               await admin
                 .from('messages')
-                .update({ expiresAt: Date.now() })
+                .update({ expiresAt: Date.now() + AFTER_READ_MESSAGE_TTL_MS })
                 .eq('conversationId', conversationId)
                 .eq('senderId', otherUserId)
                 .eq('isRead', true)
                 .is('expiresAt', null)
+                .gte('readAt', readStartedAt - MESSAGE_READ_CLOCK_SKEW_MS)
+                .lte('readAt', readAtUpperBound)
                 .then(() => null, () => null);
             }
           }
