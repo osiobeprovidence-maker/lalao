@@ -22,7 +22,6 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
-import { createLalaoSupabaseClient } from '../../lib/supabase';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
@@ -524,7 +523,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     setSendError(null);
   }, [activeChatId]);
 
-  // Subscribe to Supabase Realtime INSERTs + 3s active-chat sync fallback (works even under strict service_role RLS)
+  // Active-chat 3s visibility-aware sync (works cleanly under strict service_role RLS without creating extra clients)
   useEffect(() => {
     if (!isBackendConversation || !activeChatId) return;
     const interval = window.setInterval(() => {
@@ -532,27 +531,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
         setRealtimeTick((t) => t + 1);
       }
     }, 3000);
-    const sb = createLalaoSupabaseClient();
-    const channel = sb
-      ? sb
-          .channel(`direct-chat-${activeChatId}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'messages',
-              filter: `conversationId=eq.${activeChatId}`,
-            },
-            () => {
-              setRealtimeTick((t) => t + 1);
-            },
-          )
-          .subscribe()
-      : null;
     return () => {
       window.clearInterval(interval);
-      if (sb && channel) void sb.removeChannel(channel);
     };
   }, [isBackendConversation, activeChatId]);
 
