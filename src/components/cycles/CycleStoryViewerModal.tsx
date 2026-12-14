@@ -26,7 +26,13 @@ import { UserIdentity } from '../common/UserIdentity';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { api } from '../../../convex/_generated/api';
 import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
-import { clampVisualizerScale, resolveVideoAudioPriority } from '../../utils/cycleAudioExperience';
+import {
+  clampCycleMusicDuration,
+  clampVisualizerScale,
+  MAX_CYCLE_DURATION_SECONDS,
+  resolveVideoAudioPriority,
+  shouldStopCyclePlayback,
+} from '../../utils/cycleAudioExperience';
 
 export const CycleStoryViewerModal: React.FC = () => {
   const {
@@ -141,41 +147,39 @@ export const CycleStoryViewerModal: React.FC = () => {
     el.src = attachedAudio.audioUrl;
     el.muted = isMuted;
     el.currentTime = attachedAudio.startSeconds || 0;
-    if (!isMuted) {
+    if (!isMuted && !isPaused) {
       el.play().then(
         () => setIsStoryAudioPlaying(true),
-        () => setIsStoryAudioPlaying(false), // Browser autoplay blocked -> Play button remains ready
+        () => setIsStoryAudioPlaying(false), // Browser autoplay blocked -> top Play button remains ready
       );
     }
     return () => {
       el.pause();
       setIsStoryAudioPlaying(false);
     };
-  }, [activeCycleId, currentItem?.id, attachedAudio?.audioUrl, isMuted]);
+  }, [activeCycleId, currentItem?.id, attachedAudio?.audioUrl]);
 
-  const handleTogglePublishedAudio = useCallback(async () => {
+  // Keep attached audio muted state & play/pause strictly synchronized with top player controls
+  useEffect(() => {
     const el = storyAudioRef.current;
-    if (!el || !attachedAudio) return;
-    if (!el.paused) {
-      el.pause();
+    if (!el || !attachedAudio?.audioUrl) return;
+    el.muted = isMuted;
+    if (isPaused || isMuted) {
+      if (!el.paused) el.pause();
       setIsStoryAudioPlaying(false);
       return;
     }
-    try {
-      el.muted = false;
-      setIsMuted(false);
-      const startAt = attachedAudio.startSeconds || 0;
-      const endAt = startAt + (attachedAudio.clipDurationSeconds || 30);
-      if (el.currentTime < startAt || el.currentTime >= endAt) {
-        el.currentTime = startAt;
-      }
-      await el.play();
-      setIsStoryAudioPlaying(true);
-    } catch {
-      setIsStoryAudioPlaying(false);
-      triggerShareToast('Could not play Cycle audio.');
+    const startAt = attachedAudio.startSeconds || 0;
+    const maxClip = clampCycleMusicDuration(attachedAudio.clipDurationSeconds || 30);
+    const endAt = startAt + maxClip;
+    if (el.currentTime < startAt || el.currentTime >= endAt) {
+      el.currentTime = startAt;
     }
-  }, [attachedAudio, triggerShareToast]);
+    el.play().then(
+      () => setIsStoryAudioPlaying(true),
+      () => setIsStoryAudioPlaying(false),
+    );
+  }, [isPaused, isMuted, attachedAudio?.audioUrl, attachedAudio?.startSeconds, attachedAudio?.clipDurationSeconds]);
 
   const formatTime = (timeStr?: string | number) => {
     if (!timeStr) return '';
@@ -296,14 +300,29 @@ export const CycleStoryViewerModal: React.FC = () => {
     }
   }, [progress, currentItem]);
 
-  // Video-driven progress: sync from the <video> element
+  // Video-driven progress: sync from the <video> element and enforce 60-second hard cap
   const handleVideoTimeUpdate = useCallback(() => {
     const v = videoRef.current;
     if (!v || !v.duration) return;
-    setProgress((v.currentTime / v.duration) * 100);
+    const effectiveDuration = Math.min(v.duration, MAX_CYCLE_DURATION_SECONDS);
+    if (shouldStopCyclePlayback(v.currentTime, effectiveDuration)) {
+      v.pause();
+      if (storyAudioRef.current) {
+        storyAudioRef.current.pause();
+      }
+      setIsStoryAudioPlaying(false);
+      setProgress(100);
+      handleNextSlideRef.current();
+      return;
+    }
+    setProgress(Math.min(100, (v.currentTime / effectiveDuration) * 100));
   }, []);
 
   const handleVideoEnded = useCallback(() => {
+    if (storyAudioRef.current) {
+      storyAudioRef.current.pause();
+    }
+    setIsStoryAudioPlaying(false);
     setProgress(100);
     handleNextSlideRef.current();
   }, []);
@@ -333,13 +352,15 @@ export const CycleStoryViewerModal: React.FC = () => {
     if (!v) return;
     if (currentItem?.mediaType === 'video') {
       v.currentTime = 0;
-      v.muted = isMuted;
-      v.play().catch(() => {
-        v.muted = true;
-        setIsMuted(true);
-        setShowUnmuteHint(true);
-        v.play().catch(() => {});
-      });
+      v.muted = resolveVideoAudioPriority({ hasAddedMusic: Boolean(attachedAudio), userMuted: isMuted }).videoMuted;
+      if (!isPaused) {
+        v.play().catch(() => {
+          v.muted = true;
+          setIsMuted(true);
+          setShowUnmuteHint(true);
+          v.play().catch(() => {});
+        });
+      }
     }
   }, [activeStoryIndex, activeCycleId]);
 
@@ -624,7 +645,8 @@ export const CycleStoryViewerModal: React.FC = () => {
                 onPause={() => setIsStoryAudioPlaying(false)}
                 onEnded={() => setIsStoryAudioPlaying(false)}
                 onTimeUpdate={(e) => {
-                  const endAt = attachedAudio.startSeconds + attachedAudio.clipDurationSeconds;
+                  const maxClip = clampCycleMusicDuration(attachedAudio.clipDurationSeconds || 30);
+                  const endAt = attachedAudio.startSeconds + maxClip;
                   if (e.currentTarget.currentTime >= endAt) {
                     e.currentTarget.pause();
                     e.currentTarget.currentTime = attachedAudio.startSeconds;
@@ -638,16 +660,15 @@ export const CycleStoryViewerModal: React.FC = () => {
                   top: `${Math.max(12, Math.min(85, attachedAudio.visualizerY * 100))}%`,
                   transform: `translate(-50%, -50%) scale(${attachedAudio.visualizerScale})`,
                 }}
-                className="absolute z-30"
+                className="absolute z-30 pointer-events-none"
               >
                 <AnimatedAudioVisualizer
                   styleType={attachedAudio.visualizerStyle}
-                  isPlaying={isStoryAudioPlaying}
+                  isPlaying={isStoryAudioPlaying && !isPaused}
                   showVisualizer={attachedAudio.showVisualizer}
                   showSoundInfo={attachedAudio.showSoundInfo}
                   title={attachedAudio.title}
                   artist={attachedAudio.artist}
-                  onTogglePlay={() => void handleTogglePublishedAudio()}
                 />
               </div>
             </>
@@ -690,23 +711,23 @@ export const CycleStoryViewerModal: React.FC = () => {
                 playsInline
                 muted={resolveVideoAudioPriority({ hasAddedMusic: Boolean(attachedAudio), userMuted: isMuted }).videoMuted}
                 onPlay={() => {
-                  if (attachedAudio && storyAudioRef.current && storyAudioRef.current.paused && !isMuted) {
-                    storyAudioRef.current.currentTime = attachedAudio.startSeconds || 0;
-                    void storyAudioRef.current.play().catch(() => {});
+                  if (attachedAudio && storyAudioRef.current && storyAudioRef.current.paused && !isMuted && !isPaused) {
+                    void storyAudioRef.current.play().then(
+                      () => setIsStoryAudioPlaying(true),
+                      () => setIsStoryAudioPlaying(false),
+                    );
                   }
                 }}
                 onPause={() => {
                   if (storyAudioRef.current && !storyAudioRef.current.paused) {
                     storyAudioRef.current.pause();
                   }
+                  setIsStoryAudioPlaying(false);
                 }}
                 onSeeked={(e) => {
                   if (attachedAudio && storyAudioRef.current) {
                     storyAudioRef.current.currentTime = (attachedAudio.startSeconds || 0) + e.currentTarget.currentTime;
                   }
-                }}
-                onEnded={() => {
-                  if (storyAudioRef.current) storyAudioRef.current.pause();
                 }}
                 onLoadStart={() => setReadyMediaKey(null)}
                 onLoadedData={() => setReadyMediaKey(mediaKey)}
