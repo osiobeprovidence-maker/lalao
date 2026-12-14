@@ -41,6 +41,7 @@ import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { api } from '../../../convex/_generated/api';
 import { Avatar } from '../common/Avatar';
 import { CycleCreativeToolsPanel, type CycleAudioSelection } from './CycleCreativeToolsPanel';
+import { AnimatedAudioVisualizer } from './AnimatedAudioVisualizer';
 import {
   type CycleAudience,
   type EditorTool,
@@ -155,6 +156,20 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   const [isPublishing, setIsPublishing] = useState(false);
   const [editedPreviewUrl, setEditedPreviewUrl] = useState<string | null>(null);
   const [selectedAudio, setSelectedAudio] = useState<CycleAudioSelection | null>(null);
+  const [isPhotoAudioPlaying, setIsPhotoAudioPlaying] = useState(false);
+  const photoAudioRef = useRef<HTMLAudioElement | null>(null);
+  const draggingAudioVizRef = useRef(false);
+
+  // Stop photo audio cleanly when composer closes or audio is removed
+  useEffect(() => {
+    if (!isOpen || !selectedAudio) {
+      if (photoAudioRef.current) {
+        photoAudioRef.current.pause();
+        photoAudioRef.current.currentTime = 0;
+      }
+      setIsPhotoAudioPlaying(false);
+    }
+  }, [isOpen, selectedAudio]);
 
   const selectablePeople = React.useMemo(() => {
     const map = new Map<string, any>();
@@ -314,6 +329,11 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent) => {
+    if (draggingAudioVizRef.current && selectedAudio) {
+      const pt = getNormalizedCoords(e);
+      setSelectedAudio((prev) => (prev ? { ...prev, visualizerX: pt.x, visualizerY: pt.y } : prev));
+      return;
+    }
     if (draggingLayerRef.current) {
       const pt = getNormalizedCoords(e);
       const target = draggingLayerRef.current;
@@ -355,6 +375,10 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   };
 
   const handleCanvasPointerUp = () => {
+    if (draggingAudioVizRef.current) {
+      draggingAudioVizRef.current = false;
+      return;
+    }
     if (draggingLayerRef.current) {
       draggingLayerRef.current = null;
       return;
@@ -586,6 +610,24 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
         audioId: selectedAudio?.id,
         audioUrl: selectedAudio?.audioUrl,
         audioTitle: selectedAudio?.title,
+        creativeElements: selectedAudio
+          ? [
+              {
+                kind: 'audio_visualizer',
+                audioId: selectedAudio.id,
+                title: selectedAudio.title,
+                artist: selectedAudio.creatorName,
+                audioUrl: selectedAudio.audioUrl,
+                startSeconds: selectedAudio.startSeconds,
+                clipDurationSeconds: selectedAudio.clipDurationSeconds,
+                showVisualizer: selectedAudio.showVisualizer,
+                visualizerStyle: selectedAudio.visualizerStyle,
+                visualizerX: selectedAudio.visualizerX,
+                visualizerY: selectedAudio.visualizerY,
+                showSoundInfo: selectedAudio.showSoundInfo,
+              },
+            ]
+          : [],
         audience,
         allowedUserIds,
         excludedUserIds,
@@ -824,6 +866,61 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                     </div>
                   );
                 })}
+
+                {/* Draggable Animated Audio Visualizer & Sound Info Overlay */}
+                {selectedAudio && (
+                  <>
+                    <audio
+                      ref={photoAudioRef}
+                      src={selectedAudio.audioUrl}
+                      className="hidden"
+                      onTimeUpdate={(e) => {
+                        const endAt = selectedAudio.startSeconds + selectedAudio.clipDurationSeconds;
+                        if (e.currentTarget.currentTime >= endAt) {
+                          e.currentTarget.pause();
+                          e.currentTarget.currentTime = selectedAudio.startSeconds;
+                          setIsPhotoAudioPlaying(false);
+                        }
+                      }}
+                      onEnded={() => setIsPhotoAudioPlaying(false)}
+                    />
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        draggingAudioVizRef.current = true;
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const el = photoAudioRef.current;
+                        if (!el) return;
+                        if (isPhotoAudioPlaying) {
+                          el.pause();
+                          setIsPhotoAudioPlaying(false);
+                        } else {
+                          el.currentTime = selectedAudio.startSeconds || 0;
+                          void el.play();
+                          setIsPhotoAudioPlaying(true);
+                        }
+                      }}
+                      style={{
+                        left: `${(selectedAudio.visualizerX ?? 0.5) * 100}%`,
+                        top: `${(selectedAudio.visualizerY ?? 0.78) * 100}%`,
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      className="absolute z-20 cursor-move"
+                      title="Drag to reposition · Tap to play/pause audio"
+                    >
+                      <AnimatedAudioVisualizer
+                        styleType={selectedAudio.visualizerStyle}
+                        isPlaying={isPhotoAudioPlaying}
+                        showVisualizer={selectedAudio.showVisualizer}
+                        showSoundInfo={selectedAudio.showSoundInfo}
+                        title={selectedAudio.title}
+                        artist={selectedAudio.creatorName}
+                      />
+                    </div>
+                  </>
+                )}
 
                 {/* Draggable Text Layers */}
                 {snapshot.texts.map((t) => {

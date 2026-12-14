@@ -22,13 +22,17 @@ import { api } from '../../../convex/_generated/api';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { validateCycleLinkUrl } from '../../utils/cycleEditorEngine';
+import {
+  AUDIO_DISCOVERY_TABS,
+  AUDIO_VISUALIZER_STYLES,
+  filterAudioTracks,
+  formatAudioTime,
+  clampAudioSegment,
+  type AudioDiscoveryTab,
+  type CycleAudioConfig,
+} from '../../utils/cycleAudioExperience';
 
-export interface CycleAudioSelection {
-  id: string;
-  title: string;
-  creatorName: string;
-  audioUrl: string;
-}
+export type CycleAudioSelection = CycleAudioConfig;
 
 interface CycleCreativeToolsPanelProps {
   onInsertSticker: (emoji: string) => void;
@@ -139,7 +143,17 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
 
   // Audio Library + Upload + Record state
   const [audioSearch, setAudioSearch] = useState('');
+  const [audioTab, setAudioTab] = useState<AudioDiscoveryTab>('for_you');
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [audioProgress, setAudioProgress] = useState(0);
+  const [recentAudioIds, setRecentAudioIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('lalao_recent_audio_ids');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const [uploadingAudio, setUploadingAudio] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -165,6 +179,10 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
     return () => {
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+      if (audioPreviewRef.current) {
+        audioPreviewRef.current.pause();
+        audioPreviewRef.current.src = '';
+      }
     };
   }, [recordedUrl]);
 
@@ -269,11 +287,25 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
         durationSeconds: durationSec,
         isPublic: true,
       });
-      onSelectAudio({
+      const nextAudio: CycleAudioSelection = {
         id: saved?.id || `aud_${Date.now()}`,
         title: title.slice(0, 60) || 'My Audio',
         creatorName: 'You',
         audioUrl,
+        durationSeconds: durationSec || 30,
+        startSeconds: 0,
+        clipDurationSeconds: Math.min(15, durationSec || 15),
+        showVisualizer: true,
+        visualizerStyle: 'classic_equalizer',
+        visualizerX: 0.5,
+        visualizerY: 0.78,
+        showSoundInfo: true,
+      };
+      onSelectAudio(nextAudio);
+      setRecentAudioIds((prev) => {
+        const next = [nextAudio.id, ...prev.filter((id) => id !== nextAudio.id)].slice(0, 20);
+        try { localStorage.setItem('lalao_recent_audio_ids', JSON.stringify(next)); } catch {}
+        return next;
       });
       onToast(`Added "${title}" to your Cycle and LaLao Audio Library`);
     } catch (err: any) {
@@ -869,11 +901,26 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
         </div>
       )}
 
-      {/* EXCLUSIVE AUDIO MODE: Library + Upload + Record (Stickers/Emoji/GIFs completely hidden) */}
+      {/* EXCLUSIVE AUDIO MODE 2.0: Discovery Tabs + Preview + Visualizer & Segment Controls + Upload + Record */}
       {activeMode === 'audio' && (
         <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-3">
-          <span className="block text-xs font-bold text-white">LaLao Audio Library</span>
-          <audio ref={audioPreviewRef} className="hidden" onEnded={() => setPlayingAudioId(null)} />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-white">LaLao Audio Library</span>
+            {playingAudioId && (
+              <span className="text-[10px] font-mono text-[#60A5FA]">
+                Playing {formatAudioTime(audioProgress)}
+              </span>
+            )}
+          </div>
+          <audio
+            ref={audioPreviewRef}
+            className="hidden"
+            onTimeUpdate={(e) => setAudioProgress(e.currentTarget.currentTime)}
+            onEnded={() => {
+              setPlayingAudioId(null);
+              setAudioProgress(0);
+            }}
+          />
           <input
             ref={audioFileRef}
             type="file"
@@ -886,18 +933,105 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
             }}
           />
 
+          {/* Attached Sound Controls: Segment, Visualizer Style, Sound Info Toggle */}
           {selectedAudio && (
-            <div className="flex items-center justify-between rounded-lg bg-[#2563EB]/20 border border-[#3B82F6]/40 px-2.5 py-1.5 text-xs">
-              <span className="truncate font-semibold text-white">🎵 {selectedAudio.title}</span>
-              <button
-                type="button"
-                onClick={() => onSelectAudio(null)}
-                className="text-rose-300 hover:text-rose-200 text-[11px] font-bold ml-2 cursor-pointer"
-              >
-                Remove
-              </button>
+            <div className="rounded-xl bg-[#2563EB]/15 border border-[#3B82F6]/40 p-2.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-bold text-white">
+                  🎵 {selectedAudio.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectAudio(null)}
+                  className="text-rose-300 hover:text-rose-200 text-[11px] font-bold cursor-pointer shrink-0"
+                >
+                  Remove
+                </button>
+              </div>
+
+              {/* Start Position & Clip Duration */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px] text-white/70">
+                  <span>Start: {formatAudioTime(selectedAudio.startSeconds)}</span>
+                  <span>Clip: {selectedAudio.clipDurationSeconds}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, (selectedAudio.durationSeconds || 30) - selectedAudio.clipDurationSeconds)}
+                  value={selectedAudio.startSeconds}
+                  onChange={(e) => {
+                    const clamped = clampAudioSegment(
+                      selectedAudio.durationSeconds || 30,
+                      Number(e.target.value),
+                      selectedAudio.clipDurationSeconds,
+                    );
+                    onSelectAudio({ ...selectedAudio, ...clamped });
+                  }}
+                  className="w-full accent-[#2563EB]"
+                />
+              </div>
+
+              {/* Visualizer Style Selector */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-white/70">
+                  <span>Audio Visualizer</span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectAudio({ ...selectedAudio, showVisualizer: !selectedAudio.showVisualizer })}
+                    className="font-bold text-[#60A5FA] cursor-pointer"
+                  >
+                    {selectedAudio.showVisualizer ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                {selectedAudio.showVisualizer && (
+                  <div className="grid grid-cols-3 gap-1">
+                    {AUDIO_VISUALIZER_STYLES.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => onSelectAudio({ ...selectedAudio, visualizerStyle: st.id })}
+                        className={`py-1 px-1.5 rounded-lg text-[10px] font-semibold cursor-pointer truncate ${
+                          selectedAudio.visualizerStyle === st.id
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-black/30 text-white/70 hover:bg-black/50'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Sound Info on Photo Toggle */}
+              <label className="flex items-center justify-between text-[11px] text-white/80 cursor-pointer">
+                <span>Show sound title on photo</span>
+                <input
+                  type="checkbox"
+                  checked={selectedAudio.showSoundInfo}
+                  onChange={(e) => onSelectAudio({ ...selectedAudio, showSoundInfo: e.target.checked })}
+                  className="accent-[#2563EB]"
+                />
+              </label>
             </div>
           )}
+
+          {/* Discovery Tabs: For You | Trending | My Sounds | Uploaded | Recent */}
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {AUDIO_DISCOVERY_TABS.map((dt) => (
+              <button
+                key={dt.id}
+                type="button"
+                onClick={() => setAudioTab(dt.id)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer ${
+                  audioTab === dt.id ? 'bg-[#2563EB] text-white' : 'bg-white/5 text-white/65 hover:bg-white/10'
+                }`}
+              >
+                {dt.label}
+              </button>
+            ))}
+          </div>
 
           {/* 1. Search & Upload Audio */}
           <div className="flex gap-1.5">
@@ -905,7 +1039,7 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
               type="search"
               value={audioSearch}
               onChange={(e) => setAudioSearch(e.target.value)}
-              placeholder="Search audio library..."
+              placeholder="Search song, sound, or artist..."
               className="flex-1 rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
             />
             <button
@@ -925,7 +1059,7 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
               <span className="text-[11px] font-semibold text-white/75">Record Audio</span>
               {isRecording && (
                 <span className="text-[11px] font-mono text-rose-400">
-                  ● {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}
+                  ● {formatAudioTime(recordingSeconds)}
                 </span>
               )}
             </div>
@@ -986,12 +1120,21 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
 
           {/* 3. Shared Library Tracks */}
           <div className="max-h-36 overflow-y-auto space-y-1">
-            {(audioLibrary ?? []).length === 0 ? (
-              <p className="text-[11px] text-white/50 text-center py-3">
-                No audio tracks yet. Upload or record audio to add to the LaLao Audio Library.
-              </p>
-            ) : (
-              (audioLibrary ?? []).map((track: any) => (
+            {(() => {
+              const filteredTracks = filterAudioTracks({
+                tracks: audioLibrary ?? [],
+                tab: audioTab,
+                query: audioSearch,
+                recentIds: recentAudioIds,
+              });
+              if (filteredTracks.length === 0) {
+                return (
+                  <p className="text-[11px] text-white/50 text-center py-3">
+                    No audio tracks found. Upload or record audio to add to the LaLao Audio Library.
+                  </p>
+                );
+              }
+              return filteredTracks.map((track: any) => (
                 <div
                   key={track.id}
                   className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-1.5"
@@ -1009,31 +1152,48 @@ export const CycleCreativeToolsPanel: React.FC<CycleCreativeToolsPanelProps> = (
                         setPlayingAudioId(track.id);
                       }
                     }}
-                    className="p-1 rounded-full bg-white/10 text-white cursor-pointer"
+                    className="p-1.5 rounded-full bg-white/10 text-white cursor-pointer"
+                    aria-label={playingAudioId === track.id ? 'Pause preview' : 'Play preview'}
                   >
                     {playingAudioId === track.id ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                   </button>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-white truncate">{track.title}</p>
-                    <p className="text-[10px] text-white/50 truncate">{track.creatorName}</p>
+                    <p className="text-[10px] text-white/50 truncate">
+                      {track.creatorName}{track.durationSeconds ? ` · ${formatAudioTime(track.durationSeconds)}` : ''}
+                    </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const dur = track.durationSeconds || 30;
                       onSelectAudio({
                         id: track.id,
                         title: track.title,
                         creatorName: track.creatorName,
                         audioUrl: track.audioUrl,
-                      })
-                    }
-                    className="px-2 py-1 rounded-md bg-[#2563EB] text-[10px] font-bold text-white cursor-pointer"
+                        durationSeconds: dur,
+                        startSeconds: 0,
+                        clipDurationSeconds: Math.min(15, dur),
+                        showVisualizer: true,
+                        visualizerStyle: 'classic_equalizer',
+                        visualizerX: 0.5,
+                        visualizerY: 0.78,
+                        showSoundInfo: true,
+                      });
+                      setRecentAudioIds((prev) => {
+                        const next = [track.id, ...prev.filter((id) => id !== track.id)].slice(0, 20);
+                        try { localStorage.setItem('lalao_recent_audio_ids', JSON.stringify(next)); } catch {}
+                        return next;
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-[#2563EB] text-[10px] font-bold text-white cursor-pointer"
                   >
                     Use
                   </button>
                 </div>
-              ))
-            )}
+              ));
+            })()}
           </div>
         </div>
       )}
