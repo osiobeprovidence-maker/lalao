@@ -530,7 +530,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
           pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
           groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
-          admin.from('messages').select('*').in('conversationId', convIds).or('isDeleted.is.null,isDeleted.eq.false').order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
+          admin.from('messages').select('*').in('conversationId', convIds).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
         ]);
 
         const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
@@ -546,6 +546,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         const msgsByConv = new Map<string, any[]>();
         const nowMs = Date.now();
         for (const m of msgsRes.data ?? []) {
+          if (m.isDeleted === true) continue;
           if (typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs) continue;
           const cid = String(m.conversationId);
           const arr = msgsByConv.get(cid) ?? [];
@@ -698,7 +699,6 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           .from('messages')
           .select('*')
           .eq('conversationId', conversationId)
-          .or('isDeleted.is.null,isDeleted.eq.false')
           .order('createdAt', { ascending: false })
           .limit(limit);
         if (beforeMs !== null) {
@@ -708,7 +708,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         if (error) return jsonError(error.message || 'Could not load messages.', 400);
         const nowMs = Date.now();
         const rows = (Array.isArray(data) ? data : []).filter(
-          (m: any) => !(typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs),
+          (m: any) => m.isDeleted !== true && !(typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs),
         );
         return Response.json(rows.reverse().map((m: any) => ({
           id: m.id || m._id,
