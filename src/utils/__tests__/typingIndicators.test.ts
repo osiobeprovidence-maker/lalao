@@ -100,3 +100,18 @@ test('6. Discover People promotional banner is removed from MessagesView', () =>
   assert.ok(!src.includes('banner-discover-people'), 'banner-discover-people must be removed from MessagesView');
   assert.ok(!src.includes('Connect and follow new members in your community'), 'Discover People promo copy must be removed');
 });
+
+test('7. Compact preview shows "Typing..." while header shows "<Name> is typing..."', () => {
+  const typers = [{ userId: 'u_a', name: 'Providence Osiobe', updatedAt: Date.now() }];
+  assert.equal(formatTypingStatusText(typers, { compact: true }), 'Typing...');
+  assert.equal(formatTypingStatusText(typers), 'Providence is typing...');
+});
+
+test('8. Realtime client uses dedicated non-Firebase-JWT client and ref-counted singleton store', () => {
+  const supaSrc = fs.readFileSync(path.join(ROOT, 'src/lib/supabase.ts'), 'utf8');
+  const rtSrc = fs.readFileSync(path.join(ROOT, 'src/lib/realtimeTyping.ts'), 'utf8');
+  assert.ok(supaSrc.includes('let realtimeClient: SupabaseClient | null = null;'), 'Must use dedicated realtimeClient');
+  assert.ok(rtSrc.includes('class TypingRealtimeStore'), 'Must use shared singleton TypingRealtimeStore');
+  assert.ok(rtSrc.includes('entry.refCount'), 'Must ref-count channels so MessagesView and ChatModal never tear each other down');
+  assert.ok(rtSrc.includes("status === 'SUBSCRIBED'"), 'Must track SUBSCRIBED state and flush pending payload');
+});

@@ -110,9 +110,8 @@ export function formatTypingStatusText(
   options?: { compact?: boolean },
 ): string | null {
   if (!typers || typers.length === 0) return null;
-  if (options?.compact && typers.length === 1) {
-    const firstName = typers[0].name.split(/\s+/)[0] || typers[0].name;
-    return `${firstName} is typing...`;
+  if (options?.compact) {
+    return typers.length === 1 ? 'Typing...' : 'Several people are typing...';
   }
   if (typers.length === 1) {
     const firstName = typers[0].name.split(/\s+/)[0] || typers[0].name;
