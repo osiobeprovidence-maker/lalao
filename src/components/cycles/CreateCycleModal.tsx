@@ -74,6 +74,7 @@ import {
   validateCycleLinkUrl,
   drawShapeOnContext,
   renderEditedImageToBlob,
+  isAnimatedStickerUrl,
 } from '../../utils/cycleEditorEngine';
 
 interface CreateCycleModalProps {
@@ -692,25 +693,38 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
         audioId: selectedAudio?.id,
         audioUrl: selectedAudio?.audioUrl,
         audioTitle: selectedAudio?.title,
-        creativeElements: selectedAudio
-          ? [
-              {
-                kind: 'audio_visualizer',
-                audioId: selectedAudio.id,
-                title: selectedAudio.title,
-                artist: selectedAudio.creatorName,
-                audioUrl: selectedAudio.audioUrl,
-                startSeconds: selectedAudio.startSeconds,
-                clipDurationSeconds: selectedAudio.clipDurationSeconds,
-                showVisualizer: selectedAudio.showVisualizer,
-                visualizerStyle: selectedAudio.visualizerStyle,
-                visualizerX: selectedAudio.visualizerX,
-                visualizerY: selectedAudio.visualizerY,
-                visualizerScale: clampVisualizerScale(selectedAudio.visualizerScale ?? 1),
-                showSoundInfo: selectedAudio.showSoundInfo,
-              },
-            ]
-          : [],
+        creativeElements: [
+          ...(selectedAudio
+            ? [
+                {
+                  kind: 'audio_visualizer',
+                  audioId: selectedAudio.id,
+                  title: selectedAudio.title,
+                  artist: selectedAudio.creatorName,
+                  audioUrl: selectedAudio.audioUrl,
+                  startSeconds: selectedAudio.startSeconds,
+                  clipDurationSeconds: selectedAudio.clipDurationSeconds,
+                  showVisualizer: selectedAudio.showVisualizer,
+                  visualizerStyle: selectedAudio.visualizerStyle,
+                  visualizerX: selectedAudio.visualizerX,
+                  visualizerY: selectedAudio.visualizerY,
+                  visualizerScale: clampVisualizerScale(selectedAudio.visualizerScale ?? 1),
+                  showSoundInfo: selectedAudio.showSoundInfo,
+                },
+              ]
+            : []),
+          ...snapshot.stickers
+            .filter((st) => st.imageUrl && (activeMedia.type === 'video' || isAnimatedStickerUrl(st.imageUrl)))
+            .map((st) => ({
+              kind: 'animated_sticker',
+              id: st.id,
+              imageUrl: st.imageUrl,
+              x: st.x,
+              y: st.y,
+              scale: st.scale,
+              rotation: st.rotation,
+            })),
+        ],
         audience,
         allowedUserIds,
         excludedUserIds,

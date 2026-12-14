@@ -706,6 +706,28 @@ export const CycleStoryViewerModal: React.FC = () => {
               </div>
             </>
           )}
+          {/* Live Animated GIF/WebP Sticker Overlays */}
+          {Array.isArray((currentItem as any)?.creativeElements) &&
+            (currentItem as any).creativeElements
+              .filter((el: any) => el?.kind === 'animated_sticker' && typeof el?.imageUrl === 'string')
+              .map((st: any, idx: number) => (
+                <div
+                  key={st.id || `anim-sticker-${idx}`}
+                  style={{
+                    left: `${Math.max(5, Math.min(95, Number(st.x ?? 0.5) * 100))}%`,
+                    top: `${Math.max(5, Math.min(95, Number(st.y ?? 0.5) * 100))}%`,
+                    transform: `translate(-50%, -50%) rotate(${Number(st.rotation ?? 0)}deg) scale(${Number(st.scale ?? 1)})`,
+                  }}
+                  className="absolute z-30 pointer-events-none select-none"
+                >
+                  <img
+                    src={st.imageUrl}
+                    alt="Animated sticker"
+                    draggable={false}
+                    className="w-24 h-24 object-contain"
+                  />
+                </div>
+              ))}
           {currentItem.mediaType === 'image' && currentItem.mediaUrl ? (
             <div className="w-full h-full relative flex items-center justify-center">
               <img
