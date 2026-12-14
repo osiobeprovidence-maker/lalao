@@ -190,8 +190,17 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
     if (el) {
       el.pause();
       el.src = selectedAudio.audioUrl;
+      el.muted = isMuted;
+      el.currentTime = selectedAudio.startSeconds || 0;
       el.load();
-      setIsPhotoAudioPlaying(false);
+      if (!isMuted && isPlaying) {
+        el.play().then(
+          () => setIsPhotoAudioPlaying(true),
+          () => setIsPhotoAudioPlaying(false),
+        );
+      } else {
+        setIsPhotoAudioPlaying(false);
+      }
     }
   }, [isOpen, selectedAudio?.audioUrl]);
 
@@ -939,10 +948,21 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                         onClick={() => {
                           if (!videoRef.current) return;
                           if (videoRef.current.paused) {
-                            void videoRef.current.play();
+                            void videoRef.current.play().catch(() => {});
+                            if (selectedAudio && photoAudioRef.current && !isMuted) {
+                              photoAudioRef.current.muted = false;
+                              void photoAudioRef.current.play().then(
+                                () => setIsPhotoAudioPlaying(true),
+                                () => setIsPhotoAudioPlaying(false),
+                              );
+                            }
                             setIsPlaying(true);
                           } else {
                             videoRef.current.pause();
+                            if (photoAudioRef.current && !photoAudioRef.current.paused) {
+                              photoAudioRef.current.pause();
+                            }
+                            setIsPhotoAudioPlaying(false);
                             setIsPlaying(false);
                           }
                         }}
@@ -953,7 +973,30 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                       </button>
                       <button
                         type="button"
-                        onClick={() => setIsMuted((m) => !m)}
+                        onClick={() => {
+                          const nextMuted = !isMuted;
+                          setIsMuted(nextMuted);
+                          const priority = resolveVideoAudioPriority({
+                            hasAddedMusic: Boolean(selectedAudio),
+                            userMuted: nextMuted,
+                          });
+                          if (videoRef.current) {
+                            videoRef.current.muted = priority.videoMuted;
+                            if (!priority.videoMuted) videoRef.current.volume = 1;
+                          }
+                          if (photoAudioRef.current && selectedAudio) {
+                            photoAudioRef.current.muted = !priority.playAddedMusic;
+                            if (priority.playAddedMusic && isPlaying) {
+                              void photoAudioRef.current.play().then(
+                                () => setIsPhotoAudioPlaying(true),
+                                () => setIsPhotoAudioPlaying(false),
+                              );
+                            } else {
+                              photoAudioRef.current.pause();
+                              setIsPhotoAudioPlaying(false);
+                            }
+                          }
+                        }}
                         aria-label={isMuted ? 'Unmute video' : 'Mute video'}
                         className="p-2 rounded-full bg-black/60 hover:bg-black/80 text-white cursor-pointer"
                       >

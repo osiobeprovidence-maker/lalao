@@ -534,7 +534,24 @@ export const CycleStoryViewerModal: React.FC = () => {
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setIsPaused((p) => !p);
+                const nextPaused = !isPaused;
+                setIsPaused(nextPaused);
+                if (nextPaused) {
+                  if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+                  if (storyAudioRef.current && !storyAudioRef.current.paused) storyAudioRef.current.pause();
+                  setIsStoryAudioPlaying(false);
+                } else {
+                  if (videoRef.current && videoRef.current.paused) {
+                    void videoRef.current.play().catch(() => {});
+                  }
+                  if (attachedAudio?.audioUrl && storyAudioRef.current && !isMuted) {
+                    storyAudioRef.current.muted = false;
+                    void storyAudioRef.current.play().then(
+                      () => setIsStoryAudioPlaying(true),
+                      () => setIsStoryAudioPlaying(false),
+                    );
+                  }
+                }
               }}
               aria-label={isPaused ? 'Resume story' : 'Pause story'}
               className="w-8 h-8 rounded-full bg-black/55 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-xs flex items-center justify-center text-white cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
@@ -547,8 +564,8 @@ export const CycleStoryViewerModal: React.FC = () => {
               )}
             </button>
 
-            {/* Mute/Unmute Button for Videos */}
-            {currentItem.mediaType === 'video' && (
+            {/* Mute/Unmute Button for Videos & Audio Cycles */}
+            {(currentItem.mediaType === 'video' || Boolean(attachedAudio?.audioUrl)) && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -556,12 +573,28 @@ export const CycleStoryViewerModal: React.FC = () => {
                   const next = !isMuted;
                   setIsMuted(next);
                   setShowUnmuteHint(false);
+                  const priority = resolveVideoAudioPriority({
+                    hasAddedMusic: Boolean(attachedAudio?.audioUrl),
+                    userMuted: next,
+                  });
                   if (videoRef.current) {
-                    videoRef.current.muted = next;
-                    if (!next) videoRef.current.volume = 1;
+                    videoRef.current.muted = priority.videoMuted;
+                    if (!priority.videoMuted) videoRef.current.volume = 1;
+                  }
+                  if (storyAudioRef.current && attachedAudio?.audioUrl) {
+                    storyAudioRef.current.muted = !priority.playAddedMusic;
+                    if (priority.playAddedMusic && !isPaused) {
+                      void storyAudioRef.current.play().then(
+                        () => setIsStoryAudioPlaying(true),
+                        () => setIsStoryAudioPlaying(false),
+                      );
+                    } else {
+                      storyAudioRef.current.pause();
+                      setIsStoryAudioPlaying(false);
+                    }
                   }
                 }}
-                aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
                 className="w-8 h-8 rounded-full bg-black/55 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-xs flex items-center justify-center text-white cursor-pointer transition-colors mr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
                 title={isMuted ? 'Unmute' : 'Mute'}
               >
