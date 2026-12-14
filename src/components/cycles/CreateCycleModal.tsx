@@ -130,6 +130,7 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   const [stage, setStage] = useState<ComposerStage>('pick');
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
+  const activeMedia = mediaItems[activeMediaIdx] ?? null;
 
   // Editor state + undo/redo history
   const [history, setHistory] = useState<CycleEditorHistory>(() => createInitialHistory());
@@ -261,8 +262,6 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
   };
 
   const snapshot = history.present;
-  const activeMedia = mediaItems[activeMediaIdx] ?? null;
-
   // Trigger native file picker immediately when opened with no media yet
   useEffect(() => {
     if (isOpen && mediaItems.length === 0) {
