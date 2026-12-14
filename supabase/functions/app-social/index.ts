@@ -670,12 +670,38 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         if (!conversationId) return jsonError('Conversation ID is required.', 400);
         const limit = Math.min(100, Math.max(1, Number(args.limit ?? 50)));
         const beforeMs = typeof args.beforeMs === 'number' ? args.beforeMs : null;
-        const { data, error } = await admin.rpc('get_lalao_conversation_messages', {
-          p_caller_id: currentUser._id,
-          p_conversation_id: conversationId,
-          p_limit: limit,
-          p_before_ms: beforeMs,
-        });
+
+        // Verify caller is a member of this conversation
+        const { data: conv } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId,pageB')
+          .eq('_id', conversationId)
+          .maybeSingle();
+        if (!conv) return jsonError('Conversation not found.', 404);
+        const isDirectMember = conv.userA === currentUser._id || conv.userB === currentUser._id;
+        let isAuthorized = isDirectMember;
+        if (!isAuthorized && conv.groupChatId) {
+          const { data: gm } = await admin
+            .from('groupMembers')
+            .select('_id')
+            .eq('groupId', conv.groupChatId)
+            .eq('userId', currentUser._id)
+            .limit(1);
+          isAuthorized = Array.isArray(gm) && gm.length > 0;
+        }
+        if (!isAuthorized) return jsonError('Not authorized to view this conversation.', 403);
+
+        let q = admin
+          .from('messages')
+          .select('*')
+          .eq('conversationId', conversationId)
+          .neq('isDeleted', true)
+          .order('createdAt', { ascending: false })
+          .limit(limit);
+        if (beforeMs !== null) {
+          q = q.lt('createdAt', beforeMs);
+        }
+        const { data, error } = await q;
         if (error) return jsonError(error.message || 'Could not load messages.', 400);
         const nowMs = Date.now();
         const rows = (Array.isArray(data) ? data : []).filter(
@@ -822,6 +848,36 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         });
         if (error) return jsonError(error.message || 'Could not send message. Please try again.', 400);
         if (typeof data !== 'string') return jsonError('Could not send message. Please try again.', 500);
+
+        // Apply sender's exact Disappearing Messages setting (Off => null / never expires)
+        const dMode = String((currentUser as any).disappearingMode || 'off');
+        const sentNow = Date.now();
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        let expiresAt: number | null = null;
+        if (dMode === '24_hours') {
+          expiresAt = sentNow + DAY_MS;
+        } else if (dMode === '7_days') {
+          expiresAt = sentNow + 7 * DAY_MS;
+        } else if (dMode === '1_month') {
+          const d = new Date(sentNow);
+          const nextM = d.getUTCMonth() + 1;
+          const targetYear = d.getUTCFullYear() + Math.floor(nextM / 12);
+          const normM = nextM % 12;
+          const maxDay = new Date(Date.UTC(targetYear, normM + 1, 0)).getUTCDate();
+          expiresAt = Date.UTC(
+            targetYear,
+            normM,
+            Math.min(d.getUTCDate(), maxDay),
+            d.getUTCHours(),
+            d.getUTCMinutes(),
+            d.getUTCSeconds(),
+            d.getUTCMilliseconds(),
+          );
+        }
+        if (expiresAt !== null) {
+          await admin.from('messages').update({ expiresAt }).eq('_id', data).then(() => null, () => null);
+        }
+
         return Response.json({ messageId: data });
       }
 
@@ -864,6 +920,35 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           p_conversation_id: conversationId,
         });
         if (error) return jsonError(error.message || 'Could not mark conversation as read. Please try again.', 400);
+
+        // If the other party's disappearingMode is 'after_read', expire their read messages now (both sides).
+        // Off, 24_hours, 7_days, and 1_month messages are NEVER touched by reading.
+        const { data: convMeta } = await admin
+          .from('conversations')
+          .select('userA,userB,groupChatId')
+          .eq('_id', conversationId)
+          .maybeSingle();
+        if (convMeta && !convMeta.groupChatId) {
+          const otherUserId = convMeta.userA === currentUser._id ? convMeta.userB : convMeta.userA;
+          if (otherUserId) {
+            const { data: otherUser } = await admin
+              .from('users')
+              .select('disappearingMode')
+              .eq('_id', otherUserId)
+              .maybeSingle();
+            if (otherUser?.disappearingMode === 'after_read') {
+              await admin
+                .from('messages')
+                .update({ expiresAt: Date.now() })
+                .eq('conversationId', conversationId)
+                .eq('senderId', otherUserId)
+                .eq('isRead', true)
+                .is('expiresAt', null)
+                .then(() => null, () => null);
+            }
+          }
+        }
+
         return Response.json({ conversationId: data });
       }
 
