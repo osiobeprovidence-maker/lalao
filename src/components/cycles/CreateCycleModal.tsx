@@ -1341,9 +1341,9 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
       {stage === 'publish' && activeMedia && (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto max-w-3xl grid grid-cols-1 md:grid-cols-12 gap-5">
-            {/* Left Column: Edited Media Preview */}
-            <div className="md:col-span-5 flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#12131A] p-4">
-              <div className="w-44 md:w-52 aspect-[9/16] rounded-xl overflow-hidden bg-black border border-white/10">
+            {/* Left Column: Edited Media Preview + Read-Only Caption & Audio Summary */}
+            <div className="md:col-span-5 flex flex-col items-center justify-center gap-3 rounded-2xl border border-white/10 bg-[#12131A] p-4">
+              <div className="relative w-44 md:w-52 aspect-[9/16] rounded-xl overflow-hidden bg-black border border-white/10">
                 {activeMedia.type === 'image' ? (
                   <img
                     src={editedPreviewUrl || activeMedia.url}
@@ -1358,7 +1358,17 @@ export const CreateCycleModal: React.FC<CreateCycleModalProps> = ({ isOpen, onCl
                     className="w-full h-full object-contain"
                   />
                 )}
+                {selectedAudio && (
+                  <div className="absolute bottom-2 inset-x-2 rounded-lg bg-black/70 backdrop-blur-sm border border-white/15 px-2 py-1 text-[10px] font-semibold text-white truncate text-center">
+                    🎵 {selectedAudio.title}
+                  </div>
+                )}
               </div>
+              {caption.trim() && (
+                <p className="w-full text-center text-xs text-white/80 line-clamp-3 px-2">
+                  {caption.trim()}
+                </p>
+              )}
             </div>
 
             {/* Right Column: Minimal Audience Selection + Post Cycle (Caption already entered in Stage 1) */}
