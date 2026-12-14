@@ -261,6 +261,18 @@ export function drawShapeOnContext(
  * Composites the edited image (flip, rotation, aspect-ratio preserved on 9:16 canvas)
  * together with all pen/eraser strokes, shapes, stickers, and text layers into a PNG Blob.
  */
+export function isAnimatedStickerUrl(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('.gif') ||
+    lower.includes('image/gif') ||
+    lower.includes('giphy.com') ||
+    lower.includes('tenor.com') ||
+    lower.includes('.webp')
+  );
+}
+
 export async function renderEditedImageToBlob(
   imageUrl: string,
   snapshot: CycleEditorSnapshot,
@@ -337,8 +349,12 @@ export async function renderEditedImageToBlob(
     drawShapeOnContext(ctx, shape, outputWidth, outputHeight);
   }
 
-  // 5. Draw stickers (both image stickers and Unicode emojis)
+  // 5. Draw stickers (static image stickers and Unicode emojis; animated GIF/WebP stickers
+  // are preserved as live overlays in creativeElements so they stay animated after publish)
   for (const sticker of snapshot.stickers) {
+    if (sticker.imageUrl && isAnimatedStickerUrl(sticker.imageUrl)) {
+      continue;
+    }
     ctx.save();
     ctx.translate(sticker.x * outputWidth, sticker.y * outputHeight);
     ctx.rotate((sticker.rotation * Math.PI) / 180);
