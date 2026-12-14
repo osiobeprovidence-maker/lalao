@@ -45,10 +45,20 @@ function isConversationMessageVisible(
     return true;
   }
 
+  // If the message already has an explicit per-message expiresAt timestamp, honor it directly.
+  if (typeof message.expiresAt === "number" && message.expiresAt > 0) {
+    return now < message.expiresAt;
+  }
+
   const mode = user.disappearingMode;
   if (!mode || mode === "off") return true;
   if (mode === "after_read") {
     return !(message.isRead && message.readAt && now - message.readAt > 60_000);
+  }
+
+  // Never retroactively hide older messages that were sent before disappearing messages was enabled.
+  if (typeof user.disappearingUpdatedAt === "number" && message.createdAt < user.disappearingUpdatedAt) {
+    return true;
   }
 
   let duration = 0;

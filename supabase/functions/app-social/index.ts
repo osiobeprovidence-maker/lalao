@@ -937,9 +937,12 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
               .eq('_id', otherUserId)
               .maybeSingle();
             if (otherUser?.disappearingMode === 'after_read') {
+              // Give a 60-second grace period after first read ("shortly after") so the recipient
+              // can actually read the message before it expires on both sides.
+              const AFTER_READ_GRACE_MS = 60 * 1000;
               await admin
                 .from('messages')
-                .update({ expiresAt: Date.now() })
+                .update({ expiresAt: Date.now() + AFTER_READ_GRACE_MS })
                 .eq('conversationId', conversationId)
                 .eq('senderId', otherUserId)
                 .eq('isRead', true)
