@@ -40,6 +40,7 @@ import { NotificationListener } from './components/notifications/NotificationLis
 import { CommentsModal } from './components/common/CommentsModal';
 import { NotificationsModal } from './components/common/NotificationsModal';
 import { AuthPromptModal } from './components/common/AuthPromptModal';
+import { AuthRequiredGate } from './components/common/AuthRequiredGate';
 import { PermissionPromptModal } from './components/permissions/PermissionPromptModal';
 import { DevicePermissionsModal } from './components/permissions/DevicePermissionsModal';
 import { CartDrawer } from './components/shop/CartDrawer';
@@ -524,20 +525,37 @@ const LalaoAppContent: React.FC = () => {
                 <DiscoverView />
               </div>
             )}
-            {activeTab === 'recent-searches' && isAuthenticated && (
-              <div key="tab-recent-searches" className="animate-in fade-in duration-200 w-full bg-transparent">
-                <RecentSearchesPage />
+            {activeTab === 'rooms' && (
+              <div key="tab-rooms" className="animate-in fade-in duration-200 w-full bg-transparent pb-24">
+                <LiveRoomsView />
               </div>
+            )}
+            {activeTab === 'recent-searches' && (
+              isAuthenticated ? (
+                <div key="tab-recent-searches" className="animate-in fade-in duration-200 w-full bg-transparent">
+                  <RecentSearchesPage />
+                </div>
+              ) : (
+                <AuthRequiredGate feature="recent-searches" />
+              )
             )}
             {activeTab === 'messages' && (
-              <div key="tab-messages" className="animate-in fade-in duration-200 flex min-h-[100dvh] w-full flex-col bg-transparent">
-                <MessagesView />
-              </div>
+              isAuthenticated ? (
+                <div key="tab-messages" className="animate-in fade-in duration-200 flex min-h-[100dvh] w-full flex-col bg-transparent">
+                  <MessagesView />
+                </div>
+              ) : (
+                <AuthRequiredGate feature="messages" />
+              )
             )}
             {activeTab === 'notifications' && (
-              <div key="tab-notifications" className="animate-in fade-in duration-200 w-full bg-transparent">
-                <NotificationsView />
-              </div>
+              isAuthenticated ? (
+                <div key="tab-notifications" className="animate-in fade-in duration-200 w-full bg-transparent">
+                  <NotificationsView />
+                </div>
+              ) : (
+                <AuthRequiredGate feature="notifications" />
+              )
             )}
             {activeTab === 'events' && (
               <div key="tab-events" className="animate-in fade-in duration-200 min-h-full w-full bg-transparent">

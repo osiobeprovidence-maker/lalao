@@ -23,6 +23,8 @@ import {
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { UserIdentity } from '../common/UserIdentity';
+import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
+import { api } from '../../../convex/_generated/api';
 
 export const CycleStoryViewerModal: React.FC = () => {
   const {
@@ -64,6 +66,20 @@ export const CycleStoryViewerModal: React.FC = () => {
 
   const items = activeCycle?.items || [];
   const currentItem = items[activeStoryIndex] || items[0];
+  const { data: liveInsights } = useSocialBackendQuery<{
+    viewers: any[];
+    likers: any[];
+    replies: any[];
+    viewsCount: number;
+    likesCount: number;
+    repliesCount: number;
+  }>(
+    api.social.getDiscoverablePeople,
+    'getStoryInsights',
+    currentItem?.id ? { storyId: currentItem.id } : {},
+    4_000,
+    Boolean(isMyCycle && isViewersSheetOpen && currentItem?.id),
+  );
   const mediaKey = currentItem?.mediaUrl ? `${currentItem.id}:${currentItem.mediaUrl}` : '';
   const hasMedia = Boolean(currentItem?.mediaUrl && (currentItem.mediaType === 'image' || currentItem.mediaType === 'video'));
   const isMediaLoading = hasMedia && readyMediaKey !== mediaKey;
@@ -302,9 +318,12 @@ export const CycleStoryViewerModal: React.FC = () => {
     triggerShareToast(`Link to @${authorName}'s story copied!`);
   };
 
-  const totalViews = currentItem.viewsCount ?? (currentItem.viewers?.length || 0);
-  const totalLikes = currentItem.likesCount ?? 0;
-  const totalReplies = currentItem.repliesCount ?? (currentItem.replies?.length || 0);
+  const realViewers = liveInsights?.viewers ?? currentItem.viewers ?? [];
+  const realLikers = liveInsights?.likers ?? [];
+  const realReplies = liveInsights?.replies ?? currentItem.replies ?? [];
+  const totalViews = liveInsights?.viewsCount ?? currentItem.viewsCount ?? realViewers.length;
+  const totalLikes = liveInsights?.likesCount ?? currentItem.likesCount ?? realLikers.length;
+  const totalReplies = liveInsights?.repliesCount ?? currentItem.repliesCount ?? realReplies.length;
 
   return (
     <div
@@ -946,11 +965,11 @@ export const CycleStoryViewerModal: React.FC = () => {
                 </button>
               </div>
 
-              {/* Tab 1: Viewers List */}
+              {/* Tab 1: Viewers List (Real DB records) */}
               {activeSheetTab === 'viewers' && (
                 <div className="flex-1 overflow-y-auto divide-y divide-white/10 py-2 min-h-[160px]">
-                  {currentItem.viewers && currentItem.viewers.length > 0 ? (
-                    currentItem.viewers.map((viewer) => (
+                  {realViewers.length > 0 ? (
+                    realViewers.map((viewer: any) => (
                       <div
                         key={viewer.id}
                         onClick={() => {
@@ -959,17 +978,17 @@ export const CycleStoryViewerModal: React.FC = () => {
                           setActiveUserProfile({
                             id: viewer.id,
                             name: viewer.name,
-                            username: viewer.name.toLowerCase().replace(/\s+/g, '_'),
+                            username: viewer.username || viewer.name.toLowerCase().replace(/\s+/g, '_'),
                             avatar: viewer.avatar,
                             userType: 'person',
                             isVerified: viewer.isVerified,
                             verificationTier: viewer.verificationTier,
                             verificationStatus: viewer.verificationStatus,
                             verificationExpiresAt: viewer.verificationExpiresAt,
-                            bio: 'Lalao community resident.',
-                            location: 'Nearby',
-                            followersCount: 140,
-                            followingCount: 89,
+                            bio: '',
+                            location: '',
+                            followersCount: 0,
+                            followingCount: 0,
                           });
                         }}
                         className="py-2.5 flex items-center justify-between text-left cursor-pointer hover:bg-white/5 px-2 rounded-xl transition-colors"
@@ -980,7 +999,9 @@ export const CycleStoryViewerModal: React.FC = () => {
                             <p className="text-xs font-bold text-white leading-tight">
                               <UserIdentity user={viewer} className="text-xs font-bold text-white" badgeSize="xs" />
                             </p>
-                            <p className="text-[10px] text-white/65">{viewer?.viewedAt}</p>
+                            <p className="text-[10px] text-white/65">
+                              @{viewer?.username || 'user'}{viewer?.viewedAt ? ` · ${viewer.viewedAt}` : ''}
+                            </p>
                           </div>
                         </div>
                         <span className="text-[10px] px-2.5 py-1 rounded-full bg-white/5 text-white/65 font-medium">
@@ -991,29 +1012,29 @@ export const CycleStoryViewerModal: React.FC = () => {
                   ) : (
                     <div className="py-8 text-center text-xs text-white/65">
                       <Eye className="w-6 h-6 mx-auto mb-2 text-[#5E43F3]" />
-                      No viewers yet. Local residents who view your status will appear here!
+                      No viewers yet. People who view your status will appear here!
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Tab 2: Likes List */}
+              {/* Tab 2: Likes List (Real DB records) */}
               {activeSheetTab === 'likes' && (
                 <div className="flex-1 overflow-y-auto divide-y divide-white/10 py-2 min-h-[160px]">
-                  {totalLikes > 0 ? (
-                    (currentItem.viewers || []).slice(0, totalLikes).map((viewer, idx) => (
+                  {realLikers.length > 0 ? (
+                    realLikers.map((liker: any) => (
                       <div
-                        key={`like_${viewer.id}_${idx}`}
-                        className="py-2.5 flex items-center justify-between text-left px-2 rounded-xl"
+                        key={`like_${liker.id}`}
+                        className="py-2.5 flex items-center justify-between text-left px-2 rounded-xl hover:bg-white/5 transition-colors"
                       >
                         <div className="flex items-center gap-2.5">
-                          <Avatar src={viewer?.avatar} alt={viewer?.name || 'Liker'} size="sm" />
+                          <Avatar src={liker?.avatar} alt={liker?.name || 'Liker'} size="sm" />
                           <div>
                             <p className="text-xs font-bold text-white leading-tight">
-                              <UserIdentity user={viewer} className="text-xs font-bold text-white" badgeSize="xs" />
+                              <UserIdentity user={liker} className="text-xs font-bold text-white" badgeSize="xs" />
                             </p>
-                            <p className="text-[10px] text-white/65 flex items-center gap-1">
-                              <span>❤️ Reacted with love</span>
+                            <p className="text-[10px] text-white/65">
+                              @{liker?.username || 'user'}{liker?.likedAt ? ` · ${liker.likedAt}` : ''}
                             </p>
                           </div>
                         </div>
@@ -1023,31 +1044,31 @@ export const CycleStoryViewerModal: React.FC = () => {
                   ) : (
                     <div className="py-8 text-center text-xs text-white/65">
                       <Heart className="w-6 h-6 mx-auto mb-2 text-[#5E43F3]" />
-                      No heart reactions yet on this status.
+                      No likes yet on this status.
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Tab 3: Replies List */}
+              {/* Tab 3: Replies List (Real DB records) */}
               {activeSheetTab === 'replies' && (
                 <div className="flex-1 overflow-y-auto divide-y divide-white/10 py-2 min-h-[160px]">
-                  {currentItem.replies && currentItem.replies.length > 0 ? (
-                    currentItem.replies.map((reply) => (
+                  {realReplies.length > 0 ? (
+                    realReplies.map((reply: any) => (
                       <div
                         key={reply.id}
                         className="py-3 flex flex-col gap-1.5 px-2 rounded-xl bg-white/5 mb-2 border border-white/10"
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
-                            <Avatar src={reply.user?.avatar} alt={reply.user?.name} size="xs" />
+                            <Avatar src={reply.avatar || reply.user?.avatar} alt={reply.name || reply.user?.name || 'User'} size="xs" />
                             <span className="text-xs font-bold text-white">
-                              <UserIdentity user={reply.user} className="text-xs font-bold text-white" badgeSize="xs" />
+                              <UserIdentity user={reply.user || reply} className="text-xs font-bold text-white" badgeSize="xs" />
                             </span>
                           </div>
                           <span className="text-[10px] text-white/65">{reply.createdAt}</span>
                         </div>
-                        <p className="text-xs text-white/65 pl-7 leading-relaxed">
+                        <p className="text-xs text-white/80 pl-7 leading-relaxed">
                           {reply.text}
                         </p>
                       </div>

@@ -130,8 +130,13 @@ function projectConnectionUser(
   };
 }
 
-export default {
-  fetch: withLalaoAuth(async (request, context) => {
+const ANON_CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'authorization, x-client-info, apikey, content-type',
+  'access-control-allow-methods': 'POST, OPTIONS',
+};
+
+const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
     if (request.method !== 'POST') return jsonError('Method not allowed.', 405);
 
     let body: unknown;
@@ -168,7 +173,7 @@ export default {
       'listActiveTopics', 'listPlatformTopics', 'getMyContentPreferences',
       'saveBulkContentPreferences', 'resetContentPreferences', 'updateUserHomePreference', 'addCustomTopic',
       'listActiveRallies', 'createRally', 'toggleJoinRally',
-      'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'deleteStory',
+      'listActiveCycles', 'createStory', 'createGroupCycle', 'recordStoryInteraction', 'getStoryInsights', 'deleteStory',
       'getCycleSettings', 'updateCycleSettings', 'listCycleAudioLibrary', 'uploadCycleAudio',
       'listUserStickers', 'addUserSticker', 'renameStickerCollection', 'deleteUserSticker',
       'createReport', 'submitCommunitySuggestion',
@@ -665,12 +670,38 @@ export default {
         if (!conversationId) return jsonError('Conversation ID is required.', 400);
         const limit = Math.min(100, Math.max(1, Number(args.limit ?? 50)));
         const beforeMs = typeof args.beforeMs === 'number' ? args.beforeMs : null;
-        const { data, error } = await admin.rpc('get_lalao_conversation_messages', {
-          p_caller_id: currentUser._id,
-          p_conversation_id: conversationId,
-          p_limit: limit,
-          p_before_ms: beforeMs,
-        });
+
+        // Verify caller is a member of this conversation
+        const { data: conv } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId,pageB')
+          .eq('_id', conversationId)
+          .maybeSingle();
+        if (!conv) return jsonError('Conversation not found.', 404);
+        const isDirectMember = conv.userA === currentUser._id || conv.userB === currentUser._id;
+        let isAuthorized = isDirectMember;
+        if (!isAuthorized && conv.groupChatId) {
+          const { data: gm } = await admin
+            .from('groupMembers')
+            .select('_id')
+            .eq('groupId', conv.groupChatId)
+            .eq('userId', currentUser._id)
+            .limit(1);
+          isAuthorized = Array.isArray(gm) && gm.length > 0;
+        }
+        if (!isAuthorized) return jsonError('Not authorized to view this conversation.', 403);
+
+        let q = admin
+          .from('messages')
+          .select('*')
+          .eq('conversationId', conversationId)
+          .neq('isDeleted', true)
+          .order('createdAt', { ascending: false })
+          .limit(limit);
+        if (beforeMs !== null) {
+          q = q.lt('createdAt', beforeMs);
+        }
+        const { data, error } = await q;
         if (error) return jsonError(error.message || 'Could not load messages.', 400);
         const nowMs = Date.now();
         const rows = (Array.isArray(data) ? data : []).filter(
@@ -817,6 +848,36 @@ export default {
         });
         if (error) return jsonError(error.message || 'Could not send message. Please try again.', 400);
         if (typeof data !== 'string') return jsonError('Could not send message. Please try again.', 500);
+
+        // Apply sender's exact Disappearing Messages setting (Off => null / never expires)
+        const dMode = String((currentUser as any).disappearingMode || 'off');
+        const sentNow = Date.now();
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        let expiresAt: number | null = null;
+        if (dMode === '24_hours') {
+          expiresAt = sentNow + DAY_MS;
+        } else if (dMode === '7_days') {
+          expiresAt = sentNow + 7 * DAY_MS;
+        } else if (dMode === '1_month') {
+          const d = new Date(sentNow);
+          const nextM = d.getUTCMonth() + 1;
+          const targetYear = d.getUTCFullYear() + Math.floor(nextM / 12);
+          const normM = nextM % 12;
+          const maxDay = new Date(Date.UTC(targetYear, normM + 1, 0)).getUTCDate();
+          expiresAt = Date.UTC(
+            targetYear,
+            normM,
+            Math.min(d.getUTCDate(), maxDay),
+            d.getUTCHours(),
+            d.getUTCMinutes(),
+            d.getUTCSeconds(),
+            d.getUTCMilliseconds(),
+          );
+        }
+        if (expiresAt !== null) {
+          await admin.from('messages').update({ expiresAt }).eq('_id', data).then(() => null, () => null);
+        }
+
         return Response.json({ messageId: data });
       }
 
@@ -859,6 +920,35 @@ export default {
           p_conversation_id: conversationId,
         });
         if (error) return jsonError(error.message || 'Could not mark conversation as read. Please try again.', 400);
+
+        // If the other party's disappearingMode is 'after_read', expire their read messages now (both sides).
+        // Off, 24_hours, 7_days, and 1_month messages are NEVER touched by reading.
+        const { data: convMeta } = await admin
+          .from('conversations')
+          .select('userA,userB,groupChatId')
+          .eq('_id', conversationId)
+          .maybeSingle();
+        if (convMeta && !convMeta.groupChatId) {
+          const otherUserId = convMeta.userA === currentUser._id ? convMeta.userB : convMeta.userA;
+          if (otherUserId) {
+            const { data: otherUser } = await admin
+              .from('users')
+              .select('disappearingMode')
+              .eq('_id', otherUserId)
+              .maybeSingle();
+            if (otherUser?.disappearingMode === 'after_read') {
+              await admin
+                .from('messages')
+                .update({ expiresAt: Date.now() })
+                .eq('conversationId', conversationId)
+                .eq('senderId', otherUserId)
+                .eq('isRead', true)
+                .is('expiresAt', null)
+                .then(() => null, () => null);
+            }
+          }
+        }
+
         return Response.json({ conversationId: data });
       }
 
@@ -2493,41 +2583,185 @@ export default {
         }
 
         if (operation === 'recordStoryInteraction') {
-          const storyId = typeof args.storyId === 'string' ? args.storyId : '';
+          const storyId = typeof args.storyId === 'string' ? args.storyId.trim() : '';
           const type = typeof args.type === 'string' ? args.type : 'view';
           if (!storyId) return jsonError('Story ID is required.', 400);
+          if (!['view', 'like', 'reply'].includes(type)) return jsonError('Invalid interaction type.', 400);
 
-          // Never mark owner's own Cycle as consumed/viewed
-          if (type === 'view') {
-            const { data: storyRow } = await admin
-              .from('cycleStories')
-              .select('authorId')
-              .eq('_id', storyId)
-              .maybeSingle();
-            if (storyRow && String(storyRow.authorId) === currentUser._id) {
-              return Response.json({ skippedOwnView: true });
+          const { data: storyRow } = await admin
+            .from('cycleStories')
+            .select('_id,authorId,viewsCount,likesCount')
+            .eq('_id', storyId)
+            .maybeSingle();
+          if (!storyRow) return jsonError('Status not found.', 404);
+
+          // Never count owner's own view
+          if (type === 'view' && String(storyRow.authorId) === currentUser._id) {
+            return Response.json({ skippedOwnView: true, viewsCount: Number(storyRow.viewsCount) || 0 });
+          }
+
+          if (type === 'reply') {
+            const replyText = typeof args.replyText === 'string' ? args.replyText.trim() : '';
+            if (!replyText) return jsonError('Reply text is required.', 400);
+            const id = `csi_${crypto.randomUUID().replaceAll('-', '')}`;
+            await admin.from('cycleStoryInteractions').insert({
+              _id: id,
+              _creationTime: now,
+              storyId,
+              userId: currentUser._id,
+              type: 'reply',
+              replyText: replyText.slice(0, 500),
+              createdAt: now,
+            });
+            if (String(storyRow.authorId) !== currentUser._id) {
+              await admin.from('notifications').insert({
+                _id: `notif_${crypto.randomUUID().replaceAll('-', '')}`,
+                userId: storyRow.authorId,
+                actorId: currentUser._id,
+                type: 'cycle_reply',
+                read: false,
+                createdAt: now,
+              }).then(() => null, () => null);
+            }
+            return Response.json({ success: true, id });
+          }
+
+          const { data: existing } = await admin
+            .from('cycleStoryInteractions')
+            .select('_id')
+            .eq('storyId', storyId)
+            .eq('userId', currentUser._id)
+            .eq('type', type)
+            .maybeSingle();
+
+          if (type === 'like') {
+            if (existing) {
+              await admin.from('cycleStoryInteractions').delete().eq('_id', existing._id);
+              const { count } = await admin
+                .from('cycleStoryInteractions')
+                .select('_id', { count: 'exact', head: true })
+                .eq('storyId', storyId)
+                .eq('type', 'like');
+              const nextLikes = count ?? Math.max(0, (Number(storyRow.likesCount) || 1) - 1);
+              await admin.from('cycleStories').update({ likesCount: nextLikes }).eq('_id', storyId);
+              return Response.json({ success: true, liked: false, likesCount: nextLikes });
+            } else {
+              await admin.from('cycleStoryInteractions').insert({
+                _id: `csi_${crypto.randomUUID().replaceAll('-', '')}`,
+                _creationTime: now,
+                storyId,
+                userId: currentUser._id,
+                type: 'like',
+                replyText: null,
+                createdAt: now,
+              });
+              const { count } = await admin
+                .from('cycleStoryInteractions')
+                .select('_id', { count: 'exact', head: true })
+                .eq('storyId', storyId)
+                .eq('type', 'like');
+              const nextLikes = count ?? (Number(storyRow.likesCount) || 0) + 1;
+              await admin.from('cycleStories').update({ likesCount: nextLikes }).eq('_id', storyId);
+              return Response.json({ success: true, liked: true, likesCount: nextLikes });
             }
           }
 
-          const { data: existing } = await admin.from('cycleStoryInteractions')
-            .select('_id').eq('storyId', storyId).eq('userId', currentUser._id).eq('type', type).maybeSingle();
+          // type === 'view' (non-owner)
           if (!existing) {
             await admin.from('cycleStoryInteractions').insert({
               _id: `csi_${crypto.randomUUID().replaceAll('-', '')}`,
               _creationTime: now,
               storyId,
               userId: currentUser._id,
-              type,
-              replyText: typeof args.replyText === 'string' ? args.replyText : null,
+              type: 'view',
+              replyText: null,
               createdAt: now,
             });
-            const { data: story } = await admin.from('cycleStories').select('viewsCount,likesCount').eq('_id', storyId).maybeSingle();
-            if (story) {
-              if (type === 'view') await admin.from('cycleStories').update({ viewsCount: (Number(story.viewsCount) || 0) + 1 }).eq('_id', storyId);
-              if (type === 'like') await admin.from('cycleStories').update({ likesCount: (Number(story.likesCount) || 0) + 1 }).eq('_id', storyId);
+            const { count } = await admin
+              .from('cycleStoryInteractions')
+              .select('_id', { count: 'exact', head: true })
+              .eq('storyId', storyId)
+              .eq('type', 'view')
+              .neq('userId', storyRow.authorId);
+            const nextViews = count ?? (Number(storyRow.viewsCount) || 0) + 1;
+            await admin.from('cycleStories').update({ viewsCount: nextViews }).eq('_id', storyId);
+            return Response.json({ success: true, viewsCount: nextViews });
+          }
+          return Response.json({ success: true, viewsCount: Number(storyRow.viewsCount) || 0 });
+        }
+
+        if (operation === 'getStoryInsights') {
+          const storyId = typeof args.storyId === 'string' ? args.storyId.trim() : '';
+          if (!storyId) return jsonError('Story ID is required.', 400);
+
+          const { data: storyRow } = await admin
+            .from('cycleStories')
+            .select('_id,authorId')
+            .eq('_id', storyId)
+            .maybeSingle();
+          if (!storyRow) return jsonError('Status not found.', 404);
+          if (String(storyRow.authorId) !== currentUser._id) {
+            return jsonError('Only the status owner can view insights.', 403);
+          }
+
+          const { data: rows } = await admin
+            .from('cycleStoryInteractions')
+            .select('*')
+            .eq('storyId', storyId)
+            .order('createdAt', { ascending: false })
+            .limit(300);
+
+          const interactions = Array.isArray(rows) ? rows : [];
+          const userIds = [...new Set(interactions.map((r: any) => String(r.userId)).filter(Boolean))];
+          const usersRes = userIds.length
+            ? await admin.from('users').select(feedUserSelect).in('_id', userIds)
+            : { data: [] };
+          const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+
+          const projectUser = (uid: string) => {
+            const u: any = usersMap.get(uid);
+            return {
+              id: uid,
+              name: u?.name || 'Lalao User',
+              username: u?.username || 'user',
+              avatar: sanitizeAvatarUrl(u?.avatarUrl) || sanitizeAvatarUrl(u?.avatar) || '',
+              ...resolveUserVerification(u || {}),
+            };
+          };
+
+          const seenViewers = new Set<string>();
+          const viewers: any[] = [];
+          const seenLikers = new Set<string>();
+          const likers: any[] = [];
+          const replies: any[] = [];
+
+          for (const r of interactions) {
+            const uid = String(r.userId);
+            if (r.type === 'view' && uid !== currentUser._id && !seenViewers.has(uid)) {
+              seenViewers.add(uid);
+              viewers.push({ ...projectUser(uid), viewedAt: formatRelativeTime(r.createdAt) });
+            } else if (r.type === 'like' && !seenLikers.has(uid)) {
+              seenLikers.add(uid);
+              likers.push({ ...projectUser(uid), likedAt: formatRelativeTime(r.createdAt) });
+            } else if (r.type === 'reply' && r.replyText) {
+              replies.push({
+                id: r._id,
+                userId: uid,
+                ...projectUser(uid),
+                text: r.replyText,
+                createdAt: formatRelativeTime(r.createdAt),
+              });
             }
           }
-          return Response.json({ success: true });
+
+          return Response.json({
+            viewers,
+            likers,
+            replies,
+            viewsCount: viewers.length,
+            likesCount: likers.length,
+            repliesCount: replies.length,
+          });
         }
 
         if (operation === 'deleteStory') {
@@ -4239,5 +4473,113 @@ export default {
     } catch {
       return jsonError('Could not load your feed. Please try again.', 500);
     }
-  }),
+  });
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: ANON_CORS_HEADERS });
+    }
+    const authHeader = request.headers.get('authorization');
+    const hasBearer = Boolean(authHeader && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authHeader));
+    if (hasBearer) {
+      return authenticatedSocialFetch(request);
+    }
+
+    // Anonymous public read path: strictly whitelisted to public content only (never leaks private data)
+    try {
+      const body = await request.clone().json().catch(() => null) as { operation?: string; payload?: Record<string, unknown> } | null;
+      const op = body?.operation;
+      if (op !== 'listFeedPosts' && op !== 'listPlatformTopics' && op !== 'listActiveTopics' && op !== 'listDiscoverableGroups') {
+        return Response.json({ error: 'Authentication required.' }, { status: 401, headers: ANON_CORS_HEADERS });
+      }
+      const { createClient } = await import('npm:@supabase/supabase-js@2.118.0');
+      const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+      if (!supabaseUrl || !serviceKey) {
+        return Response.json({ error: 'Service unavailable.' }, { status: 503, headers: ANON_CORS_HEADERS });
+      }
+      const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+
+      if (op === 'listPlatformTopics' || op === 'listActiveTopics') {
+        const { data } = await admin.from('topics').select('*').order('name', { ascending: true }).limit(100);
+        return Response.json(data ?? [], { headers: ANON_CORS_HEADERS });
+      }
+
+      if (op === 'listDiscoverableGroups') {
+        const { data } = await admin
+          .from('groupChats')
+          .select('_id,name,description,category,avatarUrl,memberIds,visibility,createdAt')
+          .neq('visibility', 'private_hidden')
+          .order('createdAt', { ascending: false })
+          .limit(60);
+        return Response.json(data ?? [], { headers: ANON_CORS_HEADERS });
+      }
+
+      // listFeedPosts: strictly public, non-deleted, non-moderated posts only
+      const { data: posts } = await admin
+        .from('posts')
+        .select('*')
+        .neq('isDeleted', true)
+        .order('createdAt', { ascending: false })
+        .limit(40);
+      const publicPosts = (posts ?? []).filter((p: any) => {
+        const vis = String(p.visibility || '').toLowerCase();
+        const aud = String(p.audience || '').toLowerCase();
+        const mod = String(p.moderationStatus || '').toLowerCase();
+        return (
+          !p.isHidden &&
+          mod !== 'removed' &&
+          mod !== 'hidden' &&
+          vis !== 'private' &&
+          vis !== 'friends' &&
+          vis !== 'close_friends' &&
+          aud !== 'private' &&
+          aud !== 'friends'
+        );
+      });
+      const authorIds = [...new Set(publicPosts.map((p: any) => String(p.authorId)).filter(Boolean))];
+      const usersRes = authorIds.length
+        ? await admin.from('users').select(feedUserSelect).in('_id', authorIds)
+        : { data: [] };
+      const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+
+      const results = publicPosts.map((post: any) => {
+        const u: any = usersMap.get(String(post.authorId));
+        return {
+          id: post._id,
+          authorId: post.authorId,
+          author: u
+            ? {
+                id: u._id,
+                name: u.name || 'Lalao User',
+                username: u.username || 'user',
+                avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+                userType: u.userType || 'person',
+                followersCount: u.followersCount ?? 0,
+                followingCount: u.followingCount ?? 0,
+                isFollowing: false,
+                ...resolveUserVerification(u),
+              }
+            : null,
+          title: post.title,
+          content: post.content || '',
+          mediaUrl: sanitizeMediaUrl(post.mediaUrl) || post.mediaUrl,
+          mediaType: post.mediaType,
+          contentTopics: Array.isArray(post.contentTopics) ? post.contentTopics : [],
+          hashtags: Array.isArray(post.hashtags) ? post.hashtags : [],
+          likesCount: post.likesCount ?? 0,
+          commentsCount: post.commentsCount ?? 0,
+          sharesCount: post.sharesCount ?? 0,
+          isLiked: false,
+          isBookmarked: false,
+          createdAt: formatRelativeTime(post.createdAt),
+          timestamp: post.createdAt,
+        };
+      });
+      return Response.json(results, { headers: ANON_CORS_HEADERS });
+    } catch {
+      return Response.json({ error: 'Could not load public content.' }, { status: 500, headers: ANON_CORS_HEADERS });
+    }
+  },
 };
