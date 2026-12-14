@@ -130,8 +130,13 @@ function projectConnectionUser(
   };
 }
 
-export default {
-  fetch: withLalaoAuth(async (request, context) => {
+const ANON_CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'authorization, x-client-info, apikey, content-type',
+  'access-control-allow-methods': 'POST, OPTIONS',
+};
+
+const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
     if (request.method !== 'POST') return jsonError('Method not allowed.', 405);
 
     let body: unknown;
@@ -4239,5 +4244,113 @@ export default {
     } catch {
       return jsonError('Could not load your feed. Please try again.', 500);
     }
-  }),
+  });
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: ANON_CORS_HEADERS });
+    }
+    const authHeader = request.headers.get('authorization');
+    const hasBearer = Boolean(authHeader && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authHeader));
+    if (hasBearer) {
+      return authenticatedSocialFetch(request);
+    }
+
+    // Anonymous public read path: strictly whitelisted to public content only (never leaks private data)
+    try {
+      const body = await request.clone().json().catch(() => null) as { operation?: string; payload?: Record<string, unknown> } | null;
+      const op = body?.operation;
+      if (op !== 'listFeedPosts' && op !== 'listPlatformTopics' && op !== 'listActiveTopics' && op !== 'listDiscoverableGroups') {
+        return Response.json({ error: 'Authentication required.' }, { status: 401, headers: ANON_CORS_HEADERS });
+      }
+      const { createClient } = await import('npm:@supabase/supabase-js@2.118.0');
+      const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+      if (!supabaseUrl || !serviceKey) {
+        return Response.json({ error: 'Service unavailable.' }, { status: 503, headers: ANON_CORS_HEADERS });
+      }
+      const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+
+      if (op === 'listPlatformTopics' || op === 'listActiveTopics') {
+        const { data } = await admin.from('topics').select('*').order('name', { ascending: true }).limit(100);
+        return Response.json(data ?? [], { headers: ANON_CORS_HEADERS });
+      }
+
+      if (op === 'listDiscoverableGroups') {
+        const { data } = await admin
+          .from('groupChats')
+          .select('_id,name,description,category,avatarUrl,memberIds,visibility,createdAt')
+          .neq('visibility', 'private_hidden')
+          .order('createdAt', { ascending: false })
+          .limit(60);
+        return Response.json(data ?? [], { headers: ANON_CORS_HEADERS });
+      }
+
+      // listFeedPosts: strictly public, non-deleted, non-moderated posts only
+      const { data: posts } = await admin
+        .from('posts')
+        .select('*')
+        .neq('isDeleted', true)
+        .order('createdAt', { ascending: false })
+        .limit(40);
+      const publicPosts = (posts ?? []).filter((p: any) => {
+        const vis = String(p.visibility || '').toLowerCase();
+        const aud = String(p.audience || '').toLowerCase();
+        const mod = String(p.moderationStatus || '').toLowerCase();
+        return (
+          !p.isHidden &&
+          mod !== 'removed' &&
+          mod !== 'hidden' &&
+          vis !== 'private' &&
+          vis !== 'friends' &&
+          vis !== 'close_friends' &&
+          aud !== 'private' &&
+          aud !== 'friends'
+        );
+      });
+      const authorIds = [...new Set(publicPosts.map((p: any) => String(p.authorId)).filter(Boolean))];
+      const usersRes = authorIds.length
+        ? await admin.from('users').select(feedUserSelect).in('_id', authorIds)
+        : { data: [] };
+      const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+
+      const results = publicPosts.map((post: any) => {
+        const u: any = usersMap.get(String(post.authorId));
+        return {
+          id: post._id,
+          authorId: post.authorId,
+          author: u
+            ? {
+                id: u._id,
+                name: u.name || 'Lalao User',
+                username: u.username || 'user',
+                avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+                userType: u.userType || 'person',
+                followersCount: u.followersCount ?? 0,
+                followingCount: u.followingCount ?? 0,
+                isFollowing: false,
+                ...resolveUserVerification(u),
+              }
+            : null,
+          title: post.title,
+          content: post.content || '',
+          mediaUrl: sanitizeMediaUrl(post.mediaUrl) || post.mediaUrl,
+          mediaType: post.mediaType,
+          contentTopics: Array.isArray(post.contentTopics) ? post.contentTopics : [],
+          hashtags: Array.isArray(post.hashtags) ? post.hashtags : [],
+          likesCount: post.likesCount ?? 0,
+          commentsCount: post.commentsCount ?? 0,
+          sharesCount: post.sharesCount ?? 0,
+          isLiked: false,
+          isBookmarked: false,
+          createdAt: formatRelativeTime(post.createdAt),
+          timestamp: post.createdAt,
+        };
+      });
+      return Response.json(results, { headers: ANON_CORS_HEADERS });
+    } catch {
+      return Response.json({ error: 'Could not load public content.' }, { status: 500, headers: ANON_CORS_HEADERS });
+    }
+  },
 };
