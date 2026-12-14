@@ -6,7 +6,14 @@ import { SOCIAL_DATA_UPDATED_EVENT } from './useSocialBackendMutation';
 
 type QueryState<T> = { key: string; data: T | undefined; error: Error | null };
 
-/** Route supported authenticated social reads through Supabase when configured. */
+const PUBLIC_SOCIAL_OPERATIONS = new Set([
+  'listFeedPosts',
+  'listPlatformTopics',
+  'listActiveTopics',
+  'listDiscoverableGroups',
+]);
+
+/** Route supported social reads through Supabase when configured (including whitelisted public reads when signed out). */
 export function useSocialBackendQuery<T>(
   queryReference: any,
   operation: string,
@@ -15,9 +22,11 @@ export function useSocialBackendQuery<T>(
   backendEnabled = isSupabaseDataBackendEnabled(),
 ): { data: T | undefined; error: Error | null } {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const useSupabase = backendEnabled && isAuthenticated;
+  const isPublicOp = PUBLIC_SOCIAL_OPERATIONS.has(operation);
+  const canQuery = isAuthenticated || isPublicOp;
+  const useSupabase = backendEnabled && canQuery;
   const payloadKey = JSON.stringify(args === 'skip' ? null : args);
-  const requestKey = `${user?.uid ?? ''}:${operation}:${payloadKey}`;
+  const requestKey = `${user?.uid ?? 'anon'}:${operation}:${payloadKey}`;
   const convexData = useOptionalConvexQuery<T>(
     queryReference,
     backendEnabled || useSupabase || args === 'skip' ? 'skip' : args,
@@ -29,7 +38,7 @@ export function useSocialBackendQuery<T>(
   });
 
   useEffect(() => {
-    if (!useSupabase || args === 'skip' || authLoading || !isAuthenticated) {
+    if (!useSupabase || args === 'skip' || authLoading || !canQuery) {
       setState({ key: requestKey, data: undefined, error: null });
       return;
     }
@@ -76,7 +85,7 @@ export function useSocialBackendQuery<T>(
         window.removeEventListener(SOCIAL_DATA_UPDATED_EVENT, onRefresh);
       }
     };
-  }, [useSupabase, args === 'skip', authLoading, isAuthenticated, user?.uid, operation, payloadKey, requestKey, refreshIntervalMs]);
+  }, [useSupabase, args === 'skip', authLoading, canQuery, user?.uid, operation, payloadKey, requestKey, refreshIntervalMs]);
 
   if (!backendEnabled) return { data: args === 'skip' ? undefined : convexData, error: null };
   if (!useSupabase) return { data: undefined, error: null };
