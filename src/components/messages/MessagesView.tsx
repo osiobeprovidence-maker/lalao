@@ -24,6 +24,7 @@ import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { UserIdentity } from '../common/UserIdentity';
 import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
+import { useConversationListTyping } from '../../lib/realtimeTyping';
 import { CycleSettingsPanel } from '../cycles/CycleSettingsPanel';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { isSupabasePeopleDiscoveryBackendEnabled } from '../../lib/supabase';
@@ -218,6 +219,12 @@ export const MessagesView: React.FC = () => {
   const otherCycles = cycles.filter(
     (c) => !isCycleOwnedByMe(c) && c.items && c.items.length > 0
   );
+
+  const { getTypingPreview } = useConversationListTyping({
+    conversationIds: conversations.map((c) => c.id),
+    currentUserId: currentUser?.id,
+    enabled: Boolean(currentUser?.id && conversations.length > 0),
+  });
 
   const unifiedChats = useMemo(() => {
     const query = searchQuery.toLowerCase();
@@ -586,38 +593,7 @@ export const MessagesView: React.FC = () => {
       </div>
 
       {/* Chats Section */}
-      <div className="pt-3">
-        {/* Discover People Action Banner */}
-        {discoverableCount > 0 && (
-          <div className="px-4 mb-3">
-            <div
-              id="banner-discover-people"
-              onClick={() => setIsAddPeopleOpen(true)}
-              className="p-3.5 rounded-2xl bg-gradient-to-r from-[#5E43F3]/10 via-[#5E43F3]/5 to-transparent border border-[#5E43F3]/20 flex items-center justify-between cursor-pointer hover:bg-[#5E43F3]/15 transition-all group shadow-2xs"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#5E43F3] text-white flex items-center justify-center shrink-0 shadow-xs group-hover:scale-105 transition-transform">
-                  <UserPlus className="w-4 h-4 stroke-[2.5]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-theme-primary truncate">
-                      Discover People
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#5E43F3] text-white">
-                      {discoverableCount} new
-                    </span>
-                  </div>
-                  <p className="text-xs text-theme-secondary truncate mt-0.5">
-                    Connect and follow new members in your community
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-theme-tertiary group-hover:text-[#5E43F3] transition-colors shrink-0 ml-2" />
-            </div>
-          </div>
-        )}
-
+      <div className="pt-2">
         {/* Connection-First Messages Tabs: Chats | Requests | Sent */}
         <div className="px-4 mb-3 flex items-center gap-1.5 border-b border-black/[0.06] dark:border-white/[0.08]">
           {(
@@ -812,18 +788,32 @@ export const MessagesView: React.FC = () => {
                       </div>
                     )}
                     <div className="flex items-center gap-1 text-xs text-theme-tertiary truncate mt-0.5 max-w-[220px]">
-                      {isLastMine && (
-                        <span className="shrink-0" title={lastMsg?.status === 'read' ? 'Read' : lastMsg?.status === 'delivered' ? 'Delivered' : 'Sent'}>
-                          {lastMsg?.status === 'read' ? (
-                            <CheckCheck className="w-3.5 h-3.5 text-sky-500 stroke-[2.4]" />
-                          ) : lastMsg?.status === 'delivered' ? (
-                            <CheckCheck className="w-3.5 h-3.5 text-theme-tertiary stroke-[2.2]" />
-                          ) : (
-                            <Check className="w-3 h-3 text-theme-tertiary stroke-[2.2]" />
-                          )}
-                        </span>
-                      )}
-                      <span className="truncate">{conv.lastMessage}</span>
+                      {(() => {
+                        const typingPreview = getTypingPreview(conv.id);
+                        if (typingPreview) {
+                          return (
+                            <span className="truncate font-semibold text-[#5E43F3] dark:text-indigo-400">
+                              {typingPreview}
+                            </span>
+                          );
+                        }
+                        return (
+                          <>
+                            {isLastMine && (
+                              <span className="shrink-0" title={lastMsg?.status === 'read' ? 'Read' : lastMsg?.status === 'delivered' ? 'Delivered' : 'Sent'}>
+                                {lastMsg?.status === 'read' ? (
+                                  <CheckCheck className="w-3.5 h-3.5 text-sky-500 stroke-[2.4]" />
+                                ) : lastMsg?.status === 'delivered' ? (
+                                  <CheckCheck className="w-3.5 h-3.5 text-theme-tertiary stroke-[2.2]" />
+                                ) : (
+                                  <Check className="w-3 h-3 text-theme-tertiary stroke-[2.2]" />
+                                )}
+                              </span>
+                            )}
+                            <span className="truncate">{conv.lastMessage}</span>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
