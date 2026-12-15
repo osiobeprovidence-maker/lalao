@@ -449,7 +449,7 @@ export const CycleStoryViewerModal: React.FC = () => {
   return (
     <div
       id="modal-cycle-story-viewer-backdrop"
-      className="fixed inset-0 z-50 bg-[#0D0D0D] flex items-center justify-center select-none animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 bg-gradient-to-br from-[#12121a] via-[#0e0f16] to-[#161322] flex items-center justify-center select-none animate-in fade-in duration-200 overflow-hidden"
       onKeyDown={(e) => {
         if (e.key === 'Escape') closeCycleStory();
         if (e.key === 'ArrowRight') handleNextSlide();
@@ -458,6 +458,16 @@ export const CycleStoryViewerModal: React.FC = () => {
       }}
       tabIndex={0}
     >
+      {/* Subtle Ambient Media Backdrop (Desktop / Tablet) */}
+      {currentItem.mediaType === 'image' && currentItem.mediaUrl && (
+        <img
+          src={currentItem.mediaUrl}
+          alt=""
+          aria-hidden
+          className="hidden sm:block absolute inset-0 w-full h-full object-cover opacity-20 blur-3xl scale-110 brightness-50 pointer-events-none select-none"
+        />
+      )}
+
       {/* External Circular Close Button (Desktop Top-Right, outside story card) */}
       <button
         id="btn-close-cycle-story-overlay"
@@ -469,10 +479,10 @@ export const CycleStoryViewerModal: React.FC = () => {
         <X className="w-5 h-5" />
       </button>
 
-      {/* Main Story Phone Viewport */}
+      {/* Main Story Viewport — Full-screen on Mobile, Spacious Centered Stage on Tablet/Desktop */}
       <div
         id="cycle-story-viewer-card"
-        className="w-full h-[100dvh] sm:h-[90dvh] sm:max-h-[840px] sm:max-w-[420px] sm:rounded-2xl relative overflow-hidden bg-[#0D0D0D] text-white shadow-2xl flex flex-col justify-between"
+        className="w-full h-[100dvh] sm:h-[94dvh] sm:max-h-[920px] sm:w-[min(92vw,520px)] md:w-[min(86vw,560px)] lg:w-[min(62vw,600px)] sm:rounded-3xl relative overflow-hidden bg-gradient-to-b from-[#171720] via-[#121219] to-[#171720] sm:ring-1 sm:ring-white/10 text-white shadow-2xl flex flex-col justify-between"
       >
         {/* 1. TOP SEGMENTED PROGRESS BARS */}
         <div className="absolute top-0 left-0 right-0 z-30 px-3 pt-3 flex items-center gap-1.5 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
@@ -688,7 +698,7 @@ export const CycleStoryViewerModal: React.FC = () => {
         ))}
 
         {/* 4. STORY CONTENT CANVAS */}
-        <div className="flex-1 w-full h-full flex items-center justify-center overflow-hidden relative bg-[#000000]">
+        <div className="flex-1 w-full h-full flex items-center justify-center overflow-hidden relative bg-gradient-to-b from-[#171720] via-[#121219] to-[#171720]">
           {/* Shared Audio Controller & Visualizer for BOTH Image-with-Audio and Video-with-Audio */}
           {attachedAudio && (
             <>
@@ -751,15 +761,23 @@ export const CycleStoryViewerModal: React.FC = () => {
                 </div>
               ))}
           {currentItem.mediaType === 'image' && currentItem.mediaUrl ? (
-            <div className="w-full h-full relative flex items-center justify-center">
+            <div className="w-full h-full relative flex items-center justify-center overflow-hidden">
+              {/* Blurred, darkened ambient fill of the current photo */}
+              <img
+                src={currentItem.mediaUrl}
+                alt=""
+                aria-hidden
+                className="absolute inset-0 w-full h-full object-cover opacity-50 blur-3xl scale-110 brightness-75 pointer-events-none select-none"
+              />
+              {/* Main crisp photo preserving original aspect ratio */}
               <img
                 src={currentItem.mediaUrl}
                 alt="Cycle Story"
-                className="w-full h-full object-contain select-none"
+                className="relative z-10 w-full h-full object-contain select-none drop-shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
                 onLoad={() => setReadyMediaKey(mediaKey)}
                 onError={() => setReadyMediaKey(mediaKey)}
               />
-              <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
+              <div className="absolute inset-x-0 bottom-0 z-10 h-36 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none" />
               {currentItem.caption && (
                 <div className="absolute bottom-16 left-4 right-4 z-20 pointer-events-none text-center">
                   <p className="text-base font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] leading-snug whitespace-pre-wrap">
@@ -769,22 +787,22 @@ export const CycleStoryViewerModal: React.FC = () => {
               )}
             </div>
           ) : currentItem.mediaType === 'video' && currentItem.mediaUrl ? (
-            <div className="w-full h-full relative flex items-center justify-center bg-[#000000]">
-              {/* Blurred background fill */}
+            <div className="w-full h-full relative flex items-center justify-center overflow-hidden">
+              {/* Blurred, darkened ambient video fill */}
               <video
                 src={currentItem.mediaUrl}
-                className="absolute inset-0 w-full h-full object-cover opacity-30 blur-2xl scale-110 pointer-events-none"
+                className="absolute inset-0 w-full h-full object-cover opacity-45 blur-3xl scale-110 brightness-75 pointer-events-none"
                 muted
                 loop
                 playsInline
                 aria-hidden
               />
-              {/* Main playable video */}
+              {/* Main playable video preserving original aspect ratio */}
               <video
                 ref={videoRef}
                 key={currentItem.id + '-' + currentItem.mediaUrl}
                 src={currentItem.mediaUrl}
-                className="relative z-10 w-full h-full object-contain"
+                className="relative z-10 w-full h-full object-contain drop-shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
                 playsInline
                 muted={resolveVideoAudioPriority({ hasAddedMusic: Boolean(attachedAudio), userMuted: isMuted }).videoMuted}
                 onPlay={() => {
