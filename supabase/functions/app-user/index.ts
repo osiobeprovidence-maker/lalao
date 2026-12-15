@@ -247,6 +247,9 @@ const authenticatedFetch = withLalaoAuth(async (request, context) => {
       }
 
       if ((body as { operation: string }).operation === 'createUserRecord') {
+        if (context.currentUser && typeof context.currentUser._id === 'string') {
+          return Response.json(context.currentUser._id);
+        }
         const provisioning = parseProvisioningClaims(context.principal);
         const { data: userId, error } = await admin.rpc('ensure_lalao_user_for_identity', {
           p_issuer: provisioning.issuer,
