@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useConversationTyping } from '../../lib/realtimeTyping';
+import { useUserOnlineStatus } from '../../lib/realtimePresence';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
 import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
@@ -525,6 +526,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     currentUserAvatar: currentUser?.avatar,
     enabled: Boolean(isBackendConversation && activeChatId && currentUser?.id),
   });
+  const participantPresence = useUserOnlineStatus(!isRoomChat && !(conv as any)?.isGroupChat ? conv?.participant?.id : null);
 
   useEffect(() => {
     setMessageLimit(50);
@@ -1397,11 +1399,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                     <span className="block truncate text-[11px] font-semibold text-[#5E43F3] dark:text-indigo-400">
                       {typingText}
                     </span>
-                  ) : (conv as any).isGroupChat && (
+                  ) : (conv as any).isGroupChat ? (
                     <span className="block truncate text-[11px] text-theme-tertiary">
                       {`${conv.participant.followersCount || 1} members`}
                     </span>
-                  )}
+                  ) : participantPresence.statusLabel ? (
+                    <span className={`block truncate text-[11px] font-medium ${participantPresence.isOnline ? 'text-emerald-500' : 'text-theme-tertiary'}`}>
+                      {participantPresence.statusLabel}
+                    </span>
+                  ) : null}
                 </div>
                 </button>
               )}
