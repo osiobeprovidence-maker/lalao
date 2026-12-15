@@ -458,12 +458,12 @@ export const CycleStoryViewerModal: React.FC = () => {
       }}
       tabIndex={0}
     >
-      {/* External Circular Close Button (Top-Right) */}
+      {/* External Circular Close Button (Desktop Top-Right, outside story card) */}
       <button
         id="btn-close-cycle-story-overlay"
         onClick={closeCycleStory}
         aria-label="Close story"
-        className="fixed top-4 right-4 sm:top-6 sm:right-6 w-10 h-10 rounded-full bg-black/75 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-md flex items-center justify-center text-white cursor-pointer z-50 transition-all shadow-lg border border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
+        className="hidden sm:flex fixed top-6 right-6 w-10 h-10 rounded-full bg-black/75 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-md items-center justify-center text-white cursor-pointer z-50 transition-all shadow-lg border border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
         title="Close Story (Esc)"
       >
         <X className="w-5 h-5" />
@@ -623,6 +623,21 @@ export const CycleStoryViewerModal: React.FC = () => {
               title="Options"
             >
               <MoreHorizontal className="w-4 h-4 text-white" />
+            </button>
+
+            {/* Mobile Inline Close Button (prevents overlap with header controls) */}
+            <button
+              id="btn-close-cycle-story-mobile"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                closeCycleStory();
+              }}
+              aria-label="Close story"
+              className="flex sm:hidden w-8 h-8 rounded-full bg-black/55 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-xs items-center justify-center text-white cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
+              title="Close Story"
+            >
+              <X className="w-4 h-4 text-white" />
             </button>
           </div>
         </div>
