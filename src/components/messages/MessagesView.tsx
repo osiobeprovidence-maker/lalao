@@ -230,21 +230,50 @@ export const MessagesView: React.FC = () => {
 
   const unifiedChats = useMemo(() => {
     const query = searchQuery.toLowerCase();
-    
-    // 1. Get all conversations matching search
-    const matchedConvs = conversations.filter(
+
+    // 1. Deduplicate direct 1-to-1 conversations by participant.id (keeping the most active/recent)
+    //    while preserving all distinct group chats and page conversations by conv.id.
+    const dedupedConvsMap = new Map<string, (typeof conversations)[number]>();
+    for (const conv of conversations) {
+      const isDirect = !(conv as any).isGroupChat && !(conv as any).isPageConvo;
+      const key = isDirect && conv.participant?.id ? `direct:${conv.participant.id}` : `conv:${conv.id}`;
+      const existing = dedupedConvsMap.get(key);
+      if (!existing) {
+        dedupedConvsMap.set(key, conv);
+      } else {
+        const existingLastTs = existing.messages?.[existing.messages.length - 1]?.createdAt ?? 0;
+        const nextLastTs = conv.messages?.[conv.messages.length - 1]?.createdAt ?? 0;
+        const primary =
+          nextLastTs > existingLastTs || (nextLastTs === existingLastTs && (conv.messages?.length ?? 0) > (existing.messages?.length ?? 0))
+            ? conv
+            : existing;
+        const secondary = primary === conv ? existing : conv;
+        dedupedConvsMap.set(key, {
+          ...primary,
+          unreadCount: (primary.unreadCount || 0) + (secondary.unreadCount || 0),
+        });
+      }
+    }
+    const dedupedConvs = Array.from(dedupedConvsMap.values());
+
+    // 2. Filter deduplicated conversations by search
+    const matchedConvs = dedupedConvs.filter(
       (c) =>
         c.participant.name.toLowerCase().includes(query) ||
         c.lastMessage.toLowerCase().includes(query)
     );
 
-    // 2. Track participant IDs to avoid duplicates
-    const convParticipantIds = new Set(conversations.map(c => c.participant.id));
+    // 3. Track participant IDs & usernames to avoid showing a contact who already has a conversation
+    const convParticipantIds = new Set(dedupedConvs.map((c) => c.participant.id));
+    const convParticipantUsernames = new Set(
+      dedupedConvs.map((c) => c.participant.username?.toLowerCase()).filter(Boolean),
+    );
 
-    // 3. Get contacts matching search that don't have a conversation
+    // 4. Get contacts matching search that don't have a conversation
     const matchedContacts = messageContacts.filter(
       (c) =>
         !convParticipantIds.has(c.id) &&
+        !(c.username && convParticipantUsernames.has(c.username.toLowerCase())) &&
         (c.name.toLowerCase().includes(query) ||
          c.username.toLowerCase().includes(query))
     );
