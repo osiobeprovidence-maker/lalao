@@ -101,14 +101,24 @@ export const WelcomePage: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => navigate('/onboarding/phone')}
-            className="w-full py-3.5 rounded-xl bg-[#5E43F3] hover:bg-[#4E34E0] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-[#5E43F3]/25 cursor-pointer"
-          >
-            <span>Get Started</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => navigate('/onboarding/phone')}
+              className="w-full py-3.5 rounded-xl bg-[#5E43F3] hover:bg-[#4E34E0] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-[#5E43F3]/25 cursor-pointer"
+            >
+              <span>Get Started</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="w-full py-3.5 rounded-xl border border-theme-divider bg-theme-base hover:bg-theme-surface-hover text-theme-primary font-bold text-sm flex items-center justify-center transition-all active:scale-[0.98] cursor-pointer"
+            >
+              Login
+            </button>
+          </div>
         </div>
       </div>
     </div>
