@@ -44,6 +44,7 @@ export const SignUpPage: React.FC = () => {
       if (!readyUser) {
         throw new Error('Authentication is still loading. Please try again.');
       }
+      syncFirebaseUser(readyUser);
       const freshIdToken = await readyUser.getIdToken(true);
 
       let attempts = 0;
@@ -68,20 +69,29 @@ export const SignUpPage: React.FC = () => {
           }
         }
       }
-      if (attempts >= 15) throw new Error('Server authentication timeout.');
+      if (attempts >= maxAttempts) throw new Error('Server authentication timeout.');
 
       try {
         if (isSupabaseDataBackendEnabled()) {
-          await invokeSupabaseFunction('app-user', { operation: 'sendOtpEmail', payload: {} });
-        } else {
-          throw new Error('Email verification is unavailable. Please try again later.');
+          await invokeSupabaseFunction(
+            'app-user',
+            { operation: 'sendOtpEmail', payload: { email: readyUser.email ?? undefined } },
+            { accessToken: freshIdToken },
+          );
+          navigate('/verify', { state: { email: readyUser.email ?? undefined } });
+          return;
         }
       } catch (otpErr: any) {
+        // Account & profile are already created; if OTP email service is temporarily unavailable (503),
+        // let the new user enter the app instead of stranding them in an email-already-in-use loop.
+        if (otpErr?.status === 503) {
+          navigate('/app', { replace: true });
+          return;
+        }
         setError(otpErr?.message || 'Could not send the verification code. Please try again.');
         return;
       }
-      syncFirebaseUser(readyUser);
-      navigate('/verify', { state: { email: readyUser.email ?? undefined } });
+      navigate('/app', { replace: true });
     } catch (err: any) {
       if (err?.code === 'auth/email-already-in-use' || String(err?.message || '').includes('already use this email')) {
         setError('An account with this email already exists. Sign in using Google, Playsole One, or the sign-in method you used before.');
