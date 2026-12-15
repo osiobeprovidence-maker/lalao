@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, MapPin, Users, Sparkles } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { AppIcon } from '../../components/common/AppIcon';
 
 export const WelcomePage: React.FC = () => {
@@ -91,7 +91,7 @@ export const WelcomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="w-full max-w-sm space-y-8">
+        <div className="w-full max-w-sm space-y-6">
           <div className="space-y-2">
             <h2 className="text-2xl sm:text-3xl font-black text-theme-primary tracking-tight">
               Welcome to Lalao
@@ -99,38 +99,6 @@ export const WelcomePage: React.FC = () => {
             <p className="text-theme-tertiary text-sm leading-relaxed">
               Let's set up your profile so you can discover local conversations, topics, and people around you.
             </p>
-          </div>
-
-          <div className="space-y-3.5">
-            <div className="flex items-center gap-3 p-3 rounded-xl bg-theme-base border border-theme-divider">
-              <div className="w-9 h-9 rounded-lg bg-[#5E43F3]/15 text-[#5E43F3] flex items-center justify-center shrink-0">
-                <Users className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-theme-primary">Personalize your profile</p>
-                <p className="text-[11px] text-theme-tertiary">Add your name, username, and photo</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 p-3 rounded-xl bg-theme-base border border-theme-divider">
-              <div className="w-9 h-9 rounded-lg bg-[#5E43F3]/15 text-[#5E43F3] flex items-center justify-center shrink-0">
-                <MapPin className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-theme-primary">Connect locally</p>
-                <p className="text-[11px] text-theme-tertiary">Discover nearby posts, rooms, and events</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 p-3 rounded-xl bg-theme-base border border-theme-divider">
-              <div className="w-9 h-9 rounded-lg bg-[#5E43F3]/15 text-[#5E43F3] flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-theme-primary">Follow your interests</p>
-                <p className="text-[11px] text-theme-tertiary">Pick topics you love to tailor your feed</p>
-              </div>
-            </div>
           </div>
 
           <button
