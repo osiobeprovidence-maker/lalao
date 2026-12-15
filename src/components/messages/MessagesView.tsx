@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import {
   Search,
   Plus,
@@ -26,6 +26,11 @@ import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
 import { useConversationListTyping } from '../../lib/realtimeTyping';
 import { useOnlineUserIds } from '../../lib/realtimePresence';
+import {
+  CYCLE_VIEWED_UPDATED_EVENT,
+  getLocalViewedCycleItemIds,
+  hasUnwatchedCycleItems,
+} from '../../utils/cycleViewedState';
 import { CycleSettingsPanel } from '../cycles/CycleSettingsPanel';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { isSupabasePeopleDiscoveryBackendEnabled } from '../../lib/supabase';
@@ -227,6 +232,32 @@ export const MessagesView: React.FC = () => {
     enabled: Boolean(currentUser?.id && conversations.length > 0),
   });
   const onlineUserIds = useOnlineUserIds();
+  const [viewedCycleTick, setViewedCycleTick] = useState(0);
+
+  useEffect(() => {
+    const onViewedUpdated = () => setViewedCycleTick((t) => t + 1);
+    window.addEventListener(CYCLE_VIEWED_UPDATED_EVENT, onViewedUpdated);
+    return () => window.removeEventListener(CYCLE_VIEWED_UPDATED_EVENT, onViewedUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsSettingsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isSettingsOpen]);
+
+  const localViewedCycleIds = useMemo(
+    () => getLocalViewedCycleItemIds(currentUser?.id),
+    [currentUser?.id, viewedCycleTick],
+  );
 
   const unifiedChats = useMemo(() => {
     const query = searchQuery.toLowerCase();
@@ -295,8 +326,18 @@ export const MessagesView: React.FC = () => {
   return (
     <>
     {isSettingsOpen && (
-      <div className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-end sm:items-center justify-center animate-in fade-in duration-200">
-        <div className="bg-[#F8F3EC] dark:bg-[#141414] w-full sm:w-[480px] sm:rounded-2xl rounded-t-2xl sm:max-h-[85vh] h-auto flex flex-col shadow-2xl border border-black/[0.06] dark:border-white/[0.06] animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
+      <div
+        className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-[2px] flex justify-end animate-in fade-in duration-200"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setIsSettingsOpen(false);
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Message Settings"
+          className="bg-[#F8F3EC] dark:bg-[#141414] w-full sm:w-[460px] max-w-full h-[100dvh] flex flex-col shadow-2xl border-l border-black/[0.08] dark:border-white/[0.08] animate-in slide-in-from-right duration-200"
+        >
           
           <div className="flex items-center justify-between p-4 border-b border-black/[0.04] dark:border-white/[0.06] shrink-0">
             <h2 className="text-lg font-bold text-theme-primary">Message Settings</h2>
@@ -586,6 +627,12 @@ export const MessagesView: React.FC = () => {
           {otherCycles.map((cycle) => {
             const user = cycle.user;
             const firstName = user?.name ? user.name.split(' ')[0] : (cycle.name || 'Resident');
+            const isUnwatched = hasUnwatchedCycleItems({
+              items: (cycle.items || []) as any[],
+              viewerId: currentUser?.id,
+              localViewedIds: localViewedCycleIds,
+              serverHasUnseen: cycle.hasUnseen,
+            });
 
             return (
               <div
@@ -595,10 +642,10 @@ export const MessagesView: React.FC = () => {
               >
                 <div className="relative w-14 h-14">
                   <div
-                    className={`w-full h-full rounded-full flex items-center justify-center transition-transform group-hover:scale-105 ${
-                      cycle.hasUnseen
+                    className={`w-full h-full rounded-full flex items-center justify-center transition-all group-hover:scale-105 ${
+                      isUnwatched
                         ? 'p-[2.5px] bg-gradient-to-tr from-[#5E43F3] via-fuchsia-500 to-pink-500 shadow-xs'
-                        : 'p-[2.5px] bg-theme-divider-strong'
+                        : 'p-[2px] bg-neutral-400/50 dark:bg-neutral-600/75'
                     }`}
                   >
                     <div className="w-full h-full bg-theme-surface p-[1.5px] rounded-full flex items-center justify-center">
@@ -610,9 +657,6 @@ export const MessagesView: React.FC = () => {
                       />
                     </div>
                   </div>
-                  {cycle.hasUnseen && (
-                    <span className="absolute top-0 right-0 w-2.5 h-2.5 bg-[#5E43F3] rounded-full border-[2px] border-theme-base" />
-                  )}
                 </div>
                 <span className="text-[11px] font-bold text-theme-primary mt-1.5 truncate w-full text-center block leading-tight">
                   {firstName}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
 import { useAuth } from '../../context/AuthContext';
@@ -138,25 +138,49 @@ export const CreateGroupChatModal: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (!isCreateGroupChatOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsCreateGroupChatOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isCreateGroupChatOpen, setIsCreateGroupChatOpen]);
+
   return (
-    <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
-      <div className="w-full max-w-lg h-[90vh] sm:h-auto max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-theme-base shadow-2xl flex flex-col border border-theme-divider">
+    <div
+      className="fixed inset-0 z-[80] bg-black/50 backdrop-blur-[2px] flex justify-end animate-in fade-in duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setIsCreateGroupChatOpen(false);
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create New Group"
+        className="w-full sm:w-[460px] max-w-full h-[100dvh] bg-theme-base shadow-2xl flex flex-col border-l border-theme-divider animate-in slide-in-from-right duration-200"
+      >
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-theme-divider px-5 py-4 bg-theme-base/95 backdrop-blur">
+        <div className="shrink-0 z-10 flex items-center justify-between border-b border-theme-divider px-5 py-4 bg-theme-base/95 backdrop-blur">
           <div>
             <h2 className="text-lg font-black text-theme-primary">Create New Group</h2>
             <p className="text-xs text-theme-tertiary">Group messaging with optional community features</p>
           </div>
           <button 
             onClick={() => setIsCreateGroupChatOpen(false)} 
-            className="p-2 rounded-full hover:bg-theme-surface transition" 
+            className="p-2 rounded-full hover:bg-theme-surface transition cursor-pointer" 
             aria-label="Close"
           >
             <X className="w-5 h-5 text-theme-secondary" />
           </button>
         </div>
 
-        <div className="space-y-5 p-5">
+        <div className="flex-1 overflow-y-auto space-y-5 p-5">
           {/* Group Identity */}
           <div className="space-y-3">
             <label className="block space-y-1.5">
