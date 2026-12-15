@@ -24,6 +24,7 @@ import { useBackendMutation } from '../../hooks/useSupabaseBackend';
 import { UserIdentity } from '../common/UserIdentity';
 import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
+import { MessagesRoomsTab } from './MessagesRoomsTab';
 import { useConversationListTyping } from '../../lib/realtimeTyping';
 import { useOnlineUserIds } from '../../lib/realtimePresence';
 import {
@@ -59,7 +60,7 @@ export const MessagesView: React.FC = () => {
   );
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeMessagesTab, setActiveMessagesTab] = useState<'chats' | 'requests' | 'sent'>('chats');
+  const [activeMessagesTab, setActiveMessagesTab] = useState<'chats' | 'rooms' | 'requests' | 'sent'>('chats');
   const [connRefreshKey, setConnRefreshKey] = useState(0);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -669,11 +670,12 @@ export const MessagesView: React.FC = () => {
 
       {/* Chats Section */}
       <div className="pt-2">
-        {/* Connection-First Messages Tabs: Chats | Requests | Sent */}
-        <div className="px-4 mb-3 flex items-center gap-1.5 border-b border-black/[0.06] dark:border-white/[0.08]">
+        {/* Messages Tabs: Chats | Rooms | Requests | Sent */}
+        <div className="px-4 mb-3 flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-black/[0.06] dark:border-white/[0.08]">
           {(
             [
               { id: 'chats', label: 'Chats', count: 0 },
+              { id: 'rooms', label: 'Rooms', count: 0 },
               { id: 'requests', label: 'Requests', count: incomingRequests.length },
               { id: 'sent', label: 'Sent', count: outgoingRequests.length },
             ] as const
@@ -685,7 +687,7 @@ export const MessagesView: React.FC = () => {
                 type="button"
                 id={`tab-messages-${tab.id}`}
                 onClick={() => setActiveMessagesTab(tab.id)}
-                className={`relative flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                className={`relative flex items-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   isActive ? 'text-theme-primary' : 'text-theme-tertiary hover:text-theme-secondary'
                 }`}
               >
@@ -703,7 +705,9 @@ export const MessagesView: React.FC = () => {
           })}
         </div>
 
-        {activeMessagesTab === 'requests' ? (
+        {activeMessagesTab === 'rooms' ? (
+          <MessagesRoomsTab searchQuery={searchQuery} />
+        ) : activeMessagesTab === 'requests' ? (
           <div className="px-4 pb-8 space-y-2.5">
             {incomingRequests.length === 0 ? (
               <div className="py-12 text-center">

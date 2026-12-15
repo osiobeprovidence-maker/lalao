@@ -75,7 +75,7 @@ export const DiscoverView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'ranking' | 'events' | 'videos' | 'rooms'>('ranking');
+  const [activeFilter, setActiveFilter] = useState<'ranking' | 'events' | 'videos'>('ranking');
   const [chatroomCategory, setChatroomCategory] = useState<string>('All');
   const [locationMode, setLocationMode] = useState<'current' | 'selected' | 'global'>('current');
   const [isLocationModeMenuOpen, setIsLocationModeMenuOpen] = useState(false);
@@ -524,7 +524,7 @@ export const DiscoverView: React.FC = () => {
 
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-          {['ranking', 'events', 'videos', 'rooms'].map((filter) => (
+          {['ranking', 'events', 'videos'].map((filter) => (
             <button
               key={filter}
               onClick={() => setActiveFilter(filter as any)}
