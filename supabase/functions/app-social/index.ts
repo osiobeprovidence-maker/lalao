@@ -271,8 +271,8 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           return jsonError('Messaging is unavailable because one of you has blocked this account.', 403);
         }
 
-        // Allow if an existing direct conversation already exists (preserves existing history) OR an accepted connection exists
-        const [{ data: existingConvs }, { data: acceptedConn }] = await Promise.all([
+        // Allow if an existing direct conversation exists, an accepted connection exists, OR users are mutual followers (friends in Direct Chats)
+        const [{ data: existingConvs }, { data: acceptedConn }, { data: followsOut }, { data: followsIn }] = await Promise.all([
           admin
             .from('conversations')
             .select('_id')
@@ -286,11 +286,24 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             .eq('status', 'accepted')
             .or(`and(senderId.eq.${currentUser._id},receiverId.eq.${otherUserId}),and(senderId.eq.${otherUserId},receiverId.eq.${currentUser._id})`)
             .limit(1),
+          admin
+            .from('follows')
+            .select('_id')
+            .eq('followerId', currentUser._id)
+            .eq('followingId', otherUserId)
+            .limit(1),
+          admin
+            .from('follows')
+            .select('_id')
+            .eq('followerId', otherUserId)
+            .eq('followingId', currentUser._id)
+            .limit(1),
         ]);
 
         const hasExistingConv = Array.isArray(existingConvs) && existingConvs.length > 0;
         const hasAcceptedConnection = Array.isArray(acceptedConn) && acceptedConn.length > 0;
-        if (!hasExistingConv && !hasAcceptedConnection) {
+        const isMutualFollow = Array.isArray(followsOut) && followsOut.length > 0 && Array.isArray(followsIn) && followsIn.length > 0;
+        if (!hasExistingConv && !hasAcceptedConnection && !isMutualFollow) {
           return jsonError('You must have an accepted connection before starting a private conversation.', 403);
         }
 
