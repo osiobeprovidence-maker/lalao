@@ -118,6 +118,41 @@ export const NIGERIAN_FIRST_TOPICS: readonly string[] = [
   'Sports',
 ] as const;
 
+const OFFICIAL_TOPIC_KEYS = new Set<string>([
+  ...NIGERIAN_FIRST_TOPICS.map((t) => t.trim().toLowerCase()),
+  'politics',
+  'politics and current affairs',
+  'business',
+  'business and entrepreneurship',
+  'gaming',
+  'education',
+  'anime',
+  'entertainment',
+  'comedy',
+  'comedy and memes',
+  'fashion',
+  'fashion and lifestyle',
+  'food',
+  'food and culture',
+  'culture',
+  'news',
+  'lifestyle',
+  'health',
+  'art',
+  'movies',
+  'finance',
+  'tech',
+]);
+
+/**
+ * Returns true ONLY for official platform topics (never user-generated hashtags like fyp, got, jot, aftereffects).
+ */
+export function isOfficialPlatformTopic(topic: string): boolean {
+  const cleaned = topic.trim();
+  if (!cleaned || cleaned.startsWith('#')) return false;
+  return OFFICIAL_TOPIC_KEYS.has(cleaned.toLowerCase());
+}
+
 export interface TrendingTopicStat {
   topic: string;
   postCount: number;
@@ -141,7 +176,7 @@ export function computeTrendingTopics<
       (post.likesCount || 0) + (post.commentsCount || 0) * 2 + (post.repostsCount || 0) * 3;
     for (const rawTopic of topics) {
       const cleaned = rawTopic.trim();
-      if (!cleaned) continue;
+      if (!cleaned || !isOfficialPlatformTopic(cleaned)) continue;
       const key = normalizeTopicKey(cleaned);
       const existing = stats.get(key);
       if (existing) {
@@ -188,9 +223,12 @@ const NON_TOPIC_AUDIENCES = new Set([
 ]);
 
 function extractPostTopicKeys(post: { contentTopics?: string[]; audience?: string }): string[] {
-  const keys = (post.contentTopics || []).map(normalizeTopicKey).filter(Boolean);
+  const keys = (post.contentTopics || [])
+    .filter((t) => typeof t === 'string' && isOfficialPlatformTopic(t))
+    .map(normalizeTopicKey)
+    .filter(Boolean);
   const aud = normalizeTopicKey(post.audience || '');
-  if (aud && !NON_TOPIC_AUDIENCES.has(aud) && !keys.includes(aud)) {
+  if (aud && !NON_TOPIC_AUDIENCES.has(aud) && isOfficialPlatformTopic(aud) && !keys.includes(aud)) {
     keys.push(aud);
   }
   return keys;
