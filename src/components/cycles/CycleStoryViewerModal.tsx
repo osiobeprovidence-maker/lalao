@@ -33,6 +33,7 @@ import {
   resolveVideoAudioPriority,
   shouldStopCyclePlayback,
 } from '../../utils/cycleAudioExperience';
+import { markCycleItemViewedLocal } from '../../utils/cycleViewedState';
 
 export const CycleStoryViewerModal: React.FC = () => {
   const {
@@ -363,6 +364,12 @@ export const CycleStoryViewerModal: React.FC = () => {
       }
     }
   }, [activeStoryIndex, activeCycleId]);
+
+  // Record viewed state immediately when viewing another user's active Cycle slide
+  useEffect(() => {
+    if (!activeCycleId || !currentItem?.id || isMyCycle) return;
+    markCycleItemViewedLocal(currentUser?.id, currentItem.id);
+  }, [activeCycleId, currentItem?.id, isMyCycle, currentUser?.id]);
 
   // Prevent background scrolling
   useEffect(() => {
