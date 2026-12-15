@@ -170,6 +170,28 @@ const LalaoAppContent: React.FC = () => {
     userId: currentUserRecord?._id || currentUserRecord?.id || null,
     isAuthenticated,
   });
+
+  // Route newly created users (Google / Email / Playsole) with incomplete onboarding
+  // into the onboarding flow automatically; existing completed users stay on /app.
+  useEffect(() => {
+    if (isAuthLoading || !isAuthenticated || !currentUserRecord) return;
+    const step = typeof currentUserRecord.onboardingStep === 'string' ? currentUserRecord.onboardingStep : null;
+    if (!step || step === 'complete') return;
+    const stepRouteMap: Record<string, string> = {
+      welcome: '/onboarding/welcome',
+      phone: '/onboarding/phone',
+      name: '/onboarding/name',
+      profile: '/onboarding/profile',
+      pronouns: '/onboarding/pronouns',
+      location: '/onboarding/location',
+      interests: '/onboarding/interests',
+      recommendations: '/onboarding/recommendations',
+    };
+    const target = stepRouteMap[step] || '/onboarding/welcome';
+    if (!location.pathname.startsWith('/onboarding/')) {
+      navigate(target, { replace: true });
+    }
+  }, [isAuthLoading, isAuthenticated, currentUserRecord, location.pathname, navigate]);
   const isSignedOut = !isAuthenticated;
   const isCurrentUserLoading = !isSignedOut && currentUserRecord === undefined && !currentUserError;
   const isMangaProfile = location.pathname.startsWith('/manga/');
