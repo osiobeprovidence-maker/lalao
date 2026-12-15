@@ -25,6 +25,11 @@ export const OnboardingGuard: React.FC<{ children: React.ReactNode }> = ({ child
     );
   }
 
+  // Require authentication to access onboarding steps
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
   // If the user is authenticated and onboarding is done, kick them to /app
   if (isAuthenticated && currentUser?.onboardingStep === 'complete') {
     return <Navigate to="/app" replace />;
