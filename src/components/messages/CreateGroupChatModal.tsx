@@ -56,6 +56,20 @@ export const CreateGroupChatModal: React.FC = () => {
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [isCreating, setIsCreating] = useState(false);
 
+  useEffect(() => {
+    if (!isCreateGroupChatOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsCreateGroupChatOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isCreateGroupChatOpen, setIsCreateGroupChatOpen]);
+
   if (!isCreateGroupChatOpen) return null;
 
   const toggleMember = (id: string) => {
@@ -137,20 +151,6 @@ export const CreateGroupChatModal: React.FC = () => {
       setIsCreating(false);
     }
   };
-
-  useEffect(() => {
-    if (!isCreateGroupChatOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsCreateGroupChatOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isCreateGroupChatOpen, setIsCreateGroupChatOpen]);
 
   return (
     <div
