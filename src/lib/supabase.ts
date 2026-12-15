@@ -39,6 +39,8 @@ const viteEnv: Record<string, string | undefined> =
 let accessTokenProvider: SupabaseAccessTokenProvider = async () => null;
 let client: SupabaseClient | null = null;
 let clientConfigKey: string | null = null;
+let realtimeClient: SupabaseClient | null = null;
+let realtimeConfigKey: string | null = null;
 export const CURRENT_USER_PROFILE_UPDATED_EVENT = 'lalao:current-user-profile-updated';
 
 export function notifyCurrentUserProfileUpdated(): void {
@@ -137,14 +139,32 @@ function getClient(): SupabaseClient {
   return client;
 }
 
-/** Return the shared browser Supabase client for Realtime Broadcast channels when configured. */
+/**
+ * Return a dedicated browser Supabase client for Realtime Broadcast channels.
+ * Does NOT pass the Firebase/Playsole third-party JWT as Supabase Realtime `accessToken`,
+ * because Supabase Realtime rejects non-Supabase-signed JWTs on WebSocket auth.
+ */
 export function getSupabaseRealtimeClient(): SupabaseClient | null {
-  if (!isSupabaseConfigured()) return null;
-  try {
-    return getClient();
-  } catch {
-    return null;
+  const url = viteEnv.VITE_SUPABASE_URL;
+  const publishableKey = viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY;
+  if (!validateSupabasePublicConfig(url, publishableKey)) return null;
+  const configKey = `${url}\n${publishableKey}`;
+  if (!realtimeClient || realtimeConfigKey !== configKey) {
+    realtimeClient = createClient(url!, publishableKey!, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+      realtime: {
+        params: {
+          eventsPerSecond: 10,
+        },
+      },
+    });
+    realtimeConfigKey = configKey;
   }
+  return realtimeClient;
 }
 
 export const SESSION_RESET_REQUIRED_EVENT = 'lalao:session-reset-required';

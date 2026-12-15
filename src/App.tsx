@@ -41,6 +41,7 @@ import { CommentsModal } from './components/common/CommentsModal';
 import { NotificationsModal } from './components/common/NotificationsModal';
 import { AuthPromptModal } from './components/common/AuthPromptModal';
 import { AuthRequiredGate } from './components/common/AuthRequiredGate';
+import { useGlobalPresencePublisher } from './lib/realtimePresence';
 import { PermissionPromptModal } from './components/permissions/PermissionPromptModal';
 import { DevicePermissionsModal } from './components/permissions/DevicePermissionsModal';
 import { CartDrawer } from './components/shop/CartDrawer';
@@ -165,6 +166,10 @@ const LalaoAppContent: React.FC = () => {
   const navigate = useNavigate();
   const { isLoading: isAuthLoading, isAuthenticated } = useAuth();
   const { data: currentUserRecord, error: currentUserError, retry: retryCurrentUser } = useCurrentUserQuery();
+  useGlobalPresencePublisher({
+    userId: currentUserRecord?._id || currentUserRecord?.id || null,
+    isAuthenticated,
+  });
   const isSignedOut = !isAuthenticated;
   const isCurrentUserLoading = !isSignedOut && currentUserRecord === undefined && !currentUserError;
   const isMangaProfile = location.pathname.startsWith('/manga/');

@@ -453,7 +453,8 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
           bio: u.bio || '',
           location: u.location || '',
-          isOnline: Boolean(u.isOnline),
+          // Never mark users online from a stale stored DB boolean; live presence is driven by Realtime Presence.
+          isOnline: false,
         }]));
 
         return Response.json({

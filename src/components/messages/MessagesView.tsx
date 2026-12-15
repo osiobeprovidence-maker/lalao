@@ -25,6 +25,7 @@ import { UserIdentity } from '../common/UserIdentity';
 import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
 import { useConversationListTyping } from '../../lib/realtimeTyping';
+import { useOnlineUserIds } from '../../lib/realtimePresence';
 import { CycleSettingsPanel } from '../cycles/CycleSettingsPanel';
 import { useSocialBackendQuery } from '../../hooks/useSocialBackendQuery';
 import { isSupabasePeopleDiscoveryBackendEnabled } from '../../lib/supabase';
@@ -225,6 +226,7 @@ export const MessagesView: React.FC = () => {
     currentUserId: currentUser?.id,
     enabled: Boolean(currentUser?.id && conversations.length > 0),
   });
+  const onlineUserIds = useOnlineUserIds();
 
   const unifiedChats = useMemo(() => {
     const query = searchQuery.toLowerCase();
