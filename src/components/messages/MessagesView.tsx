@@ -763,7 +763,7 @@ export const MessagesView: React.FC = () => {
                     src={conv.participant?.avatar}
                     alt={conv.participant?.name || 'Contact'}
                     size="md"
-                    online
+                    online={Boolean(!(conv as any).isGroupChat && conv.participant?.id && onlineUserIds.has(conv.participant.id))}
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">

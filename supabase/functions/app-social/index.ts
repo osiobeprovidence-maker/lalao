@@ -763,33 +763,62 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           return jsonError('Sender cannot consume their own View Once message.', 403);
         }
 
-        // Atomic one-time consumption guard: prevents concurrent opens from succeeding twice
+        // Enforce conversation membership so unrelated users can never access or consume View Once media
+        const { data: convRow } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId')
+          .eq('_id', msgRow.conversationId)
+          .maybeSingle();
+        let isConvMember = Boolean(convRow && (convRow.userA === currentUser._id || convRow.userB === currentUser._id));
+        if (!isConvMember && convRow?.groupChatId) {
+          const { data: gm } = await admin
+            .from('groupMembers')
+            .select('_id')
+            .eq('groupId', convRow.groupChatId)
+            .eq('userId', currentUser._id)
+            .limit(1);
+          isConvMember = Array.isArray(gm) && gm.length > 0;
+        }
+        if (!isConvMember) {
+          return jsonError('Not authorized to open this View Once message.', 403);
+        }
+
+        // Atomic one-time consumption guard: supports both viewOnceOpened IS NULL and false,
+        // and writes to the real public."messages"."viewedAt" column.
         const { data: consumedRow, error: consumeErr } = await admin
           .from('messages')
-          .update({ viewOnceOpened: true, viewOnceOpenedAt: Date.now() })
+          .update({ viewOnceOpened: true, viewedAt: Date.now() })
           .eq('_id', messageId)
           .eq('viewOnce', true)
-          .eq('viewOnceOpened', false)
+          .or('viewOnceOpened.is.null,viewOnceOpened.eq.false')
           .select('*')
           .maybeSingle();
 
         if (consumeErr || !consumedRow) {
-          return jsonError('This View Once message has already been opened.', 410);
+          return jsonError('This message has already been viewed.', 410);
         }
 
-        const resolveMedia = (val: any) => {
+        const resolveViewOnceMedia = async (val: any) => {
           if (typeof val !== 'string' || !val) return undefined;
           if (val.startsWith('https://')) return val;
+          // Prefer short-lived 60-second signed URL over permanent public URL for View Once media
+          const { data: signed } = await admin.storage.from('media').createSignedUrl(val, 60);
+          if (signed?.signedUrl) return signed.signedUrl;
           return admin.storage.from('media').getPublicUrl(val).data?.publicUrl;
         };
+
+        const [mediaUrl, audioUrl] = await Promise.all([
+          resolveViewOnceMedia(consumedRow.mediaStorageId),
+          resolveViewOnceMedia(consumedRow.audioStorageId),
+        ]);
 
         return Response.json({
           success: true,
           id: consumedRow._id,
           type: consumedRow.type || 'text',
           text: consumedRow.text || '',
-          mediaUrl: resolveMedia(consumedRow.mediaStorageId),
-          audioUrl: resolveMedia(consumedRow.audioStorageId),
+          mediaUrl,
+          audioUrl,
           audioDuration: consumedRow.audioDuration ?? undefined,
           fileName: consumedRow.fileName ?? undefined,
         });

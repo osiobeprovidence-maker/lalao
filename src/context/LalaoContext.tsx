@@ -3049,10 +3049,12 @@ const toggleLikePostMutation = useSocialBackendMutation(
     markNotificationReadMutation({ id: id as any }).catch(console.error);
   };
 
+  const [pendingConversations, setPendingConversations] = useState<Conversation[]>([]);
+
   const openChatWithUser = async (user: User, initialMessage?: string) => {
     // Check if there's already a backend conversation in local state
-    const existing = conversations.find(
-      (c) => c.participant.id === user.id || c.participant.username === user.username
+    const existing = [...conversations, ...pendingConversations].find(
+      (c) => c.participant.id === user.id || (user.username && c.participant.username === user.username)
     );
 
     if (existing) {
@@ -3069,15 +3071,33 @@ const toggleLikePostMutation = useSocialBackendMutation(
       const convRes = await getOrCreateConversationMutation({ otherUserId: user.id as any });
       const convId = typeof convRes === 'string' ? convRes : convRes?.conversationId;
       if (convId) {
-        setActiveChatId(convId as string);
+        const idStr = String(convId);
+        // Immediately register a local conversation shell so ChatModal opens right away
+        // even before getConversations finishes refetching.
+        setPendingConversations((prev) =>
+          prev.some((c) => c.id === idStr)
+            ? prev
+            : [
+                ...prev,
+                {
+                  id: idStr,
+                  participant: user,
+                  messages: [],
+                  lastMessage: 'Start a conversation',
+                  timestamp: 'Just now',
+                  unreadCount: 0,
+                } as Conversation,
+              ],
+        );
+        setActiveChatId(idStr);
         if (initialMessage) {
-          sendDirectMessage(convId as string, initialMessage);
+          sendDirectMessage(idStr, initialMessage);
         }
       }
       setActiveTab('messages');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to create conversation:', err);
-      // Fallback: still navigate to messages
+      triggerShareToast(err?.message || 'Unable to open this conversation right now.');
       setActiveTab('messages');
     }
   };
@@ -3115,7 +3135,10 @@ const toggleLikePostMutation = useSocialBackendMutation(
         rallies,
         pages,
         cycles,
-        conversations,
+        conversations: [
+          ...conversations,
+          ...pendingConversations.filter((p) => !conversations.some((c) => c.id === p.id)),
+        ],
         messageContacts,
         notifications,
         unreadNotifsCount,
