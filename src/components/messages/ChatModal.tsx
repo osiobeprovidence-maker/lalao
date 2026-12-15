@@ -1855,7 +1855,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                   rows={1}
                   value={inputMessage}
                   onChange={(e) => {
-                    setInputMessage(e.target.value);
+                    const val = e.target.value;
+                    setInputMessage(val);
+                    if (val.trim().length > 0) {
+                      notifyTyping();
+                    } else {
+                      stopTyping();
+                    }
                     e.target.style.height = 'auto';
                     e.target.style.height = `${Math.min(e.target.scrollHeight, 112)}px`;
                   }}
