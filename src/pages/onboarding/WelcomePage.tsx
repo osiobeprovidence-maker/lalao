@@ -7,8 +7,29 @@ export const WelcomePage: React.FC = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen flex bg-theme-surface">
-      {/* Left Panel — Exact Lalao Branding Hero (matches LoginPage) */}
+    <div className="min-h-screen flex flex-col lg:flex-row bg-theme-surface">
+      {/* Mobile Top Half — Full-Bleed Blue Hero with 3D Artwork */}
+      <div className="lg:hidden relative w-full h-[50vh] min-h-[280px] overflow-hidden bg-gradient-to-b from-[#1148eb] via-[#0f45eb] to-[#0c2bd7] flex flex-col justify-between p-5 shrink-0">
+        {/* Logo */}
+        <div className="relative z-20 flex items-center gap-2">
+          <AppIcon
+            className="w-7 h-7 rounded-full overflow-hidden object-cover shrink-0 shadow-md"
+            fallbackClassName="text-white fill-white"
+          />
+          <span className="lalao-wordmark text-white text-xl tracking-wide drop-shadow-sm">lalao</span>
+        </div>
+
+        {/* 3D Community Hero Artwork */}
+        <div className="absolute inset-0 pointer-events-none select-none z-10 flex items-end justify-center pt-10">
+          <img
+            src="/login-hero-artwork-fade.webp"
+            alt="Lalao 3D Community"
+            className="w-full max-w-[420px] h-full object-contain object-bottom"
+          />
+        </div>
+      </div>
+
+      {/* Desktop Left Panel — Exact Lalao Branding Hero (matches LoginPage) */}
       <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-gradient-to-b from-[#1148eb] via-[#0f45eb] to-[#0c2bd7] flex-col justify-between p-10 xl:p-14">
         {/* 3D Community Hero Artwork Layer */}
         <div className="absolute top-0 inset-x-0 pointer-events-none select-none z-10 flex flex-col items-center">
@@ -71,26 +92,8 @@ export const WelcomePage: React.FC = () => {
         <p className="relative z-20 text-white/50 text-xs">© 2026 Lalao · Udu, Delta State</p>
       </div>
 
-      {/* Right Panel — Welcome CTA */}
-      <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 sm:px-12 bg-theme-surface">
-        {/* Mobile hero header */}
-        <div className="lg:hidden flex flex-col items-center mb-8 text-center">
-          <div className="flex items-center gap-2.5 mb-5">
-            <AppIcon
-              className="w-8 h-8 rounded-full overflow-hidden object-cover shrink-0"
-              fallbackClassName="text-[#5E43F3] fill-[#5E43F3]"
-            />
-            <span className="lalao-wordmark text-2xl text-theme-primary">lalao</span>
-          </div>
-          <div className="w-full max-w-[280px] rounded-2xl overflow-hidden bg-gradient-to-b from-[#1148eb] to-[#0c2bd7] p-2 shadow-lg">
-            <img
-              src="/login-hero-artwork-fade.webp"
-              alt="Lalao Community"
-              className="w-full h-auto object-contain"
-            />
-          </div>
-        </div>
-
+      {/* Right / Mobile Bottom Half — Welcome CTA */}
+      <div className="flex-1 flex flex-col justify-center items-center px-6 py-8 sm:px-12 lg:py-12 bg-theme-surface">
         <div className="w-full max-w-sm space-y-6">
           <div className="space-y-2">
             <h2 className="text-2xl sm:text-3xl font-black text-theme-primary tracking-tight">
