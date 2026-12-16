@@ -541,18 +541,20 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         const pageIds = [...new Set(data.map((c: any) => c.pageB).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
         const groupIds = [...new Set(data.map((c: any) => c.groupChatId).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
 
-        const [usersRes, pagesRes, groupsRes, msgsRes, statesRes] = await Promise.all([
+        const [usersRes, pagesRes, groupsRes, msgsRes, statesRes, convMetaRes] = await Promise.all([
           otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
           pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
           groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
           admin.from('messages').select('*').in('conversationId', convIds).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
           admin.from('conversationUserStates').select('*').eq('userId', currentUser._id).in('conversationId', convIds),
+          admin.from('conversations').select('_id,wallpaperUrl').in('_id', convIds),
         ]);
 
         const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
         const pagesMap = new Map((pagesRes.data ?? []).map((p: any) => [String(p._id), p]));
         const groupsMap = new Map((groupsRes.data ?? []).map((g: any) => [String(g._id), g]));
         const statesMap = new Map((statesRes.data ?? []).map((s: any) => [String(s.conversationId), s]));
+        const wallpapersMap = new Map((convMetaRes.data ?? []).map((w: any) => [String(w._id), typeof w.wallpaperUrl === 'string' && w.wallpaperUrl ? w.wallpaperUrl : null]));
 
         const senderIds = [...new Set((msgsRes.data ?? []).map((m: any) => String(m.senderId)).filter((id) => !usersMap.has(id)))];
         if (senderIds.length) {
@@ -707,7 +709,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             isMuted,
             markedUnread,
             deletedAt: deletedAtMs,
-            wallpaperUrl: typeof c.wallpaperUrl === 'string' && c.wallpaperUrl ? c.wallpaperUrl : null,
+            wallpaperUrl: wallpapersMap.get(cid) ?? null,
             messages: formattedMsgs,
           }];
         });
@@ -749,18 +751,20 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         const pageIds = [...new Set(data.map((c: any) => c.pageB).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
         const groupIds = [...new Set(data.map((c: any) => c.groupChatId).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
 
-        const [usersRes, pagesRes, groupsRes, msgsRes, statesRes] = await Promise.all([
+        const [usersRes, pagesRes, groupsRes, msgsRes, statesRes, convMetaRes] = await Promise.all([
           otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
           pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
           groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
           admin.from('messages').select('*').in('conversationId', convIds).order('createdAt', { ascending: false }).limit(Math.min(600, convIds.length * 25)),
           admin.from('conversationUserStates').select('*').eq('userId', currentUser._id).in('conversationId', convIds),
+          admin.from('conversations').select('_id,wallpaperUrl').in('_id', convIds),
         ]);
 
         const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
         const pagesMap = new Map((pagesRes.data ?? []).map((p: any) => [String(p._id), p]));
         const groupsMap = new Map((groupsRes.data ?? []).map((g: any) => [String(g._id), g]));
         const statesMap = new Map((statesRes.data ?? []).map((s: any) => [String(s.conversationId), s]));
+        const wallpapersMap = new Map((convMetaRes.data ?? []).map((w: any) => [String(w._id), typeof w.wallpaperUrl === 'string' && w.wallpaperUrl ? w.wallpaperUrl : null]));
 
         const msgsByConv = new Map<string, any[]>();
         const nowMs = Date.now();
@@ -921,7 +925,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             isMuted,
             markedUnread,
             deletedAt: deletedAtMs,
-            wallpaperUrl: typeof c.wallpaperUrl === 'string' && c.wallpaperUrl ? c.wallpaperUrl : null,
+            wallpaperUrl: wallpapersMap.get(cid) ?? null,
             messages: formattedMsgs,
           }];
         });
