@@ -27,7 +27,7 @@ export const LoginPage: React.FC = () => {
   const redirectTo = safeRedirect(searchParams.get('redirect'));
   const signupPath = redirectTo !== '/app' ? `/signup?redirect=${encodeURIComponent(redirectTo)}` : '/signup';
   const canUsePlaysole = PLAYSOLE_ENABLED && isSupabaseConfigured();
-  const { selectFirebaseIdentity, syncFirebaseUser } = useAuth();
+  const { selectFirebaseIdentity, syncFirebaseUser, isAuthenticated, isLoading: isAuthLoading } = useAuth();
   const provisionUserRecord = async (
     hints: { email?: string; name?: string; avatarUrl?: string },
     options?: { accessToken?: string | null },
@@ -40,6 +40,14 @@ export const LoginPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const redirectHandledRef = useRef(false);
+
+  // If the user is already authenticated (e.g. after reload or mobile OAuth redirect),
+  // leave the "Welcome back" login screen immediately and enter the app.
+  useEffect(() => {
+    if (!isAuthLoading && isAuthenticated && !isLoading) {
+      navigate(redirectTo, { replace: true });
+    }
+  }, [isAuthLoading, isAuthenticated, isLoading, navigate, redirectTo]);
 
   const completeFirebaseSignIn = async (readyUser: FirebaseUser) => {
     const freshIdToken = await readyUser.getIdToken(true);
