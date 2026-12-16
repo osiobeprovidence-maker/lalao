@@ -15,6 +15,15 @@ import {
   Clock,
   History,
   Users,
+  MoreVertical,
+  Pin,
+  BellOff,
+  Bell,
+  Archive,
+  ArchiveRestore,
+  Trash2,
+  Mail,
+  User as UserIcon,
 } from 'lucide-react';
 import { api } from '../../../convex/_generated/api';
 import { useLalao } from '../../context/LalaoContext';
@@ -25,6 +34,8 @@ import { UserIdentity } from '../common/UserIdentity';
 import { ChatModal } from './ChatModal';
 import { AddPeopleModal } from './AddPeopleModal';
 import { MessagesRoomsTab } from './MessagesRoomsTab';
+import { DeleteChatConfirmModal } from './DeleteChatConfirmModal';
+import { partitionConversationsByArchive } from '../../utils/chatManagement';
 import { useConversationListTyping } from '../../lib/realtimeTyping';
 import { useOnlineUserIds } from '../../lib/realtimePresence';
 import {
@@ -49,6 +60,13 @@ export const MessagesView: React.FC = () => {
     triggerShareToast,
     openChatWithUser,
     setIsCreateGroupChatOpen,
+    setActiveUserProfile,
+    deleteConversationForUser,
+    archiveConversation,
+    pinConversation,
+    muteConversation,
+    markConversationUnread,
+    setChatSearchRequestedId,
   } = useLalao();
 
   const { data: discoverableCount } = useSocialBackendQuery<number>(
@@ -66,6 +84,17 @@ export const MessagesView: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'messages' | 'cycles'>('messages');
   const [isAddPeopleOpen, setIsAddPeopleOpen] = useState(false);
+  const [openMenuConvId, setOpenMenuConvId] = useState<string | null>(null);
+  const [showArchivedChats, setShowArchivedChats] = useState(false);
+  const [deleteTargetConv, setDeleteTargetConv] = useState<{ id: string; name: string } | null>(null);
+  const [isDeletingConv, setIsDeletingConv] = useState(false);
+
+  useEffect(() => {
+    if (!openMenuConvId) return;
+    const close = () => setOpenMenuConvId(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [openMenuConvId]);
 
   const { data: connectionData } = useSocialBackendQuery<{
     incoming: Array<{ id: string; senderId: string; status: string; createdAt: number; user: any }>;
@@ -813,102 +842,248 @@ export const MessagesView: React.FC = () => {
         <>
         <div className="px-4 mb-1 flex items-center justify-between">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#707070] dark:text-[#707070]">
-            Direct Chats
+            {showArchivedChats ? 'Archived Chats' : 'Direct Chats'}
           </h2>
-          {unifiedChats.matchedContacts.length > 0 && (
-            <span className="text-[11px] font-semibold text-theme-tertiary">
-              {unifiedChats.matchedContacts.length} {unifiedChats.matchedContacts.length === 1 ? 'friend' : 'friends'} to chat
-            </span>
-          )}
+          <div className="flex items-center gap-3">
+            {(() => {
+              const { archived } = partitionConversationsByArchive(unifiedChats.matchedConvs);
+              if (archived.length === 0 && !showArchivedChats) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setShowArchivedChats((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5E43F3] hover:underline cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  {showArchivedChats ? 'Back to Chats' : `Archived (${archived.length})`}
+                </button>
+              );
+            })()}
+            {!showArchivedChats && unifiedChats.matchedContacts.length > 0 && (
+              <span className="text-[11px] font-semibold text-theme-tertiary">
+                {unifiedChats.matchedContacts.length} {unifiedChats.matchedContacts.length === 1 ? 'friend' : 'friends'} to chat
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="divide-y divide-black/[0.04] dark:divide-white/[0.06]">
-          {/* 1. Render Conversations */}
-          {unifiedChats.matchedConvs.map((conv) => {
-            const lastMsg = conv.messages && conv.messages.length > 0 ? conv.messages[conv.messages.length - 1] : null;
-            const isLastMine = lastMsg?.isMine;
+          {/* 1. Render Conversations (Pinned on top, Active vs Archived) */}
+          {(() => {
+            const { active, archived } = partitionConversationsByArchive(unifiedChats.matchedConvs);
+            const listToRender = showArchivedChats ? archived : active;
+            if (showArchivedChats && listToRender.length === 0) {
+              return (
+                <div className="p-8 text-center text-sm text-theme-tertiary">
+                  No archived conversations.
+                </div>
+              );
+            }
+            return listToRender.map((conv) => {
+              const lastMsg = conv.messages && conv.messages.length > 0 ? conv.messages[conv.messages.length - 1] : null;
+              const isLastMine = lastMsg?.isMine;
+              const isMenuOpen = openMenuConvId === conv.id;
 
-            return (
-              <div
-                key={conv.id}
-                id={`conv-item-${conv.id}`}
-                onClick={() => setActiveChatId(conv.id)}
-                className="p-4 flex items-center justify-between hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar
-                    src={conv.participant?.avatar}
-                    alt={conv.participant?.name || 'Contact'}
-                    size="md"
-                    online={Boolean(!(conv as any).isGroupChat && conv.participant?.id && onlineUserIds.has(conv.participant.id))}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <UserIdentity user={conv.participant} className="font-bold text-sm text-theme-primary" badgeSize="xs" />
-                      {conv.participant?.badge && <Badge type={conv.participant.badge} />}
-                    </div>
-                    {(conv as any).isPageConvo && !(conv as any).amIUserA && (
-                      <div className="text-[10px] font-black tracking-wider text-[#5E43F3] bg-[#5E43F3]/10 border border-[#5E43F3]/20 px-1.5 py-0.5 rounded-sm uppercase mt-1 w-fit mb-0.5">
-                        Manager View
+              return (
+                <div
+                  key={conv.id}
+                  id={`conv-item-${conv.id}`}
+                  onClick={() => setActiveChatId(conv.id)}
+                  className="relative p-4 flex items-center justify-between hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar
+                      src={conv.participant?.avatar}
+                      alt={conv.participant?.name || 'Contact'}
+                      size="md"
+                      online={Boolean(!(conv as any).isGroupChat && conv.participant?.id && onlineUserIds.has(conv.participant.id))}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <UserIdentity user={conv.participant} className="font-bold text-sm text-theme-primary" badgeSize="xs" />
+                        {conv.participant?.badge && <Badge type={conv.participant.badge} />}
+                        {conv.isPinned && (
+                          <Pin className="w-3 h-3 text-[#5E43F3] shrink-0" title="Pinned chat" />
+                        )}
+                        {conv.isMuted && (
+                          <BellOff className="w-3 h-3 text-theme-tertiary shrink-0" title="Notifications muted" />
+                        )}
                       </div>
-                    )}
-                    {(conv as any).isPageConvo && (conv as any).amIUserA && (
-                      <div className="text-[10px] font-black tracking-wider text-theme-tertiary bg-theme-surface-hover border border-theme-divider px-1.5 py-0.5 rounded-sm uppercase mt-1 w-fit mb-0.5">
-                        Business Chat
-                      </div>
-                    )}
-                    {(conv as any).isGroupChat && (
-                      <div className={`text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded-sm uppercase mt-1 w-fit mb-0.5 ${
-                        (conv as any).groupChat?.isChatroom
-                          ? 'text-[#5E43F3] bg-[#5E43F3]/10 border border-[#5E43F3]/20'
-                          : 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/40'
-                      }`}>
-                        {(conv as any).groupChat?.isChatroom ? 'Chatroom' : 'Group Chat'}
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1 text-xs text-theme-tertiary truncate mt-0.5 max-w-[220px]">
-                      {(() => {
-                        const typingPreview = getTypingPreview(conv.id);
-                        if (typingPreview) {
-                          return (
-                            <span className="truncate font-semibold text-[#5E43F3] dark:text-indigo-400">
-                              {typingPreview}
-                            </span>
-                          );
-                        }
-                        return (
-                          <>
-                            {isLastMine && (
-                              <span className="shrink-0" title={lastMsg?.status === 'read' ? 'Read' : lastMsg?.status === 'delivered' ? 'Delivered' : 'Sent'}>
-                                {lastMsg?.status === 'read' ? (
-                                  <CheckCheck className="w-3.5 h-3.5 text-sky-500 stroke-[2.4]" />
-                                ) : lastMsg?.status === 'delivered' ? (
-                                  <CheckCheck className="w-3.5 h-3.5 text-theme-tertiary stroke-[2.2]" />
-                                ) : (
-                                  <Check className="w-3 h-3 text-theme-tertiary stroke-[2.2]" />
-                                )}
+                      {(conv as any).isPageConvo && !(conv as any).amIUserA && (
+                        <div className="text-[10px] font-black tracking-wider text-[#5E43F3] bg-[#5E43F3]/10 border border-[#5E43F3]/20 px-1.5 py-0.5 rounded-sm uppercase mt-1 w-fit mb-0.5">
+                          Manager View
+                        </div>
+                      )}
+                      {(conv as any).isPageConvo && (conv as any).amIUserA && (
+                        <div className="text-[10px] font-black tracking-wider text-theme-tertiary bg-theme-surface-hover border border-theme-divider px-1.5 py-0.5 rounded-sm uppercase mt-1 w-fit mb-0.5">
+                          Business Chat
+                        </div>
+                      )}
+                      {(conv as any).isGroupChat && (
+                        <div className={`text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded-sm uppercase mt-1 w-fit mb-0.5 ${
+                          (conv as any).groupChat?.isChatroom
+                            ? 'text-[#5E43F3] bg-[#5E43F3]/10 border border-[#5E43F3]/20'
+                            : 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/40'
+                        }`}>
+                          {(conv as any).groupChat?.isChatroom ? 'Chatroom' : 'Group Chat'}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1 text-xs text-theme-tertiary truncate mt-0.5 max-w-[220px]">
+                        {(() => {
+                          const typingPreview = getTypingPreview(conv.id);
+                          if (typingPreview) {
+                            return (
+                              <span className="truncate font-semibold text-[#5E43F3] dark:text-indigo-400">
+                                {typingPreview}
                               </span>
+                            );
+                          }
+                          return (
+                            <>
+                              {isLastMine && (
+                                <span className="shrink-0" title={lastMsg?.status === 'read' ? 'Read' : lastMsg?.status === 'delivered' ? 'Delivered' : 'Sent'}>
+                                  {lastMsg?.status === 'read' ? (
+                                    <CheckCheck className="w-3.5 h-3.5 text-sky-500 stroke-[2.4]" />
+                                  ) : lastMsg?.status === 'delivered' ? (
+                                    <CheckCheck className="w-3.5 h-3.5 text-theme-tertiary stroke-[2.2]" />
+                                  ) : (
+                                    <Check className="w-3 h-3 text-theme-tertiary stroke-[2.2]" />
+                                  )}
+                                </span>
+                              )}
+                              <span className="truncate">{conv.lastMessage}</span>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 ml-3">
+                    <div className="text-right">
+                      <span className="text-[11px] text-theme-tertiary block">{conv.timestamp}</span>
+                      {conv.unreadCount > 0 && (
+                        <span className="inline-block mt-1 w-2 h-2 rounded-full bg-[#5E43F3]" />
+                      )}
+                    </div>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-label="Conversation options"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuConvId((prev) => (prev === conv.id ? null : conv.id));
+                        }}
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-theme-tertiary hover:text-theme-primary hover:bg-theme-surface-hover transition-colors cursor-pointer"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+
+                      {isMenuOpen && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 top-9 z-50 w-52 rounded-2xl bg-theme-surface border border-theme-divider shadow-xl py-1.5 animate-in fade-in zoom-in-95 duration-100"
+                        >
+                          {!(conv as any).isGroupChat && conv.participant?.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuConvId(null);
+                                setActiveUserProfile(conv.participant);
+                              }}
+                              className="w-full px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <UserIcon className="w-3.5 h-3.5 text-theme-tertiary" />
+                              View Profile
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuConvId(null);
+                              setChatSearchRequestedId(conv.id);
+                              setActiveChatId(conv.id);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <Search className="w-3.5 h-3.5 text-theme-tertiary" />
+                            Search Conversation
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuConvId(null);
+                              void pinConversation(conv.id, !conv.isPinned);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <Pin className="w-3.5 h-3.5 text-theme-tertiary" />
+                            {conv.isPinned ? 'Unpin Chat' : 'Pin Chat'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuConvId(null);
+                              void muteConversation(conv.id, !conv.isMuted);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover flex items-center gap-2.5 cursor-pointer"
+                          >
+                            {conv.isMuted ? (
+                              <Bell className="w-3.5 h-3.5 text-theme-tertiary" />
+                            ) : (
+                              <BellOff className="w-3.5 h-3.5 text-theme-tertiary" />
                             )}
-                            <span className="truncate">{conv.lastMessage}</span>
-                          </>
-                        );
-                      })()}
+                            {conv.isMuted ? 'Unmute Notifications' : 'Mute Notifications'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuConvId(null);
+                              void markConversationUnread(conv.id, true);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <Mail className="w-3.5 h-3.5 text-theme-tertiary" />
+                            Mark as Unread
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuConvId(null);
+                              void archiveConversation(conv.id, !conv.isArchived);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover flex items-center gap-2.5 cursor-pointer"
+                          >
+                            {conv.isArchived ? (
+                              <ArchiveRestore className="w-3.5 h-3.5 text-theme-tertiary" />
+                            ) : (
+                              <Archive className="w-3.5 h-3.5 text-theme-tertiary" />
+                            )}
+                            {conv.isArchived ? 'Unarchive Chat' : 'Archive Chat'}
+                          </button>
+                          <div className="my-1 border-t border-theme-divider" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuConvId(null);
+                              setDeleteTargetConv({
+                                id: conv.id,
+                                name: conv.participant?.name || 'this user',
+                              });
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete Chat
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-2 shrink-0 ml-3">
-                  <div className="text-right">
-                    <span className="text-[11px] text-theme-tertiary block">{conv.timestamp}</span>
-                    {conv.unreadCount > 0 && (
-                      <span className="inline-block mt-1 w-2 h-2 rounded-full bg-[#5E43F3]" />
-                    )}
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-theme-tertiary" />
-                </div>
-              </div>
-            );
-          })}
+              );
+            });
+          })()}
 
           {/* 2. Render Contacts without a conversation */}
           {unifiedChats.matchedContacts.map((contact) => (
@@ -956,6 +1131,23 @@ export const MessagesView: React.FC = () => {
     <AddPeopleModal
       isOpen={isAddPeopleOpen}
       onClose={() => setIsAddPeopleOpen(false)}
+    />
+
+    <DeleteChatConfirmModal
+      isOpen={Boolean(deleteTargetConv)}
+      participantName={deleteTargetConv?.name}
+      isDeleting={isDeletingConv}
+      onCancel={() => setDeleteTargetConv(null)}
+      onConfirm={async () => {
+        if (!deleteTargetConv) return;
+        setIsDeletingConv(true);
+        try {
+          await deleteConversationForUser(deleteTargetConv.id);
+          setDeleteTargetConv(null);
+        } finally {
+          setIsDeletingConv(false);
+        }
+      }}
     />
     </>
   );

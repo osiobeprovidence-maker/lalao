@@ -251,6 +251,13 @@ interface LalaoContextType {
   editMessage: (messageId: string, newText: string) => void;
   deleteMessage: (messageId: string) => void;
   markConversationRead: (conversationId: string) => void;
+  deleteConversationForUser: (conversationId: string) => Promise<void>;
+  archiveConversation: (conversationId: string, archived: boolean) => Promise<void>;
+  pinConversation: (conversationId: string, pinned: boolean) => Promise<void>;
+  muteConversation: (conversationId: string, muted: boolean) => Promise<void>;
+  markConversationUnread: (conversationId: string, unread: boolean) => Promise<void>;
+  chatSearchRequestedId: string | null;
+  setChatSearchRequestedId: (conversationId: string | null) => void;
   startPageConversation: (pageId: string) => void;
   markNotificationsAsRead: () => void;
 
@@ -635,6 +642,37 @@ const toggleLikePostMutation = useSocialBackendMutation(
     'app-social',
     isSupabaseSocialInteractionsBackendEnabled(),
   );
+  const deleteConversationForUserMutation = useSocialBackendMutation(
+    api.social.markConversationRead,
+    'deleteConversationForUser',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const archiveConversationMutation = useSocialBackendMutation(
+    api.social.markConversationRead,
+    'archiveConversation',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const pinConversationMutation = useSocialBackendMutation(
+    api.social.markConversationRead,
+    'pinConversation',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const muteConversationMutation = useSocialBackendMutation(
+    api.social.markConversationRead,
+    'muteConversation',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const markConversationUnreadMutation = useSocialBackendMutation(
+    api.social.markConversationRead,
+    'markConversationUnread',
+    'app-social',
+    isSupabaseSocialInteractionsBackendEnabled(),
+  );
+  const [chatSearchRequestedId, setChatSearchRequestedId] = useState<string | null>(null);
   const getOrCreateConversationMutation = useSocialBackendMutation(
     api.social.getOrCreateConversation,
     'getOrCreateConversation',
@@ -3031,6 +3069,76 @@ const toggleLikePostMutation = useSocialBackendMutation(
     }
   };
 
+  const deleteConversationForUser = async (conversationId: string) => {
+    if (!conversationId || conversationId.startsWith('mock_')) return;
+    await deleteConversationForUserMutation({ conversationId } as any);
+    setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+    setPendingConversations((prev) => prev.filter((c) => c.id !== conversationId));
+    if (activeChatId === conversationId) {
+      setActiveChatId(null);
+    }
+    backendConversations?.refetch?.();
+    showToast('Conversation deleted from your chat history');
+  };
+
+  const archiveConversation = async (conversationId: string, archived: boolean) => {
+    if (!conversationId || conversationId.startsWith('mock_')) return;
+    await archiveConversationMutation({ conversationId, archived } as any);
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === conversationId
+          ? { ...c, isArchived: archived, archivedAt: archived ? Date.now() : null, ...(archived ? { isPinned: false, pinnedAt: null } : {}) }
+          : c,
+      ),
+    );
+    if (archived && activeChatId === conversationId) {
+      setActiveChatId(null);
+    }
+    backendConversations?.refetch?.();
+    showToast(archived ? 'Chat archived' : 'Chat unarchived');
+  };
+
+  const pinConversation = async (conversationId: string, pinned: boolean) => {
+    if (!conversationId || conversationId.startsWith('mock_')) return;
+    await pinConversationMutation({ conversationId, pinned } as any);
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === conversationId
+          ? { ...c, isPinned: pinned, pinnedAt: pinned ? Date.now() : null, ...(pinned ? { isArchived: false, archivedAt: null } : {}) }
+          : c,
+      ),
+    );
+    backendConversations?.refetch?.();
+    showToast(pinned ? 'Chat pinned' : 'Chat unpinned');
+  };
+
+  const muteConversation = async (conversationId: string, muted: boolean) => {
+    if (!conversationId || conversationId.startsWith('mock_')) return;
+    await muteConversationMutation({ conversationId, muted } as any);
+    setConversations((prev) =>
+      prev.map((c) => (c.id === conversationId ? { ...c, isMuted: muted } : c)),
+    );
+    backendConversations?.refetch?.();
+    showToast(muted ? 'Notifications muted for this chat' : 'Notifications unmuted');
+  };
+
+  const markConversationUnread = async (conversationId: string, unread: boolean) => {
+    if (!conversationId || conversationId.startsWith('mock_')) return;
+    await markConversationUnreadMutation({ conversationId, unread } as any);
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === conversationId
+          ? { ...c, markedUnread: unread, unreadCount: unread ? Math.max(1, c.unreadCount || 0) : 0 }
+          : c,
+      ),
+    );
+    if (unread && activeChatId === conversationId) {
+      setActiveChatId(null);
+    }
+    backendConversations?.refetch?.();
+    showToast(unread ? 'Marked as unread' : 'Marked as read');
+  };
+
   const startPageConversation = (pageId: string) => {
     startPageConversationMutation({ pageId: pageId as any }).catch(console.error);
   };
@@ -3193,6 +3301,13 @@ const toggleLikePostMutation = useSocialBackendMutation(
         editMessage,
         deleteMessage,
         markConversationRead,
+        deleteConversationForUser,
+        archiveConversation,
+        pinConversation,
+        muteConversation,
+        markConversationUnread,
+        chatSearchRequestedId,
+        setChatSearchRequestedId,
         startPageConversation,
         markNotificationsAsRead,
         markAllNotificationsRead,

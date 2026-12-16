@@ -20,6 +20,13 @@ import {
   PhoneOff,
   Users,
   Megaphone,
+  Search,
+  Bell,
+  BellOff,
+  Mail,
+  Archive,
+  ArchiveRestore,
+  User as UserIcon,
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useConversationTyping } from '../../lib/realtimeTyping';
@@ -30,6 +37,8 @@ import { getPublicIdentityLabel, UserIdentity } from '../common/UserIdentity';
 import { DirectMessage, User } from '../../types';
 import { compressImage } from '../../lib/imageCompression';
 import { ChatroomMembersModal, type ChatroomMember } from './ChatroomMembersModal';
+import { DeleteChatConfirmModal } from './DeleteChatConfirmModal';
+import { searchConversationMessages } from '../../utils/chatManagement';
 import { RoomEggIndicator } from '../rewards/RoomEggIndicator';
 import { LalaoEggDashboardModal } from '../rewards/LalaoEggDashboardModal';
 import { SponsoredPostCard } from '../feed/SponsoredPostCard';
@@ -441,6 +450,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     markConversationRead,
     editMessage,
     deleteMessage,
+    deleteConversationForUser,
+    archiveConversation,
+    muteConversation,
+    markConversationUnread,
+    chatSearchRequestedId,
+    setChatSearchRequestedId,
   } = useLalao();
 
 
@@ -450,6 +465,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const [editingMsg, setEditingMsg] = useState<{ id: string; text: string } | null>(null);
   const [activeContextMenu, setActiveContextMenu] = useState<string | null>(null);
   const [isRoomOptionsOpen, setIsRoomOptionsOpen] = useState(false);
+  const [isDirectOptionsOpen, setIsDirectOptionsOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const [isDeletingChat, setIsDeletingChat] = useState(false);
+
+  useEffect(() => {
+    if (chatSearchRequestedId && chatSearchRequestedId === activeChatId) {
+      setIsSearchOpen(true);
+      setChatSearchRequestedId(null);
+    }
+  }, [chatSearchRequestedId, activeChatId, setChatSearchRequestedId]);
   const [roomMembersView, setRoomMembersView] = useState<'all' | 'online' | null>(null);
   const [isEggDashboardOpen, setIsEggDashboardOpen] = useState(false);
   const [isRoomAdModalOpen, setIsRoomAdModalOpen] = useState(false);
@@ -1463,17 +1491,169 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                   )}
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className="rounded-full p-2 text-theme-secondary hover:bg-theme-surface-hover hover:text-theme-primary transition-colors cursor-pointer"
-                  title="More actions"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setIsDirectOptionsOpen((open) => !open)}
+                    aria-label="Conversation options"
+                    aria-haspopup="menu"
+                    aria-expanded={isDirectOptionsOpen}
+                    className="rounded-full p-2 text-theme-secondary hover:bg-theme-surface-hover hover:text-theme-primary transition-colors cursor-pointer"
+                    title="More actions"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                  {isDirectOptionsOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full z-40 mt-1 w-52 overflow-hidden rounded-2xl border border-theme-divider bg-theme-surface py-1.5 shadow-xl animate-in fade-in zoom-in-95 duration-100"
+                    >
+                      {conv.participant?.id && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsDirectOptionsOpen(false);
+                            setActiveUserProfile(conv.participant);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
+                        >
+                          <UserIcon className="w-3.5 h-3.5 text-theme-tertiary" />
+                          View Profile
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsDirectOptionsOpen(false);
+                          setIsSearchOpen((v) => !v);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
+                      >
+                        <Search className="w-3.5 h-3.5 text-theme-tertiary" />
+                        Search Conversation
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsDirectOptionsOpen(false);
+                          void muteConversation(conv.id, !conv.isMuted);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
+                      >
+                        {conv.isMuted ? (
+                          <Bell className="w-3.5 h-3.5 text-theme-tertiary" />
+                        ) : (
+                          <BellOff className="w-3.5 h-3.5 text-theme-tertiary" />
+                        )}
+                        {conv.isMuted ? 'Unmute Notifications' : 'Mute Notifications'}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsDirectOptionsOpen(false);
+                          void markConversationUnread(conv.id, true);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-theme-tertiary" />
+                        Mark as Unread
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsDirectOptionsOpen(false);
+                          void archiveConversation(conv.id, !conv.isArchived);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
+                      >
+                        {conv.isArchived ? (
+                          <ArchiveRestore className="w-3.5 h-3.5 text-theme-tertiary" />
+                        ) : (
+                          <Archive className="w-3.5 h-3.5 text-theme-tertiary" />
+                        )}
+                        {conv.isArchived ? 'Unarchive Chat' : 'Archive Chat'}
+                      </button>
+                      <div className="my-1 border-t border-theme-divider" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsDirectOptionsOpen(false);
+                          setIsDeleteConfirmOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Chat
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
         </header>
+
+        {/* In-Conversation Search Bar */}
+        {isSearchOpen && (
+          <div className="shrink-0 border-b border-theme-divider bg-theme-surface px-3 sm:px-4 py-2.5 space-y-2">
+            <div className="flex items-center gap-2 rounded-xl border border-theme-divider bg-theme-base px-3 py-1.5">
+              <Search className="w-3.5 h-3.5 text-theme-tertiary shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={chatSearchQuery}
+                onChange={(e) => setChatSearchQuery(e.target.value)}
+                placeholder="Search messages in this chat..."
+                className="w-full bg-transparent text-xs sm:text-sm text-theme-primary placeholder:text-theme-tertiary focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSearchOpen(false);
+                  setChatSearchQuery('');
+                  setHighlightedMsgId(null);
+                }}
+                aria-label="Close search"
+                className="text-theme-tertiary hover:text-theme-primary cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {chatSearchQuery.trim() && (() => {
+              const matches = searchConversationMessages(visibleMessages, chatSearchQuery);
+              if (matches.length === 0) {
+                return <p className="text-[11px] text-theme-tertiary px-1">No matching messages found.</p>;
+              }
+              return (
+                <div className="max-h-36 overflow-y-auto divide-y divide-theme-divider rounded-xl border border-theme-divider bg-theme-base">
+                  {matches.slice(0, 15).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setHighlightedMsgId(m.id);
+                        const el = document.getElementById(`chat-msg-${m.id}`);
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className={`w-full px-3 py-2 text-left hover:bg-theme-surface-hover transition-colors cursor-pointer ${
+                        highlightedMsgId === m.id ? 'bg-[#5E43F3]/10' : ''
+                      }`}
+                    >
+                      <p className="text-xs text-theme-primary truncate">{m.text || m.fileName}</p>
+                      <span className="text-[10px] text-theme-tertiary">{m.timestamp}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        )}
 
         {/* Messages */}
         <div
@@ -1981,6 +2161,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
           }}
         />
       )}
+
+      <DeleteChatConfirmModal
+        isOpen={isDeleteConfirmOpen}
+        participantName={conv.participant?.name}
+        isDeleting={isDeletingChat}
+        onCancel={() => setIsDeleteConfirmOpen(false)}
+        onConfirm={async () => {
+          setIsDeletingChat(true);
+          try {
+            await deleteConversationForUser(conv.id);
+            setIsDeleteConfirmOpen(false);
+          } finally {
+            setIsDeletingChat(false);
+          }
+        }}
+      />
     </div>
   );
 };
