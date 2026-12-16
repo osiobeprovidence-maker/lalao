@@ -61,11 +61,18 @@ export function getRoomAvailability(room: {
 
 interface MessagesRoomsTabProps {
   searchQuery: string;
+  unreadRoomConversationIds?: Set<string>;
+  onRoomEntered?: (conversationId: string) => void;
 }
 
-export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({ searchQuery }) => {
+export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({
+  searchQuery,
+  unreadRoomConversationIds,
+  onRoomEntered,
+}) => {
   const {
     currentUser,
+    markConversationRead,
     setActiveChatId,
     setIsCreateGroupChatOpen,
     triggerShareToast,
@@ -162,6 +169,8 @@ export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({ searchQuery 
     try {
       if (room.conversationId) {
         setSelectedRoom(null);
+        markConversationRead(room.conversationId);
+        onRoomEntered?.(room.conversationId);
         setActiveChatId(room.conversationId);
         return;
       }
@@ -169,6 +178,8 @@ export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({ searchQuery 
       const convId = typeof res === 'string' ? res : res?.conversationId;
       if (convId) {
         setSelectedRoom(null);
+        markConversationRead(String(convId));
+        onRoomEntered?.(String(convId));
         setActiveChatId(String(convId));
       } else {
         triggerShareToast('Could not open this room right now.');
@@ -317,6 +328,13 @@ export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({ searchQuery 
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {room.conversationId && unreadRoomConversationIds?.has(room.conversationId) && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-sky-500 shrink-0"
+                      title="Unread room messages"
+                      aria-label="Unread room messages"
+                    />
+                  )}
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${
                       availability === 'open'

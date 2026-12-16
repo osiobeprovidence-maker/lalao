@@ -36,6 +36,11 @@ import { AddPeopleModal } from './AddPeopleModal';
 import { MessagesRoomsTab } from './MessagesRoomsTab';
 import { DeleteChatConfirmModal } from './DeleteChatConfirmModal';
 import { partitionConversationsByArchive } from '../../utils/chatManagement';
+import {
+  computeTabNotificationStates,
+  getVisiblePageSlice,
+  mergePaginatedConversations,
+} from '../../utils/messagesPagination';
 import { useConversationListTyping } from '../../lib/realtimeTyping';
 import { useOnlineUserIds } from '../../lib/realtimePresence';
 import {
@@ -88,6 +93,73 @@ export const MessagesView: React.FC = () => {
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [deleteTargetConv, setDeleteTargetConv] = useState<{ id: string; name: string } | null>(null);
   const [isDeletingConv, setIsDeletingConv] = useState(false);
+
+  // Server-side cursor-based conversation pagination (20 per page)
+  const fetchConversationsPage = useBackendMutation<any>(null, 'app-social', 'listConversationsPage');
+  const [paginatedConvs, setPaginatedConvs] = useState<any[]>([]);
+  const [nextConvCursor, setNextConvCursor] = useState<{ updatedAt: number; id: string } | null>(null);
+  const [hasMoreConvs, setHasMoreConvs] = useState(false);
+  const [isLoadingMoreConvs, setIsLoadingMoreConvs] = useState(false);
+  const [convPageError, setConvPageError] = useState<string | null>(null);
+  const [serverUnreadRoomIds, setServerUnreadRoomIds] = useState<string[]>([]);
+  const isLoadingMoreRef = useRef(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  // Independent tab notification seen state (Requests & Sent) + incremental pagination
+  const [seenRequestIds, setSeenRequestIds] = useState<Set<string>>(() => new Set());
+  const [seenSentUpdateKeys, setSeenSentUpdateKeys] = useState<Set<string>>(() => new Set());
+  const [requestsPageLimit, setRequestsPageLimit] = useState(20);
+  const [sentPageLimit, setSentPageLimit] = useState(20);
+
+  const loadConversationsPage = useCallback(
+    async (cursor: { updatedAt: number; id: string } | null, reset = false) => {
+      if (isLoadingMoreRef.current) return;
+      isLoadingMoreRef.current = true;
+      setIsLoadingMoreConvs(true);
+      setConvPageError(null);
+      try {
+        const res: any = await fetchConversationsPage({
+          limit: 20,
+          cursorUpdatedAt: cursor?.updatedAt ?? null,
+          cursorId: cursor?.id ?? null,
+          includeArchived: showArchivedChats,
+        });
+        const items = Array.isArray(res?.items) ? res.items : [];
+        setPaginatedConvs((prev) => (reset ? items : mergePaginatedConversations(prev, items)));
+        setNextConvCursor(res?.nextCursor ?? null);
+        setHasMoreConvs(Boolean(res?.hasMore));
+        if (Array.isArray(res?.tabUnreadSummary?.unreadRoomConversationIds)) {
+          setServerUnreadRoomIds(res.tabUnreadSummary.unreadRoomConversationIds);
+        }
+      } catch (err: any) {
+        setConvPageError(err?.message || 'Could not load more conversations.');
+      } finally {
+        isLoadingMoreRef.current = false;
+        setIsLoadingMoreConvs(false);
+      }
+    },
+    [fetchConversationsPage, showArchivedChats],
+  );
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    void loadConversationsPage(null, true);
+  }, [currentUser?.id, showArchivedChats, loadConversationsPage]);
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !hasMoreConvs || activeMessagesTab !== 'chats') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasMoreConvs && !isLoadingMoreRef.current) {
+          void loadConversationsPage(nextConvCursor, false);
+        }
+      },
+      { rootMargin: '200px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreConvs, nextConvCursor, activeMessagesTab, loadConversationsPage]);
 
   useEffect(() => {
     if (!openMenuConvId) return;
@@ -700,13 +772,25 @@ export const MessagesView: React.FC = () => {
       {/* Chats Section */}
       <div className="pt-2">
         {/* Messages Tabs: Chats | Rooms | Requests | Sent */}
+        {(() => {
+          const allTrackedConvs = mergePaginatedConversations(paginatedConvs, conversations);
+          const tabNotifications = computeTabNotificationStates({
+            conversations: allTrackedConvs,
+            incomingRequests,
+            outgoingRequests,
+            seenRequestIds,
+            seenSentUpdateKeys,
+            serverUnreadRoomIds,
+          });
+          return (
+            <>
         <div className="px-4 mb-3 flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-black/[0.06] dark:border-white/[0.08]">
           {(
             [
-              { id: 'chats', label: 'Chats', count: 0 },
-              { id: 'rooms', label: 'Rooms', count: 0 },
-              { id: 'requests', label: 'Requests', count: incomingRequests.length },
-              { id: 'sent', label: 'Sent', count: outgoingRequests.length },
+              { id: 'chats', label: 'Chats', hasDot: tabNotifications.hasUnreadChats },
+              { id: 'rooms', label: 'Rooms', hasDot: tabNotifications.hasUnreadRooms },
+              { id: 'requests', label: 'Requests', hasDot: tabNotifications.hasUnreadRequests },
+              { id: 'sent', label: 'Sent', hasDot: tabNotifications.hasSentUpdates },
             ] as const
           ).map((tab) => {
             const isActive = activeMessagesTab === tab.id;
@@ -715,16 +799,36 @@ export const MessagesView: React.FC = () => {
                 key={tab.id}
                 type="button"
                 id={`tab-messages-${tab.id}`}
-                onClick={() => setActiveMessagesTab(tab.id)}
+                onClick={() => {
+                  setActiveMessagesTab(tab.id);
+                  if (tab.id === 'requests' && incomingRequests.length > 0) {
+                    setSeenRequestIds((prev) => {
+                      const next = new Set(prev);
+                      incomingRequests.forEach((r) => next.add(r.id));
+                      return next;
+                    });
+                  }
+                  if (tab.id === 'sent' && outgoingRequests.length > 0) {
+                    setSeenSentUpdateKeys((prev) => {
+                      const next = new Set(prev);
+                      outgoingRequests.forEach((r) => {
+                        const status = String(r.status || 'pending').toLowerCase();
+                        if (status !== 'pending') next.add(`${r.id}:${status}`);
+                      });
+                      return next;
+                    });
+                  }
+                }}
                 className={`relative flex items-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   isActive ? 'text-theme-primary' : 'text-theme-tertiary hover:text-theme-secondary'
                 }`}
               >
                 <span>{tab.label}</span>
-                {tab.count > 0 && (
-                  <span className="rounded-full bg-[#5E43F3] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                    {tab.count}
-                  </span>
+                {tab.hasDot && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-sky-500 shrink-0"
+                    aria-label={`Unread ${tab.label.toLowerCase()} notifications`}
+                  />
                 )}
                 {isActive && (
                   <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#5E43F3]" />
@@ -735,7 +839,15 @@ export const MessagesView: React.FC = () => {
         </div>
 
         {activeMessagesTab === 'rooms' ? (
-          <MessagesRoomsTab searchQuery={searchQuery} />
+          <MessagesRoomsTab searchQuery={searchQuery}
+            unreadRoomConversationIds={tabNotifications.unreadRoomConversationIds}
+            onRoomEntered={(convId) => {
+              setServerUnreadRoomIds((prev) => prev.filter((id) => id !== convId));
+              setPaginatedConvs((prev) =>
+                prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c)),
+              );
+            }}
+          />
         ) : activeMessagesTab === 'requests' ? (
           <div className="px-4 pb-8 space-y-2.5">
             {incomingRequests.length === 0 ? (
@@ -745,54 +857,70 @@ export const MessagesView: React.FC = () => {
                   When someone wants to connect and message you, their request will appear here.
                 </p>
               </div>
-            ) : (
-              incomingRequests.map((req) => (
-                <div
-                  key={req.id}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-theme-surface p-3.5"
-                >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <Avatar
-                      src={req.user?.avatar}
-                      alt={req.user?.name || 'User'}
-                      size="md"
-                      online={req.user?.isOnline}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-theme-primary truncate">
-                        {req.user?.name || 'Lalao User'}
-                      </p>
-                      <p className="text-xs text-theme-tertiary truncate">
-                        @{req.user?.username || 'user'}
-                      </p>
-                      {req.user?.bio && (
-                        <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">
-                          {req.user.bio}
-                        </p>
-                      )}
+            ) : (() => {
+              const page = getVisiblePageSlice(incomingRequests, requestsPageLimit);
+              return (
+                <>
+                  {page.visible.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-theme-surface p-3.5"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <Avatar
+                          src={req.user?.avatar}
+                          alt={req.user?.name || 'User'}
+                          size="md"
+                          online={req.user?.isOnline}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-theme-primary truncate">
+                            {req.user?.name || 'Lalao User'}
+                          </p>
+                          <p className="text-xs text-theme-tertiary truncate">
+                            @{req.user?.username || 'user'}
+                          </p>
+                          {req.user?.bio && (
+                            <p className="text-xs text-theme-secondary line-clamp-1 mt-0.5">
+                              {req.user.bio}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyRequestId === req.id}
+                          onClick={() => void handleRespondRequest(req.id, 'accept', req.user?.name)}
+                          className="px-3 py-1.5 rounded-full text-xs font-bold bg-[#5E43F3] hover:bg-[#4E34E0] text-white cursor-pointer"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyRequestId === req.id}
+                          onClick={() => void handleRespondRequest(req.id, 'decline', req.user?.name)}
+                          className="px-3 py-1.5 rounded-full text-xs font-bold border border-theme-divider bg-theme-surface-hover text-theme-secondary cursor-pointer"
+                        >
+                          Decline
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busyRequestId === req.id}
-                      onClick={() => void handleRespondRequest(req.id, 'accept', req.user?.name)}
-                      className="px-3 py-1.5 rounded-full text-xs font-bold bg-[#5E43F3] hover:bg-[#4E34E0] text-white cursor-pointer"
-                    >
-                      Accept
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyRequestId === req.id}
-                      onClick={() => void handleRespondRequest(req.id, 'decline', req.user?.name)}
-                      className="px-3 py-1.5 rounded-full text-xs font-bold border border-theme-divider bg-theme-surface-hover text-theme-secondary cursor-pointer"
-                    >
-                      Decline
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+                  ))}
+                  {page.hasMore && (
+                    <div className="pt-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setRequestsPageLimit((n) => n + 20)}
+                        className="px-4 py-2 rounded-full border border-theme-divider bg-theme-surface hover:bg-theme-surface-hover text-xs font-bold text-[#5E43F3] cursor-pointer"
+                      >
+                        Load more requests ({page.remaining} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         ) : activeMessagesTab === 'sent' ? (
           <div className="px-4 pb-8 space-y-2.5">
@@ -1122,9 +1250,37 @@ export const MessagesView: React.FC = () => {
               <p className="text-xs font-semibold">No chats found</p>
             </div>
           )}
+
+          {/* Cursor-based Infinite Scroll Sentinel, Loading, Error Retry & End-of-List */}
+          <div ref={loadMoreSentinelRef} className="py-3 px-4 text-center">
+            {isLoadingMoreConvs && (
+              <div className="inline-flex items-center gap-2 text-xs text-theme-tertiary">
+                <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                <span>Loading conversations...</span>
+              </div>
+            )}
+            {!isLoadingMoreConvs && convPageError && (
+              <div className="inline-flex items-center gap-2 text-xs text-red-500">
+                <span>{convPageError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadConversationsPage(nextConvCursor, false)}
+                  className="font-bold text-[#5E43F3] hover:underline cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {!isLoadingMoreConvs && !convPageError && !hasMoreConvs && paginatedConvs.length > 0 && (
+              <p className="text-[11px] text-theme-tertiary/70">End of conversations</p>
+            )}
+          </div>
         </div>
         </>
         )}
+            </>
+          );
+        })()}
       </div>
     </div>
 

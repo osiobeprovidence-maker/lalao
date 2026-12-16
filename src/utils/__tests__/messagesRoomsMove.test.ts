@@ -19,7 +19,7 @@ test('2. Messages has four tabs in exact order: Chats, Rooms, Requests, Sent', (
   const reqIdx = src.indexOf("{ id: 'requests', label: 'Requests'");
   const sentIdx = src.indexOf("{ id: 'sent', label: 'Sent'");
   assert.ok(chatsIdx > 0 && roomsIdx > chatsIdx && reqIdx > roomsIdx && sentIdx > reqIdx, 'Messages tabs must be in exact order: Chats, Rooms, Requests, Sent');
-  assert.ok(src.includes('<MessagesRoomsTab searchQuery={searchQuery} />'), 'Rooms tab must render MessagesRoomsTab');
+  assert.ok(src.includes('<MessagesRoomsTab searchQuery={searchQuery}'), 'Rooms tab must render MessagesRoomsTab');
 });
 
 test('3. Room availability accurately classifies Open, Full, and Closed rooms', () => {

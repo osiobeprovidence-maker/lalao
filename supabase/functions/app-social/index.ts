@@ -165,7 +165,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
       'listProfilePosts', 'listUserReplies', 'listUserRallies',
       'getDiscoverablePeople', 'getDiscoverablePeopleCount',
       'getMessageContacts',
-      'getOrCreateConversation', 'listConversations', 'getConversationMessages',
+      'getOrCreateConversation', 'listConversations', 'listConversationsPage', 'getConversationMessages',
       'sendConnectionRequest', 'respondConnectionRequest', 'listConnectionRequests',
       'blockUser', 'unblockUser',
       'sendMessage', 'editMessage', 'deleteMessage', 'markConversationRead',
@@ -614,7 +614,11 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           });
 
           const lastMsg = formattedMsgs[formattedMsgs.length - 1];
-          const computedUnread = rawMsgs.filter((m: any) => m.senderId !== currentUser._id && !m.isRead).length;
+          const lastReadAtMs = typeof userState?.lastReadAt === 'number' && userState.lastReadAt > 0 ? userState.lastReadAt : 0;
+          const isGroupOrRoom = Boolean(c.groupChatId);
+          const computedUnread = isGroupOrRoom
+            ? rawMsgs.filter((m: any) => m.senderId !== currentUser._id && typeof m.createdAt === 'number' && m.createdAt > lastReadAtMs).length
+            : rawMsgs.filter((m: any) => m.senderId !== currentUser._id && !m.isRead && (lastReadAtMs === 0 || (typeof m.createdAt === 'number' && m.createdAt > lastReadAtMs))).length;
           const markedUnread = Boolean(userState?.markedUnread);
           const unreadCount = computedUnread === 0 && markedUnread ? 1 : computedUnread;
           const isPinned = Boolean(userState?.pinnedAt);
@@ -714,6 +718,246 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         });
 
         return Response.json(enriched);
+      }
+
+      if (operation === 'listConversationsPage') {
+        const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20)));
+        const cursorUpdatedAt = typeof args.cursorUpdatedAt === 'number' ? args.cursorUpdatedAt : null;
+        const cursorId = typeof args.cursorId === 'string' && args.cursorId.trim() ? args.cursorId.trim() : null;
+        const includeArchived = Boolean(args.includeArchived);
+
+        const { data, error } = await admin.rpc('get_lalao_conversations', { p_caller_id: currentUser._id });
+        if (error || !Array.isArray(data)) {
+          return jsonError('Could not load conversations. Please try again.', 500);
+        }
+        if (data.length === 0) {
+          return Response.json({
+            items: [],
+            nextCursor: null,
+            hasMore: false,
+            tabUnreadSummary: { hasUnreadChats: false, hasUnreadRooms: false, unreadRoomConversationIds: [] },
+          });
+        }
+
+        const convIds = data.map((c: any) => String(c.id || c._id));
+        const otherUserIds = [...new Set(data.flatMap((c: any) => {
+          if (c.groupChatId) return [];
+          const other = c.userA === currentUser._id ? c.userB : c.userA;
+          return typeof other === 'string' && other ? [other] : [];
+        }))];
+        const pageIds = [...new Set(data.map((c: any) => c.pageB).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
+        const groupIds = [...new Set(data.map((c: any) => c.groupChatId).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
+
+        const [usersRes, pagesRes, groupsRes, msgsRes, statesRes] = await Promise.all([
+          otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
+          pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
+          groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
+          admin.from('messages').select('*').in('conversationId', convIds).order('createdAt', { ascending: false }).limit(Math.min(600, convIds.length * 25)),
+          admin.from('conversationUserStates').select('*').eq('userId', currentUser._id).in('conversationId', convIds),
+        ]);
+
+        const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
+        const pagesMap = new Map((pagesRes.data ?? []).map((p: any) => [String(p._id), p]));
+        const groupsMap = new Map((groupsRes.data ?? []).map((g: any) => [String(g._id), g]));
+        const statesMap = new Map((statesRes.data ?? []).map((s: any) => [String(s.conversationId), s]));
+
+        const msgsByConv = new Map<string, any[]>();
+        const nowMs = Date.now();
+        for (const m of msgsRes.data ?? []) {
+          if (m.isDeleted === true) continue;
+          if (typeof m.expiresAt === 'number' && m.expiresAt > 0 && m.expiresAt <= nowMs) continue;
+          const cid = String(m.conversationId);
+          const arr = msgsByConv.get(cid) ?? [];
+          if (arr.length < 30) arr.push(m);
+          msgsByConv.set(cid, arr);
+        }
+
+        let hasUnreadChats = false;
+        const unreadRoomConversationIds: string[] = [];
+
+        const allEnriched = data.flatMap((c: any) => {
+          const cid = String(c.id || c._id);
+          const userState: any = statesMap.get(cid) ?? null;
+          const deletedAtMs = typeof userState?.deletedAt === 'number' && userState.deletedAt > 0 ? userState.deletedAt : null;
+          const allConvMsgs = [...(msgsByConv.get(cid) ?? [])].reverse();
+          const rawMsgs = deletedAtMs !== null
+            ? allConvMsgs.filter((m: any) => typeof m.createdAt === 'number' && m.createdAt > deletedAtMs)
+            : allConvMsgs;
+
+          if (deletedAtMs !== null && rawMsgs.length === 0) return [];
+
+          const isGroupOrRoom = Boolean(c.groupChatId);
+          const lastReadAtMs = typeof userState?.lastReadAt === 'number' && userState.lastReadAt > 0 ? userState.lastReadAt : 0;
+          const computedUnread = isGroupOrRoom
+            ? rawMsgs.filter((m: any) => m.senderId !== currentUser._id && typeof m.createdAt === 'number' && m.createdAt > lastReadAtMs).length
+            : rawMsgs.filter((m: any) => m.senderId !== currentUser._id && !m.isRead && (lastReadAtMs === 0 || (typeof m.createdAt === 'number' && m.createdAt > lastReadAtMs))).length;
+          const markedUnread = Boolean(userState?.markedUnread);
+          const unreadCount = computedUnread === 0 && markedUnread ? 1 : computedUnread;
+          const isArchived = Boolean(userState?.archivedAt);
+
+          if (unreadCount > 0 && !isArchived) {
+            if (isGroupOrRoom) {
+              unreadRoomConversationIds.push(cid);
+            } else {
+              hasUnreadChats = true;
+            }
+          }
+
+          if (!includeArchived && isArchived) return [];
+
+          const formattedMsgs = rawMsgs.map((m: any) => {
+            const sender: any = usersMap.get(String(m.senderId));
+            return {
+              id: m._id,
+              senderId: m.senderId,
+              senderName: sender?.name || 'User',
+              senderAvatar: sanitizeAvatarUrl(sender?.avatarUrl) || sanitizeAvatarUrl(sender?.avatar) || '',
+              text: m.viewOnce && m.viewOnceOpened
+                ? `${m.type === 'image' ? 'Photo' : m.type === 'video' ? 'Video' : m.type === 'voice' ? 'Voice note' : m.type === 'audio' ? 'Audio' : m.type === 'sticker' ? 'Sticker' : m.type === 'gif' ? 'GIF' : m.type === 'file' ? 'File' : 'Message'} opened`
+                : (m.viewOnce && m.senderId !== currentUser._id ? 'View Once message' : (m.text || '')),
+              timestamp: formatRelativeTime(m.createdAt),
+              createdAt: m.createdAt,
+              isMine: m.senderId === currentUser._id,
+              isRead: Boolean(m.isRead),
+              status: m.isRead ? 'read' : 'delivered',
+              type: m.type || 'text',
+              mediaUrl: m.viewOnce && m.viewOnceOpened ? undefined : (typeof m.mediaStorageId === 'string' && m.mediaStorageId.startsWith('https://') ? m.mediaStorageId : undefined),
+              mimeType: m.mimeType,
+              fileName: m.fileName,
+              fileSize: m.fileSize,
+              audioUrl: typeof m.audioStorageId === 'string' && m.audioStorageId.startsWith('https://') ? m.audioStorageId : undefined,
+              audioDuration: m.audioDuration,
+              viewOnce: Boolean(m.viewOnce),
+              viewOnceOpened: Boolean(m.viewOnceOpened),
+              replyToMessageId: m.replyToMessageId,
+              isEdited: Boolean(m.editedAt),
+            };
+          });
+
+          const lastMsg = formattedMsgs[formattedMsgs.length - 1];
+          const isPinned = Boolean(userState?.pinnedAt);
+          const pinnedAt = typeof userState?.pinnedAt === 'number' ? userState.pinnedAt : null;
+          const archivedAt = typeof userState?.archivedAt === 'number' ? userState.archivedAt : null;
+          const isMuted = Boolean(typeof userState?.mutedUntil === 'number' && userState.mutedUntil > nowMs);
+
+          let participant: Record<string, any> = {
+            id: 'unknown', name: 'Lalao User', username: 'user', avatar: '', userType: 'person', followersCount: 0, followingCount: 0, isFollowing: false,
+          };
+          let groupChat: Record<string, any> | undefined;
+
+          if (c.groupChatId) {
+            const g: any = groupsMap.get(String(c.groupChatId));
+            groupChat = g ? {
+              id: g._id,
+              name: g.name || 'Group Chat',
+              username: g.username,
+              description: g.description || '',
+              avatarUrl: g.avatarUrl || '',
+              creatorId: g.creatorId,
+              memberIds: g.memberIds || [],
+              interests: g.interests || [],
+              isChatroom: Boolean(g.isChatroom),
+            } : { id: c.groupChatId, name: 'Group Chat', memberIds: [] };
+            participant = {
+              id: groupChat.id,
+              name: groupChat.name,
+              username: groupChat.username || 'group',
+              avatar: groupChat.avatarUrl || '',
+              userType: 'organization',
+              followersCount: (groupChat.memberIds || []).length,
+              followingCount: 0,
+              isFollowing: true,
+            };
+          } else if (c.pageB) {
+            const p: any = pagesMap.get(String(c.pageB));
+            if (p) {
+              participant = {
+                id: p._id,
+                name: p.name || 'Page',
+                username: p.username || 'page',
+                avatar: p.avatar || '',
+                userType: p.type || 'business',
+                followersCount: p.followersCount ?? 0,
+                followingCount: 0,
+                isFollowing: false,
+              };
+            }
+          } else {
+            const otherId = c.userA === currentUser._id ? c.userB : c.userA;
+            const u: any = otherId ? usersMap.get(String(otherId)) : null;
+            if (u) {
+              participant = {
+                id: u._id,
+                name: u.name || 'User',
+                username: u.username || 'user',
+                avatar: sanitizeAvatarUrl(u.avatarUrl) || sanitizeAvatarUrl(u.avatar) || '',
+                userType: u.userType || 'person',
+                bio: u.bio || '',
+                location: u.locationName || '',
+                followersCount: u.followersCount ?? 0,
+                followingCount: u.followingCount ?? 0,
+                isFollowing: false,
+                publicIdentityType: u.publicIdentityType || 'display_name',
+                ...resolveUserVerification(u),
+              };
+            }
+          }
+
+          return [{
+            id: cid,
+            participant,
+            groupChat,
+            isGroup: isGroupOrRoom,
+            pageB: c.pageB ?? undefined,
+            lastMessage: lastMsg ? (lastMsg.text || (lastMsg.type === 'audio' ? 'Voice message' : 'Attachment')) : 'Start a conversation',
+            timestamp: formatRelativeTime(lastMsg?.createdAt ?? c.updatedAt),
+            updatedAt: Number(lastMsg?.createdAt ?? c.updatedAt ?? 0),
+            unreadCount,
+            isPinned,
+            pinnedAt,
+            isArchived,
+            archivedAt,
+            isMuted,
+            markedUnread,
+            deletedAt: deletedAtMs,
+            messages: formattedMsgs,
+          }];
+        });
+
+        allEnriched.sort((a: any, b: any) => {
+          if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+          if (a.isPinned && b.isPinned) return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+          if ((b.updatedAt ?? 0) !== (a.updatedAt ?? 0)) return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+          return String(b.id).localeCompare(String(a.id));
+        });
+
+        const afterCursor = cursorUpdatedAt !== null
+          ? allEnriched.filter((item: any) => {
+              if (item.isPinned) return false;
+              const ts = Number(item.updatedAt ?? 0);
+              if (ts < cursorUpdatedAt) return true;
+              if (ts === cursorUpdatedAt && cursorId) return String(item.id).localeCompare(cursorId) < 0;
+              return false;
+            })
+          : allEnriched;
+
+        const pageItems = afterCursor.slice(0, limit);
+        const hasMore = afterCursor.length > limit;
+        const lastItem = pageItems[pageItems.length - 1];
+        const nextCursor = hasMore && lastItem
+          ? { updatedAt: Number(lastItem.updatedAt ?? 0), id: String(lastItem.id) }
+          : null;
+
+        return Response.json({
+          items: pageItems,
+          nextCursor,
+          hasMore,
+          tabUnreadSummary: {
+            hasUnreadChats,
+            hasUnreadRooms: unreadRoomConversationIds.length > 0,
+            unreadRoomConversationIds,
+          },
+        });
       }
 
       if (operation === 'getConversationMessages') {
@@ -1046,12 +1290,21 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           }
         }
 
-        // Clear any manual "Mark as Unread" flag for this user
+        // Persist per-user lastReadAt watermark and clear any manual "Mark as Unread" flag
+        const nowReadMs = Date.now();
         await admin
           .from('conversationUserStates')
-          .update({ markedUnread: false, updatedAt: Date.now() })
-          .eq('conversationId', conversationId)
-          .eq('userId', currentUser._id)
+          .upsert(
+            {
+              _id: `convstate_${conversationId}_${currentUser._id}`,
+              conversationId,
+              userId: currentUser._id,
+              lastReadAt: nowReadMs,
+              markedUnread: false,
+              updatedAt: nowReadMs,
+            },
+            { onConflict: 'conversationId,userId' },
+          )
           .then(() => null, () => null);
 
         return Response.json({ conversationId: data });
