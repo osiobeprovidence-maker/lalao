@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { useBackendMutation, useBackendQuery } from '../../hooks/useSupabaseBackend';
 import { useConversationTyping } from '../../lib/realtimeTyping';
+import { formatPeerActivityText, useConversationActivity } from '../../lib/realtimeChatActivity';
 import { useUserOnlineStatus } from '../../lib/realtimePresence';
 import { useLalao } from '../../context/LalaoContext';
 import { Avatar } from '../common/Avatar';
@@ -553,6 +554,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     currentUserName: currentUser?.name || currentUser?.username,
     currentUserAvatar: currentUser?.avatar,
     enabled: Boolean(isBackendConversation && activeChatId && currentUser?.id),
+  });
+  const { peerActivity } = useConversationActivity({
+    conversationId: isBackendConversation ? activeChatId : null,
+    currentUserId: currentUser?.id,
+    currentUserName: currentUser?.name || currentUser?.username,
+    enabled: Boolean(isBackendConversation && activeChatId && currentUser?.id && !isRoomChat && !(conv as any)?.isGroupChat),
   });
   const participantPresence = useUserOnlineStatus(!isRoomChat && !(conv as any)?.isGroupChat ? conv?.participant?.id : null);
 
@@ -2026,6 +2033,46 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
               </div>
             </div>
           )}
+
+          {/* Live Peer Activity Bar (Typing / Looking at chat / Screenshot / Away) right above composer */}
+          {!isRoomChat && !(conv as any)?.isGroupChat && (() => {
+            const activity = formatPeerActivityText({
+              isTyping: typingUsers.length > 0,
+              typingText,
+              peerActivity,
+              fallbackName: conv.participant?.name || conv.participant?.username,
+            });
+            if (!activity) return null;
+            return (
+              <div
+                id="chat-live-activity-bar"
+                className={`mb-2 flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-semibold w-fit transition-all animate-in fade-in duration-150 ${
+                  activity.kind === 'screenshot'
+                    ? 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                    : activity.kind === 'typing'
+                      ? 'bg-[#5E43F3]/12 text-[#5E43F3] dark:text-[#A594FF]'
+                      : activity.kind === 'viewing'
+                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-theme-surface-hover text-theme-tertiary'
+                }`}
+              >
+                {activity.kind === 'screenshot' ? (
+                  <Camera className="w-3.5 h-3.5 shrink-0" />
+                ) : activity.kind === 'typing' ? (
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:0ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:150ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:300ms]" />
+                  </span>
+                ) : activity.kind === 'viewing' ? (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-theme-tertiary/60 shrink-0" />
+                )}
+                <span>{activity.text}</span>
+              </div>
+            );
+          })()}
 
           {voiceState === 'idle' && !mediaPreviewUrl && (
             <form onSubmit={handleSend} className="flex items-end gap-2">
