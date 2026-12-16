@@ -169,6 +169,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
       'sendConnectionRequest', 'respondConnectionRequest', 'listConnectionRequests',
       'blockUser', 'unblockUser',
       'sendMessage', 'editMessage', 'deleteMessage', 'markConversationRead',
+      'deleteConversationForUser', 'archiveConversation', 'pinConversation', 'muteConversation', 'markConversationUnread',
       'updateDisappearingMessages', 'markViewOnceOpened',
       'createGroupChat', 'inviteUserToGroupChat', 'startPageConversation',
       // Drafts, Topics, Rallies, Cycles, Reports, Sounds, Ads, Groups, Pages, Events & Shop
@@ -540,16 +541,18 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         const pageIds = [...new Set(data.map((c: any) => c.pageB).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
         const groupIds = [...new Set(data.map((c: any) => c.groupChatId).filter((id: any): id is string => typeof id === 'string' && Boolean(id)))];
 
-        const [usersRes, pagesRes, groupsRes, msgsRes] = await Promise.all([
+        const [usersRes, pagesRes, groupsRes, msgsRes, statesRes] = await Promise.all([
           otherUserIds.length ? admin.from('users').select(feedUserSelect).in('_id', otherUserIds) : Promise.resolve({ data: [] }),
           pageIds.length ? admin.from('pages').select('_id,name,username,avatar,type,badge,followersCount,location').in('_id', pageIds) : Promise.resolve({ data: [] }),
           groupIds.length ? admin.from('groupChats').select('*').in('_id', groupIds) : Promise.resolve({ data: [] }),
           admin.from('messages').select('*').in('conversationId', convIds).order('createdAt', { ascending: false }).limit(Math.min(500, convIds.length * 30)),
+          admin.from('conversationUserStates').select('*').eq('userId', currentUser._id).in('conversationId', convIds),
         ]);
 
         const usersMap = new Map((usersRes.data ?? []).map((u: any) => [String(u._id), u]));
         const pagesMap = new Map((pagesRes.data ?? []).map((p: any) => [String(p._id), p]));
         const groupsMap = new Map((groupsRes.data ?? []).map((g: any) => [String(g._id), g]));
+        const statesMap = new Map((statesRes.data ?? []).map((s: any) => [String(s.conversationId), s]));
 
         const senderIds = [...new Set((msgsRes.data ?? []).map((m: any) => String(m.senderId)).filter((id) => !usersMap.has(id)))];
         if (senderIds.length) {
@@ -568,9 +571,19 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           msgsByConv.set(cid, arr);
         }
 
-        const enriched = data.map((c: any) => {
+        const enriched = data.flatMap((c: any) => {
           const cid = String(c.id || c._id);
-          const rawMsgs = [...(msgsByConv.get(cid) ?? [])].reverse();
+          const userState: any = statesMap.get(cid) ?? null;
+          const deletedAtMs = typeof userState?.deletedAt === 'number' && userState.deletedAt > 0 ? userState.deletedAt : null;
+          const allConvMsgs = [...(msgsByConv.get(cid) ?? [])].reverse();
+          const rawMsgs = deletedAtMs !== null
+            ? allConvMsgs.filter((m: any) => typeof m.createdAt === 'number' && m.createdAt > deletedAtMs)
+            : allConvMsgs;
+
+          // If the user deleted this chat and no newer messages have arrived since deletion, hide it from their list
+          if (deletedAtMs !== null && rawMsgs.length === 0) {
+            return [];
+          }
           const formattedMsgs = rawMsgs.map((m: any) => {
             const sender: any = usersMap.get(String(m.senderId));
             return {
@@ -601,7 +614,14 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           });
 
           const lastMsg = formattedMsgs[formattedMsgs.length - 1];
-          const unreadCount = rawMsgs.filter((m: any) => m.senderId !== currentUser._id && !m.isRead).length;
+          const computedUnread = rawMsgs.filter((m: any) => m.senderId !== currentUser._id && !m.isRead).length;
+          const markedUnread = Boolean(userState?.markedUnread);
+          const unreadCount = computedUnread === 0 && markedUnread ? 1 : computedUnread;
+          const isPinned = Boolean(userState?.pinnedAt);
+          const pinnedAt = typeof userState?.pinnedAt === 'number' ? userState.pinnedAt : null;
+          const isArchived = Boolean(userState?.archivedAt);
+          const archivedAt = typeof userState?.archivedAt === 'number' ? userState.archivedAt : null;
+          const isMuted = Boolean(typeof userState?.mutedUntil === 'number' && userState.mutedUntil > nowMs);
 
           let participant: Record<string, any> = {
             id: 'unknown', name: 'Lalao User', username: 'user', avatar: '', userType: 'person', followersCount: 0, followingCount: 0, isFollowing: false,
@@ -666,7 +686,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             }
           }
 
-          return {
+          return [{
             id: cid,
             participant,
             groupChat,
@@ -674,10 +694,23 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             pageB: c.pageB ?? undefined,
             lastMessage: lastMsg ? (lastMsg.text || (lastMsg.type === 'audio' ? 'Voice message' : 'Attachment')) : 'Start a conversation',
             timestamp: formatRelativeTime(lastMsg?.createdAt ?? c.updatedAt),
-            updatedAt: c.updatedAt,
+            updatedAt: lastMsg?.createdAt ?? c.updatedAt,
             unreadCount,
+            isPinned,
+            pinnedAt,
+            isArchived,
+            archivedAt,
+            isMuted,
+            markedUnread,
+            deletedAt: deletedAtMs,
             messages: formattedMsgs,
-          };
+          }];
+        });
+
+        enriched.sort((a: any, b: any) => {
+          if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+          if (a.isPinned && b.isPinned) return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
         });
 
         return Response.json(enriched);
@@ -709,6 +742,16 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
         }
         if (!isAuthorized) return jsonError('Not authorized to view this conversation.', 403);
 
+        const { data: userConvState } = await admin
+          .from('conversationUserStates')
+          .select('deletedAt')
+          .eq('conversationId', conversationId)
+          .eq('userId', currentUser._id)
+          .maybeSingle();
+        const userDeletedAtMs = typeof userConvState?.deletedAt === 'number' && userConvState.deletedAt > 0
+          ? userConvState.deletedAt
+          : null;
+
         let q = admin
           .from('messages')
           .select('*')
@@ -717,6 +760,9 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           .limit(limit);
         if (beforeMs !== null) {
           q = q.lt('createdAt', beforeMs);
+        }
+        if (userDeletedAtMs !== null) {
+          q = q.gt('createdAt', userDeletedAtMs);
         }
         const { data, error } = await q;
         if (error) return jsonError(error.message || 'Could not load messages.', 400);
@@ -1000,7 +1046,102 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           }
         }
 
+        // Clear any manual "Mark as Unread" flag for this user
+        await admin
+          .from('conversationUserStates')
+          .update({ markedUnread: false, updatedAt: Date.now() })
+          .eq('conversationId', conversationId)
+          .eq('userId', currentUser._id)
+          .then(() => null, () => null);
+
         return Response.json({ conversationId: data });
+      }
+
+      if (
+        operation === 'deleteConversationForUser' ||
+        operation === 'archiveConversation' ||
+        operation === 'pinConversation' ||
+        operation === 'muteConversation' ||
+        operation === 'markConversationUnread'
+      ) {
+        const conversationId = typeof args.conversationId === 'string' ? args.conversationId.trim() : '';
+        if (!conversationId) return jsonError('Conversation ID is required.', 400);
+
+        const { data: conv } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId')
+          .eq('_id', conversationId)
+          .maybeSingle();
+        if (!conv) return jsonError('Conversation not found.', 404);
+
+        let isAuthorized = conv.userA === currentUser._id || conv.userB === currentUser._id;
+        if (!isAuthorized && conv.groupChatId) {
+          const { data: gm } = await admin
+            .from('groupMembers')
+            .select('_id')
+            .eq('groupId', conv.groupChatId)
+            .eq('userId', currentUser._id)
+            .limit(1);
+          isAuthorized = Array.isArray(gm) && gm.length > 0;
+        }
+        if (!isAuthorized) return jsonError('Not authorized to manage this conversation.', 403);
+
+        const nowMs = Date.now();
+        const { data: existingState } = await admin
+          .from('conversationUserStates')
+          .select('*')
+          .eq('conversationId', conversationId)
+          .eq('userId', currentUser._id)
+          .maybeSingle();
+
+        const nextState: Record<string, any> = {
+          _id: existingState?._id || `convstate_${conversationId}_${currentUser._id}`,
+          conversationId,
+          userId: currentUser._id,
+          deletedAt: existingState?.deletedAt ?? null,
+          archivedAt: existingState?.archivedAt ?? null,
+          pinnedAt: existingState?.pinnedAt ?? null,
+          mutedUntil: existingState?.mutedUntil ?? null,
+          markedUnread: Boolean(existingState?.markedUnread),
+          updatedAt: nowMs,
+        };
+
+        if (operation === 'deleteConversationForUser') {
+          nextState.deletedAt = nowMs;
+          nextState.pinnedAt = null;
+          nextState.archivedAt = null;
+          nextState.markedUnread = false;
+        } else if (operation === 'archiveConversation') {
+          const archived = args.archived !== false;
+          nextState.archivedAt = archived ? nowMs : null;
+          if (archived) nextState.pinnedAt = null;
+        } else if (operation === 'pinConversation') {
+          const pinned = args.pinned !== false;
+          nextState.pinnedAt = pinned ? nowMs : null;
+          if (pinned) nextState.archivedAt = null;
+        } else if (operation === 'muteConversation') {
+          const muted = args.muted !== false;
+          nextState.mutedUntil = muted ? 9999999999999 : null;
+        } else if (operation === 'markConversationUnread') {
+          nextState.markedUnread = args.unread !== false;
+        }
+
+        const { error: upsertErr } = await admin
+          .from('conversationUserStates')
+          .upsert(nextState, { onConflict: 'conversationId,userId' });
+        if (upsertErr) return jsonError(upsertErr.message || 'Could not update conversation state.', 500);
+
+        return Response.json({
+          ok: true,
+          conversationId,
+          deletedAt: nextState.deletedAt,
+          isArchived: Boolean(nextState.archivedAt),
+          archivedAt: nextState.archivedAt,
+          isPinned: Boolean(nextState.pinnedAt),
+          pinnedAt: nextState.pinnedAt,
+          isMuted: Boolean(nextState.mutedUntil && nextState.mutedUntil > nowMs),
+          markedUnread: Boolean(nextState.markedUnread),
+        });
       }
 
       if (operation === 'createGroupChat') {

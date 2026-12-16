@@ -754,7 +754,15 @@ export interface Conversation {
   participant: User;
   lastMessage: string;
   timestamp: string;
+  updatedAt?: number;
   unreadCount: number;
+  isPinned?: boolean;
+  pinnedAt?: number | null;
+  isArchived?: boolean;
+  archivedAt?: number | null;
+  isMuted?: boolean;
+  markedUnread?: boolean;
+  deletedAt?: number | null;
   messages: DirectMessage[];
 }
 
