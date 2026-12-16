@@ -73,7 +73,7 @@ export const InstallAppModal: React.FC = () => {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 sm:p-6 animate-in fade-in duration-200 overflow-y-auto"
     >
       <div
-        className="bg-theme-base border border-theme-divider w-full max-w-md md:max-w-lg rounded-2xl md:rounded-3xl shadow-2xl overflow-hidden flex flex-col relative my-auto animate-in zoom-in-95 duration-200"
+        className="bg-theme-base border border-theme-divider w-full max-w-md md:max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl md:rounded-3xl shadow-2xl flex flex-col relative my-auto animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header bar with close button */}

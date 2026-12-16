@@ -133,6 +133,15 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     updateStandaloneState();
     setDeviceInfo(detectDeviceInfo());
 
+    // Pick up beforeinstallprompt if it already fired before React hydrated (common on slower Android Go phones)
+    const earlyPrompt = (window as Window & { __lalaoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+      .__lalaoDeferredInstallPrompt;
+    if (earlyPrompt) {
+      setDeferredPrompt(earlyPrompt);
+      (window as Window & { __lalaoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__lalaoDeferredInstallPrompt = null;
+    }
+
     const handleBeforeInstallPrompt = (event: Event) => {
       // Prevent browser default mini-infobar on mobile Chrome
       event.preventDefault();
