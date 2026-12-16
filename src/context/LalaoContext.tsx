@@ -3067,9 +3067,16 @@ const toggleLikePostMutation = useSocialBackendMutation(
   };
 
   const markConversationRead = (conversationId: string) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0, markedUnread: false } : c)),
+    );
     // Call the backend mutation to mark messages and notifications as read
     if (!conversationId.startsWith('mock_')) {
-      markConversationReadMutation({ conversationId: conversationId as any }).catch(console.error);
+      markConversationReadMutation({ conversationId: conversationId as any })
+        .then(() => {
+          backendConversations?.refetch?.();
+        })
+        .catch(console.error);
     }
   };
 
