@@ -494,7 +494,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
       return;
     }
     try {
-      const compressed = await compressImage(file, 900, 0.72);
+      const compressed = await compressImage(file, { maxWidth: 900, maxHeight: 900, quality: 0.72 });
       const reader = new FileReader();
       reader.onload = async () => {
         const dataUrl = typeof reader.result === 'string' ? reader.result : null;
