@@ -880,7 +880,6 @@ const toggleLikePostMutation = useSocialBackendMutation(
   });
 
   const useSupabaseFeed = isSupabaseHomeFeedBackendEnabled()
-    && isAuthenticated
     && feedTab !== 'community';
   const feedPostsQuery = useSocialBackendQuery<Post[]>(
     api.social.listFeedPosts,

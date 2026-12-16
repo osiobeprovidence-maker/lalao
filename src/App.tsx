@@ -171,12 +171,28 @@ const LalaoAppContent: React.FC = () => {
     isAuthenticated,
   });
 
-  // Route newly created users (Google / Email / Playsole) with incomplete onboarding
-  // into the onboarding flow automatically; existing completed users stay on /app.
+  // Route ONLY genuinely brand-new users with incomplete onboarding into the onboarding flow.
+  // Existing/established accounts must NEVER be redirected to onboarding.
   useEffect(() => {
     if (isAuthLoading || !isAuthenticated || !currentUserRecord) return;
+    if ((currentUserRecord as any).onboardingCompleted === true) return;
     const step = typeof currentUserRecord.onboardingStep === 'string' ? currentUserRecord.onboardingStep : null;
     if (!step || step === 'complete') return;
+
+    // Treat any account that already has an established profile or was created > 10 mins ago as an existing user
+    const createdAtMs = typeof (currentUserRecord as any).createdAt === 'number'
+      ? (currentUserRecord as any).createdAt
+      : typeof (currentUserRecord as any)._creationTime === 'number'
+        ? (currentUserRecord as any)._creationTime
+        : 0;
+    const isEstablishedAccount =
+      (createdAtMs > 0 && Date.now() - createdAtMs > 10 * 60 * 1000) ||
+      Boolean((currentUserRecord as any).locationName) ||
+      Boolean((currentUserRecord as any).bio) ||
+      Number((currentUserRecord as any).postsCount ?? 0) > 0 ||
+      Number((currentUserRecord as any).followersCount ?? 0) > 0;
+    if (isEstablishedAccount) return;
+
     const stepRouteMap: Record<string, string> = {
       welcome: '/onboarding/welcome',
       phone: '/onboarding/phone',
