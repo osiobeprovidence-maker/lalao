@@ -73,7 +73,21 @@ class AuthSessionService {
   Future<AuthSession?> restoreSession() async {
     await _backend.restoreSession();
     final token = _backend.authToken;
-    if (token == null || token.isEmpty) return null;
+    if (token == null || token.isEmpty) {
+      // Recover live Firebase session if SharedPreferences token was cleared or not yet cached.
+      try {
+        final fbUser = fb_auth.FirebaseAuth.instance.currentUser;
+        if (fbUser != null) {
+          final refreshed = await fbUser.getIdToken(true);
+          if (refreshed != null && refreshed.isNotEmpty) {
+            return establishSession(token: refreshed, provider: LalaoAuthProvider.firebase);
+          }
+        }
+      } catch (_) {
+        // Safe fallback in non-native test environments where Firebase isn't initialized.
+      }
+      return null;
+    }
     final exp = parseJwtExpiry(token);
     final prefs = await SharedPreferences.getInstance();
     final rawProv = prefs.getString(_kProviderKey);
