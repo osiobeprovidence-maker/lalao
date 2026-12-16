@@ -457,6 +457,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     markConversationUnread,
     chatSearchRequestedId,
     setChatSearchRequestedId,
+    isCreatorPremiumActive,
+    openCreatorSubscription,
   } = useLalao();
 
 
@@ -472,6 +474,66 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeletingChat, setIsDeletingChat] = useState(false);
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
+  const hasActiveSubscription = Boolean(
+    isCreatorPremiumActive ||
+      currentUser?.isVerified ||
+      (currentUser?.verificationTier && currentUser.verificationTier !== 'none'),
+  );
+  const wallpaperStorageKey =
+    currentUser?.id && activeChatId ? `lalao_chat_wallpaper_${currentUser.id}_${activeChatId}` : null;
+  const [chatWallpaper, setChatWallpaper] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!wallpaperStorageKey) {
+      setChatWallpaper(null);
+      return;
+    }
+    try {
+      setChatWallpaper(window.localStorage.getItem(wallpaperStorageKey));
+    } catch {
+      setChatWallpaper(null);
+    }
+  }, [wallpaperStorageKey]);
+
+  const handleWallpaperSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !wallpaperStorageKey) return;
+    if (!file.type.startsWith('image/')) {
+      triggerShareToast('Please select an image from your gallery');
+      return;
+    }
+    try {
+      const compressed = await compressImage(file, 1080, 0.78);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : null;
+        if (!dataUrl) return;
+        try {
+          window.localStorage.setItem(wallpaperStorageKey, dataUrl);
+          setChatWallpaper(dataUrl);
+          triggerShareToast('Chat wallpaper updated');
+        } catch {
+          triggerShareToast('Image is too large for storage. Try a smaller photo.');
+        }
+      };
+      reader.readAsDataURL(compressed);
+    } catch {
+      triggerShareToast('Could not load wallpaper image');
+    }
+  };
+
+  const handleRemoveWallpaper = () => {
+    if (!wallpaperStorageKey) return;
+    try {
+      window.localStorage.removeItem(wallpaperStorageKey);
+    } catch {
+      // ignore
+    }
+    setChatWallpaper(null);
+    triggerShareToast('Chat wallpaper removed');
+  };
 
   useEffect(() => {
     if (chatSearchRequestedId && chatSearchRequestedId === activeChatId) {
@@ -1546,6 +1608,42 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
                         role="menuitem"
                         onClick={() => {
                           setIsDirectOptionsOpen(false);
+                          if (!hasActiveSubscription) {
+                            triggerShareToast('Chat wallpapers are available on any Lalao Pro subscription');
+                            openCreatorSubscription?.();
+                            return;
+                          }
+                          wallpaperInputRef.current?.click();
+                        }}
+                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <ImageIcon className="w-3.5 h-3.5 text-theme-tertiary" />
+                          Chat Wallpaper
+                        </span>
+                        <span className="rounded-full bg-[#5E43F3]/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#5E43F3] dark:text-[#A594FF]">
+                          PRO
+                        </span>
+                      </button>
+                      {chatWallpaper && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsDirectOptionsOpen(false);
+                            handleRemoveWallpaper();
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-secondary hover:bg-theme-surface-hover cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5 text-theme-tertiary" />
+                          Remove Wallpaper
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsDirectOptionsOpen(false);
                           void muteConversation(conv.id, !conv.isMuted);
                         }}
                         className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-theme-primary hover:bg-theme-surface-hover cursor-pointer"
@@ -1662,10 +1760,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
           </div>
         )}
 
+        {/* Hidden Gallery Picker for Pro Chat Wallpaper */}
+        <input
+          ref={wallpaperInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleWallpaperSelect}
+        />
+
         {/* Messages */}
         <div
           ref={chatScrollRef}
           onScroll={handleScroll}
+          style={
+            chatWallpaper
+              ? {
+                  backgroundImage: `linear-gradient(rgba(12, 12, 18, 0.42), rgba(12, 12, 18, 0.42)), url(${chatWallpaper})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                }
+              : undefined
+          }
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-4 py-4 space-y-3 bg-theme-base [scrollbar-gutter:stable]"
         >
           {paginatedMessages.status === 'LoadingMore' && (
