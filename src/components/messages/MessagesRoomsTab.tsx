@@ -283,11 +283,19 @@ export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({
         <div className="divide-y divide-black/[0.04] dark:divide-white/[0.06]">
           {filteredRooms.map((room) => {
             const availability = getRoomAvailability(room);
+            const isMember = Boolean(room.isMember || joinedRoomIds[room.id]);
+            const isBusy = busyRoomId === room.id;
             return (
               <div
                 key={room.id}
                 id={`room-item-${room.id}`}
-                onClick={() => setSelectedRoom(room)}
+                onClick={() => {
+                  if (isMember) {
+                    void handleEnterRoom(room);
+                  } else {
+                    setSelectedRoom(room);
+                  }
+                }}
                 className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -335,17 +343,33 @@ export const MessagesRoomsTab: React.FC<MessagesRoomsTabProps> = ({
                       aria-label="Unread room messages"
                     />
                   )}
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${
-                      availability === 'open'
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                        : availability === 'full'
+                  {isMember ? (
+                    <span className="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
+                      Joined
+                    </span>
+                  ) : availability === 'open' ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleJoinRoom(room);
+                      }}
+                      className="px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide bg-[#5E43F3] hover:bg-[#4E34E0] text-white transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isBusy ? 'Joining...' : 'Join'}
+                    </button>
+                  ) : (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${
+                        availability === 'full'
                           ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                           : 'bg-neutral-500/15 text-theme-tertiary'
-                    }`}
-                  >
-                    {availability === 'open' ? 'Open' : availability === 'full' ? 'Full' : 'Closed'}
-                  </span>
+                      }`}
+                    >
+                      {availability === 'full' ? 'Full' : 'Closed'}
+                    </span>
+                  )}
                   <ChevronRight className="w-4 h-4 text-theme-tertiary" />
                 </div>
               </div>
