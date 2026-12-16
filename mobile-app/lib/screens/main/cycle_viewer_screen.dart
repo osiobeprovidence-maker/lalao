@@ -62,7 +62,7 @@ class _CycleViewerScreenState extends State<CycleViewerScreen> with SingleTicker
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF12121A),
       body: SafeArea(
         child: GestureDetector(
           onTapDown: _onTapDown,
@@ -76,9 +76,15 @@ class _CycleViewerScreenState extends State<CycleViewerScreen> with SingleTicker
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Cycle Content (Mocking a colorful background with text)
+              // Ambient dark gradient backdrop (matches updated web Status Viewer)
               Container(
-                color: Colors.purple,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF1D1836), Color(0xFF12121A), Color(0xFF18142B)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
                 child: const Center(
                   child: Text(
                     "This is a Cycle!",
