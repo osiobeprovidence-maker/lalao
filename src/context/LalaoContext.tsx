@@ -3059,7 +3059,11 @@ const toggleLikePostMutation = useSocialBackendMutation(
   };
 
   const deleteMessage = (messageId: string) => {
-    deleteMessageMutation({ messageId: messageId as any }).catch(console.error);
+    deleteMessageMutation({ messageId: messageId as any })
+      .then(() => {
+        triggerShareToast('You deleted this message');
+      })
+      .catch(console.error);
   };
 
   const markConversationRead = (conversationId: string) => {
@@ -3078,7 +3082,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
       setActiveChatId(null);
     }
     backendConversations?.refetch?.();
-    showToast('Conversation deleted from your chat history');
+    triggerShareToast('You deleted this conversation');
   };
 
   const archiveConversation = async (conversationId: string, archived: boolean) => {
@@ -3095,7 +3099,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
       setActiveChatId(null);
     }
     backendConversations?.refetch?.();
-    showToast(archived ? 'Chat archived' : 'Chat unarchived');
+    triggerShareToast(archived ? 'Chat archived' : 'Chat unarchived');
   };
 
   const pinConversation = async (conversationId: string, pinned: boolean) => {
@@ -3109,7 +3113,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
       ),
     );
     backendConversations?.refetch?.();
-    showToast(pinned ? 'Chat pinned' : 'Chat unpinned');
+    triggerShareToast(pinned ? 'Chat pinned' : 'Chat unpinned');
   };
 
   const muteConversation = async (conversationId: string, muted: boolean) => {
@@ -3119,7 +3123,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
       prev.map((c) => (c.id === conversationId ? { ...c, isMuted: muted } : c)),
     );
     backendConversations?.refetch?.();
-    showToast(muted ? 'Notifications muted for this chat' : 'Notifications unmuted');
+    triggerShareToast(muted ? 'Notifications muted for this chat' : 'Notifications unmuted');
   };
 
   const markConversationUnread = async (conversationId: string, unread: boolean) => {
@@ -3136,7 +3140,7 @@ const toggleLikePostMutation = useSocialBackendMutation(
       setActiveChatId(null);
     }
     backendConversations?.refetch?.();
-    showToast(unread ? 'Marked as unread' : 'Marked as read');
+    triggerShareToast(unread ? 'Marked as unread' : 'Marked as read');
   };
 
   const startPageConversation = (pageId: string) => {

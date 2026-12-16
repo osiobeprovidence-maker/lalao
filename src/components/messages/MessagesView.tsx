@@ -545,14 +545,18 @@ export const MessagesView: React.FC = () => {
     )}
     <div
       id="messages-responsive-shell"
-      className="flex h-[100dvh] lg:h-[calc(100dvh-1px)] w-full min-h-0 overflow-hidden bg-theme-base lg:border-x lg:border-theme-divider"
+      className={`flex h-[100dvh] lg:h-[calc(100dvh-1px)] w-full min-h-0 overflow-hidden bg-theme-base ${
+        activeChatId ? 'lg:border-x lg:border-theme-divider' : 'justify-center'
+      }`}
     >
-      {/* Left Pane: Conversation List (always visible on lg+ desktop, hidden on mobile when a chat is active) */}
+      {/* Left Pane: Conversation List (centered when no chat open on desktop, left column when a chat is active) */}
       <div
         id="messages-view-container"
         className={`${
-          activeChatId ? 'hidden lg:flex' : 'flex'
-        } flex-col w-full lg:w-[370px] xl:w-[400px] lg:shrink-0 lg:border-r lg:border-theme-divider min-h-0 overflow-y-auto overscroll-y-contain bg-theme-base pb-24 lg:pb-6 relative select-none`}
+          activeChatId
+            ? 'hidden lg:flex lg:w-[370px] xl:w-[400px] lg:shrink-0 lg:border-r lg:border-theme-divider'
+            : 'flex w-full max-w-[600px]'
+        } flex-col min-h-0 overflow-y-auto overscroll-y-contain no-scrollbar bg-theme-base pb-24 lg:pb-6 relative select-none`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -1284,29 +1288,15 @@ export const MessagesView: React.FC = () => {
       </div>
       {/* End Left Pane */}
 
-      {/* Right Pane: Active Conversation on all screens when selected, or Desktop Empty State */}
-      <div
-        id="messages-active-chat-pane"
-        className={
-          activeChatId
-            ? 'flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-theme-base'
-            : 'hidden lg:flex lg:flex-1 lg:flex-col lg:items-center lg:justify-center min-w-0 min-h-0 bg-theme-base p-8 text-center'
-        }
-      >
-        {activeChatId ? (
+      {/* Right Pane: Only shown once a conversation is clicked */}
+      {activeChatId && (
+        <div
+          id="messages-active-chat-pane"
+          className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-theme-base"
+        >
           <ChatModal />
-        ) : (
-          <div className="max-w-xs space-y-3">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#5E43F3]/10 text-[#5E43F3] flex items-center justify-center">
-              <MessageSquare className="w-7 h-7" />
-            </div>
-            <h3 className="text-base font-bold text-theme-primary">Select a conversation</h3>
-            <p className="text-xs text-theme-tertiary leading-relaxed">
-              Choose a direct chat or community room from the left to view messages and start chatting.
-            </p>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
 
     <AddPeopleModal
