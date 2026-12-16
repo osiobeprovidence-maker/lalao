@@ -29,5 +29,10 @@
   Content-Type: application/manifest+json; charset=utf-8
   Cache-Control: no-cache
 
+/lalao-app.apk
+  Content-Type: application/vnd.android.package-archive
+  Content-Disposition: attachment; filename="lalao-app.apk"
+  Cache-Control: no-cache
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
