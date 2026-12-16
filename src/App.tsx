@@ -742,10 +742,14 @@ const LalaoAppContent: React.FC = () => {
       {shareToast && (
         <div
           id="lalao-toast-toast"
-          className="fixed bottom-20 lg:bottom-8 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-theme-inverse text-theme-text-inverse text-xs font-semibold shadow-xl flex items-center gap-2 animate-in fade-in slide-in-from-bottom-3 duration-200"
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 lg:bottom-8 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-2xl bg-white/95 dark:bg-[#1B1B23]/95 text-[#1A1A1A] dark:text-white border border-black/[0.08] dark:border-white/[0.12] backdrop-blur-md text-xs sm:text-[13px] font-semibold shadow-[0_10px_30px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.55)] flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-3 duration-200"
         >
-          <Check className="w-4 h-4 text-[#5E43F3]" />
-          <span>{shareToast}</span>
+          <span className="w-5 h-5 rounded-full bg-[#5E43F3]/15 dark:bg-[#5E43F3]/25 flex items-center justify-center shrink-0">
+            <Check className="w-3 h-3 text-[#5E43F3] dark:text-[#A594FF] stroke-[2.8]" />
+          </span>
+          <span className="truncate">{shareToast}</span>
         </div>
       )}
     </div>
