@@ -776,9 +776,8 @@ export const MessagesView: React.FC = () => {
       <div className="pt-2">
         {/* Messages Tabs: Chats | Rooms | Requests | Sent */}
         {(() => {
-          const allTrackedConvs = mergePaginatedConversations(paginatedConvs, conversations);
           const tabNotifications = computeTabNotificationStates({
-            conversations: allTrackedConvs,
+            conversations,
             incomingRequests,
             outgoingRequests,
             seenRequestIds,
@@ -1019,7 +1018,12 @@ export const MessagesView: React.FC = () => {
                 <div
                   key={conv.id}
                   id={`conv-item-${conv.id}`}
-                  onClick={() => setActiveChatId(conv.id)}
+                  onClick={() => {
+                    setPaginatedConvs((prev) =>
+                      prev.map((c) => (c.id === conv.id ? { ...c, unreadCount: 0, markedUnread: false } : c)),
+                    );
+                    setActiveChatId(conv.id);
+                  }}
                   className="relative p-4 flex items-center justify-between hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
