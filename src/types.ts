@@ -763,6 +763,7 @@ export interface Conversation {
   isMuted?: boolean;
   markedUnread?: boolean;
   deletedAt?: number | null;
+  wallpaperUrl?: string | null;
   messages: DirectMessage[];
 }
 

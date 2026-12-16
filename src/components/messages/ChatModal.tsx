@@ -483,39 +483,32 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
   const wallpaperStorageKey =
     currentUser?.id && activeChatId ? `lalao_chat_wallpaper_${currentUser.id}_${activeChatId}` : null;
   const [chatWallpaper, setChatWallpaper] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!wallpaperStorageKey) {
-      setChatWallpaper(null);
-      return;
-    }
-    try {
-      setChatWallpaper(window.localStorage.getItem(wallpaperStorageKey));
-    } catch {
-      setChatWallpaper(null);
-    }
-  }, [wallpaperStorageKey]);
+  const setConversationWallpaperMutation = useBackendMutation<any>(null, 'app-social', 'setConversationWallpaper');
 
   const handleWallpaperSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !wallpaperStorageKey) return;
+    if (!file || !activeChatId) return;
     if (!file.type.startsWith('image/')) {
       triggerShareToast('Please select an image from your gallery');
       return;
     }
     try {
-      const compressed = await compressImage(file, 1080, 0.78);
+      const compressed = await compressImage(file, 900, 0.72);
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         const dataUrl = typeof reader.result === 'string' ? reader.result : null;
         if (!dataUrl) return;
         try {
-          window.localStorage.setItem(wallpaperStorageKey, dataUrl);
+          await setConversationWallpaperMutation({
+            conversationId: activeChatId,
+            wallpaperUrl: dataUrl,
+          });
           setChatWallpaper(dataUrl);
-          triggerShareToast('Chat wallpaper updated');
-        } catch {
-          triggerShareToast('Image is too large for storage. Try a smaller photo.');
+          broadcastWallpaperUpdate(dataUrl);
+          triggerShareToast('Chat wallpaper updated for both of you');
+        } catch (err: any) {
+          triggerShareToast(err?.message || 'Could not update chat wallpaper');
         }
       };
       reader.readAsDataURL(compressed);
@@ -524,15 +517,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     }
   };
 
-  const handleRemoveWallpaper = () => {
-    if (!wallpaperStorageKey) return;
+  const handleRemoveWallpaper = async () => {
+    if (!activeChatId) return;
     try {
-      window.localStorage.removeItem(wallpaperStorageKey);
-    } catch {
-      // ignore
+      await setConversationWallpaperMutation({
+        conversationId: activeChatId,
+        wallpaperUrl: null,
+      });
+      setChatWallpaper(null);
+      broadcastWallpaperUpdate(null);
+      triggerShareToast('Chat wallpaper removed');
+    } catch (err: any) {
+      triggerShareToast(err?.message || 'Could not remove wallpaper');
     }
-    setChatWallpaper(null);
-    triggerShareToast('Chat wallpaper removed');
   };
 
   useEffect(() => {
@@ -617,12 +614,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({ backLabel = 'Back to messa
     currentUserAvatar: currentUser?.avatar,
     enabled: Boolean(isBackendConversation && activeChatId && currentUser?.id),
   });
-  const { peerActivity } = useConversationActivity({
+  const { peerActivity, broadcastWallpaperUpdate } = useConversationActivity({
     conversationId: isBackendConversation ? activeChatId : null,
     currentUserId: currentUser?.id,
     currentUserName: currentUser?.name || currentUser?.username,
     enabled: Boolean(isBackendConversation && activeChatId && currentUser?.id && !isRoomChat && !(conv as any)?.isGroupChat),
+    onWallpaperChange: (nextUrl) => setChatWallpaper(nextUrl),
   });
+
+  useEffect(() => {
+    setChatWallpaper(conv?.wallpaperUrl ?? null);
+  }, [activeChatId, conv?.wallpaperUrl]);
   const participantPresence = useUserOnlineStatus(!isRoomChat && !(conv as any)?.isGroupChat ? conv?.participant?.id : null);
 
   useEffect(() => {

@@ -12,6 +12,7 @@ export interface PeerChatActivity {
 }
 
 const ACTIVITY_EVENT = 'chat_activity';
+const WALLPAPER_EVENT = 'chat_wallpaper';
 const ACTIVITY_HEARTBEAT_MS = 15_000;
 const ACTIVITY_STALE_MS = 35_000;
 const SCREENSHOT_DISPLAY_MS = 8_000;
@@ -49,11 +50,14 @@ export function useConversationActivity(params: {
   currentUserId: string | null | undefined;
   currentUserName: string | null | undefined;
   enabled?: boolean;
+  onWallpaperChange?: (wallpaperUrl: string | null) => void;
 }) {
-  const { conversationId, currentUserId, currentUserName, enabled = true } = params;
+  const { conversationId, currentUserId, currentUserName, enabled = true, onWallpaperChange } = params;
   const [peerActivity, setPeerActivity] = useState<PeerChatActivity | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const subscribedRef = useRef(false);
+  const onWallpaperChangeRef = useRef(onWallpaperChange);
+  onWallpaperChangeRef.current = onWallpaperChange;
 
   useEffect(() => {
     setPeerActivity(null);
@@ -116,6 +120,12 @@ export function useConversationActivity(params: {
           }, SCREENSHOT_DISPLAY_MS);
         }
       })
+      .on('broadcast', { event: WALLPAPER_EVENT }, ({ payload }) => {
+        if (!payload || typeof payload !== 'object') return;
+        const p = payload as { conversationId?: string; wallpaperUrl?: string | null };
+        if (p.conversationId !== conversationId) return;
+        onWallpaperChangeRef.current?.(typeof p.wallpaperUrl === 'string' && p.wallpaperUrl ? p.wallpaperUrl : null);
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           subscribedRef.current = true;
@@ -171,5 +181,14 @@ export function useConversationActivity(params: {
     };
   }, [conversationId, currentUserId, currentUserName, enabled]);
 
-  return { peerActivity };
+  const broadcastWallpaperUpdate = (wallpaperUrl: string | null) => {
+    if (!channelRef.current || !subscribedRef.current || !conversationId) return;
+    void channelRef.current.send({
+      type: 'broadcast',
+      event: WALLPAPER_EVENT,
+      payload: { conversationId, wallpaperUrl },
+    });
+  };
+
+  return { peerActivity, broadcastWallpaperUpdate };
 }
