@@ -169,7 +169,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
       'sendConnectionRequest', 'respondConnectionRequest', 'listConnectionRequests',
       'blockUser', 'unblockUser',
       'sendMessage', 'editMessage', 'deleteMessage', 'markConversationRead',
-      'deleteConversationForUser', 'archiveConversation', 'pinConversation', 'muteConversation', 'markConversationUnread',
+      'deleteConversationForUser', 'archiveConversation', 'pinConversation', 'muteConversation', 'markConversationUnread', 'setConversationWallpaper',
       'updateDisappearingMessages', 'markViewOnceOpened',
       'createGroupChat', 'inviteUserToGroupChat', 'startPageConversation',
       // Drafts, Topics, Rallies, Cycles, Reports, Sounds, Ads, Groups, Pages, Events & Shop
@@ -707,6 +707,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             isMuted,
             markedUnread,
             deletedAt: deletedAtMs,
+            wallpaperUrl: typeof c.wallpaperUrl === 'string' && c.wallpaperUrl ? c.wallpaperUrl : null,
             messages: formattedMsgs,
           }];
         });
@@ -920,6 +921,7 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
             isMuted,
             markedUnread,
             deletedAt: deletedAtMs,
+            wallpaperUrl: typeof c.wallpaperUrl === 'string' && c.wallpaperUrl ? c.wallpaperUrl : null,
             messages: formattedMsgs,
           }];
         });
@@ -1394,6 +1396,65 @@ const authenticatedSocialFetch = withLalaoAuth(async (request, context) => {
           pinnedAt: nextState.pinnedAt,
           isMuted: Boolean(nextState.mutedUntil && nextState.mutedUntil > nowMs),
           markedUnread: Boolean(nextState.markedUnread),
+        });
+      }
+
+      if (operation === 'setConversationWallpaper') {
+        const conversationId = typeof args.conversationId === 'string' ? args.conversationId.trim() : '';
+        if (!conversationId) return jsonError('Conversation ID is required.', 400);
+        const wallpaperUrl =
+          args.wallpaperUrl === null || args.wallpaperUrl === ''
+            ? null
+            : typeof args.wallpaperUrl === 'string'
+              ? args.wallpaperUrl.trim()
+              : null;
+        if (wallpaperUrl !== null && wallpaperUrl.length > 600_000) {
+          return jsonError('Wallpaper image is too large. Please choose a smaller image.', 400);
+        }
+
+        const { data: conv } = await admin
+          .from('conversations')
+          .select('_id,userA,userB,groupChatId')
+          .eq('_id', conversationId)
+          .maybeSingle();
+        if (!conv) return jsonError('Conversation not found.', 404);
+        const isMember = conv.userA === currentUser._id || conv.userB === currentUser._id;
+        if (!isMember) return jsonError('Not authorized to update wallpaper for this conversation.', 403);
+
+        // Require an active Pro / Creator / Verified subscription to set a custom wallpaper
+        if (wallpaperUrl !== null) {
+          const { data: userRow } = await admin
+            .from('users')
+            .select('isVerified,verificationTier,subscriptionTier')
+            .eq('_id', currentUser._id)
+            .maybeSingle();
+          const hasSub = Boolean(
+            userRow?.isVerified ||
+              (typeof userRow?.verificationTier === 'string' && userRow.verificationTier !== 'none') ||
+              (typeof userRow?.subscriptionTier === 'string' && userRow.subscriptionTier !== 'free' && userRow.subscriptionTier !== 'none'),
+          );
+          if (!hasSub) {
+            return jsonError('Chat wallpapers require an active Lalao Pro subscription.', 403);
+          }
+        }
+
+        const nowMs = Date.now();
+        const { error: updErr } = await admin
+          .from('conversations')
+          .update({
+            wallpaperUrl,
+            wallpaperUpdatedBy: currentUser._id,
+            wallpaperUpdatedAt: nowMs,
+          })
+          .eq('_id', conversationId);
+        if (updErr) return jsonError(updErr.message || 'Could not save wallpaper.', 500);
+
+        return Response.json({
+          ok: true,
+          conversationId,
+          wallpaperUrl,
+          wallpaperUpdatedBy: currentUser._id,
+          wallpaperUpdatedAt: nowMs,
         });
       }
 
