@@ -10,11 +10,13 @@ import '../main/main_navigation_screen.dart';
 class LoginScreen extends StatefulWidget {
   final AuthSessionService? authService;
   final BackendService? backendService;
+  final VoidCallback? onAuthenticated;
 
   const LoginScreen({
     super.key,
     this.authService,
     this.backendService,
+    this.onAuthenticated,
   });
 
   @override
@@ -57,22 +59,41 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    final user = await _backend.getCurrentUser();
+    Map<String, dynamic>? user;
+    try {
+      user = await _backend.getCurrentUser();
+    } catch (_) {
+      user = null;
+    }
+
     if (user == null) {
-      await _auth.signOut();
+      // Do NOT destroy a valid Firebase session on transient backend/network failure;
+      // let the user retry without losing their authenticated session.
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = 'Could not verify your Lalao account. Please try again.';
+        _error = 'Signed in, but could not load your Lalao profile. Check your connection and tap Sign In again to retry.';
       });
       return;
     }
 
-    await FcmTokenService(_backend).initializeMessaging();
+    // Push registration must never block entering the authenticated app shell.
+    try {
+      await FcmTokenService(_backend).initializeMessaging();
+    } catch (_) {
+      // Non-fatal: continue into the app.
+    }
 
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
+    setState(() => _submitting = false);
+
+    if (widget.onAuthenticated != null) {
+      widget.onAuthenticated!();
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
+      (route) => false,
     );
   }
 

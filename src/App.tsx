@@ -525,7 +525,7 @@ const LalaoAppContent: React.FC = () => {
             id="app-main-scroll-container"
             className="relative flex-1 min-h-0 overflow-y-auto bg-theme-base pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0 lg:min-h-0"
           >
-            <div className={`mx-auto min-h-full w-full ${activeTab === 'discover' ? 'max-w-[880px]' : 'max-w-[600px]'}`}>
+            <div className={`mx-auto min-h-full w-full ${activeTab === 'messages' ? 'max-w-[1160px]' : activeTab === 'discover' ? 'max-w-[880px]' : 'max-w-[600px]'}`}>
               {isMangaProfile ? (
                 <div key="manga-publisher-profile" className="animate-in fade-in duration-200 min-h-full w-full bg-[#111111]">
                   <MangaPublisherProfilePage />
