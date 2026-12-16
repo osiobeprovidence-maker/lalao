@@ -2,33 +2,33 @@
 import React, { useRef, useEffect } from 'react';
 import { LalaoProvider, useLalao } from './context/LalaoContext';
 import { useBackendQuery } from './hooks/useSupabaseBackend';
-import { VideoFeedModal } from './components/feed/VideoFeedModal';
+const VideoFeedModal = React.lazy(() => import('./components/feed/VideoFeedModal').then((m) => ({ default: m.VideoFeedModal })));
 import { Header } from './components/navigation/Header';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DesktopSidebar } from './components/navigation/DesktopSidebar';
-import { HomeFeed } from './components/feed/HomeFeed';
-import { DiscoverView } from './components/discover/DiscoverView';
-import { LiveRoomsView } from './components/discover/LiveRoomsView';
-import { MessagesView } from './components/messages/MessagesView';
-import { NotificationsView } from './components/notifications/NotificationsView';
-import { CreatePageView } from './components/pages/CreatePageView';
-import { ProfileView } from './components/profile/ProfileView';
-import { EventsView } from './components/events/EventsView';
-import { MyPagesView } from './pages/my-pages/MyPagesView';
-import { PlumView } from './components/plum/PlumView';
-import { RecentSearchesPage } from './components/search/RecentSearchesPage';
-import { SoundDetailModal } from './components/sounds/SoundDetailModal';
-import { CreateSoundModal } from './components/sounds/CreateSoundModal';
+const HomeFeed = React.lazy(() => import('./components/feed/HomeFeed').then((m) => ({ default: m.HomeFeed })));
+const DiscoverView = React.lazy(() => import('./components/discover/DiscoverView').then((m) => ({ default: m.DiscoverView })));
+const LiveRoomsView = React.lazy(() => import('./components/discover/LiveRoomsView').then((m) => ({ default: m.LiveRoomsView })));
+const MessagesView = React.lazy(() => import('./components/messages/MessagesView').then((m) => ({ default: m.MessagesView })));
+const NotificationsView = React.lazy(() => import('./components/notifications/NotificationsView').then((m) => ({ default: m.NotificationsView })));
+const CreatePageView = React.lazy(() => import('./components/pages/CreatePageView').then((m) => ({ default: m.CreatePageView })));
+const ProfileView = React.lazy(() => import('./components/profile/ProfileView').then((m) => ({ default: m.ProfileView })));
+const EventsView = React.lazy(() => import('./components/events/EventsView').then((m) => ({ default: m.EventsView })));
+const MyPagesView = React.lazy(() => import('./pages/my-pages/MyPagesView').then((m) => ({ default: m.MyPagesView })));
+const PlumView = React.lazy(() => import('./components/plum/PlumView').then((m) => ({ default: m.PlumView })));
+const RecentSearchesPage = React.lazy(() => import('./components/search/RecentSearchesPage').then((m) => ({ default: m.RecentSearchesPage })));
+const SoundDetailModal = React.lazy(() => import('./components/sounds/SoundDetailModal').then((m) => ({ default: m.SoundDetailModal })));
+const CreateSoundModal = React.lazy(() => import('./components/sounds/CreateSoundModal').then((m) => ({ default: m.CreateSoundModal })));
 
 // Modals, Sheets, and Full-Page Subviews
 import { LocationRadiusModal } from './components/location/LocationRadiusModal';
-import { PostComposer } from './components/create/PostComposer';
-import { RallyComposerModal } from './components/create/RallyComposerModal';
-import { CreateCycleModal } from './components/cycles/CreateCycleModal';
-import { CreateGroupCycleModal } from './components/cycles/CreateGroupCycleModal';
-import { CreateGroupChatModal } from './components/messages/CreateGroupChatModal';
-import { CycleStoryViewerModal } from './components/cycles/CycleStoryViewerModal';
-import { CycleDetailModal } from './components/cycles/CycleDetailModal';
+const PostComposer = React.lazy(() => import('./components/create/PostComposer').then((m) => ({ default: m.PostComposer })));
+const RallyComposerModal = React.lazy(() => import('./components/create/RallyComposerModal').then((m) => ({ default: m.RallyComposerModal })));
+const CreateCycleModal = React.lazy(() => import('./components/cycles/CreateCycleModal').then((m) => ({ default: m.CreateCycleModal })));
+const CreateGroupCycleModal = React.lazy(() => import('./components/cycles/CreateGroupCycleModal').then((m) => ({ default: m.CreateGroupCycleModal })));
+const CreateGroupChatModal = React.lazy(() => import('./components/messages/CreateGroupChatModal').then((m) => ({ default: m.CreateGroupChatModal })));
+const CycleStoryViewerModal = React.lazy(() => import('./components/cycles/CycleStoryViewerModal').then((m) => ({ default: m.CycleStoryViewerModal })));
+const CycleDetailModal = React.lazy(() => import('./components/cycles/CycleDetailModal').then((m) => ({ default: m.CycleDetailModal })));
 import { PageDetailModal } from './components/pages/PageDetailModal';
 import { GroupProfileView } from './components/groups/GroupProfileView';
 import { ManageGroupModal } from './components/groups/ManageGroupModal';
@@ -776,7 +776,15 @@ const LalaoApp: React.FC = () => (
   <KlyroWalletProvider>
     <EventDistributionProvider>
       <LalaoProvider>
-        <LalaoAppContent />
+        <React.Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-theme-base">
+              <div className="w-8 h-8 rounded-full border-4 border-[#5E43F3]/25 border-t-[#5E43F3] animate-spin" />
+            </div>
+          }
+        >
+          <LalaoAppContent />
+        </React.Suspense>
       </LalaoProvider>
     </EventDistributionProvider>
   </KlyroWalletProvider>
