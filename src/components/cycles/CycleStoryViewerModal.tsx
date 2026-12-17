@@ -17,6 +17,7 @@ import {
   Plus,
   CheckCircle2,
   Smile,
+  ChevronLeft,
   ChevronRight,
   Clock,
 } from 'lucide-react';
@@ -68,6 +69,7 @@ export const CycleStoryViewerModal: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const storyAudioRef = useRef<HTMLAudioElement>(null);
   const commentInputRef = useRef<HTMLInputElement>(null);
+  const touchStartXRef = useRef<number | null>(null);
   const STORY_DURATION = 5500; // 5.5 seconds per slide (used for non-video)
   const progressIntervalRef = useRef<number | null>(null);
 
@@ -468,21 +470,41 @@ export const CycleStoryViewerModal: React.FC = () => {
         />
       )}
 
-      {/* External Circular Close Button (Desktop Top-Right, outside story card) */}
+      {/* Desktop Subtle Left/Right Navigation Arrows */}
       <button
-        id="btn-close-cycle-story-overlay"
-        onClick={closeCycleStory}
-        aria-label="Close story"
-        className="hidden sm:flex fixed top-6 right-6 w-10 h-10 rounded-full bg-black/75 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-md items-center justify-center text-white cursor-pointer z-50 transition-all shadow-lg border border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
-        title="Close Story (Esc)"
+        type="button"
+        onClick={handlePrevSlide}
+        aria-label="Previous story"
+        className="hidden sm:flex fixed left-4 lg:left-8 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md items-center justify-center text-white/85 hover:text-white cursor-pointer z-40 transition-all border border-white/15"
       >
-        <X className="w-5 h-5" />
+        <ChevronLeft className="w-5 h-5" />
+      </button>
+      <button
+        type="button"
+        onClick={handleNextSlide}
+        aria-label="Next story"
+        className="hidden sm:flex fixed right-4 lg:right-8 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md items-center justify-center text-white/85 hover:text-white cursor-pointer z-40 transition-all border border-white/15"
+      >
+        <ChevronRight className="w-5 h-5" />
       </button>
 
-      {/* Main Story Viewport — Full-screen on Mobile, Spacious Centered Stage on Tablet/Desktop */}
+      {/* Main Story Viewport — Edge-to-edge on Mobile (100vw x 100dvh), Centered Stage on Tablet/Desktop */}
       <div
         id="cycle-story-viewer-card"
-        className="w-full h-[100dvh] sm:h-[94dvh] sm:max-h-[920px] sm:w-[min(92vw,520px)] md:w-[min(86vw,560px)] lg:w-[min(62vw,600px)] sm:rounded-3xl relative overflow-hidden bg-gradient-to-b from-[#171720] via-[#121219] to-[#171720] sm:ring-1 sm:ring-white/10 text-white shadow-2xl flex flex-col justify-between"
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartXRef.current === null) return;
+          const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+          const deltaX = endX - touchStartXRef.current;
+          touchStartXRef.current = null;
+          if (Math.abs(deltaX) > 48) {
+            if (deltaX < 0) handleNextSlide();
+            else handlePrevSlide();
+          }
+        }}
+        className="w-[100vw] h-[100dvh] sm:h-[94dvh] sm:max-h-[920px] sm:w-[min(92vw,520px)] md:w-[min(86vw,560px)] lg:w-[min(62vw,600px)] sm:rounded-3xl relative overflow-hidden bg-gradient-to-b from-[#171720] via-[#121219] to-[#171720] text-white shadow-2xl flex flex-col justify-between"
       >
         {/* 1. TOP SEGMENTED PROGRESS BARS */}
         <div className="absolute top-0 left-0 right-0 z-30 px-3 pt-3 flex items-center gap-1.5 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
@@ -644,8 +666,8 @@ export const CycleStoryViewerModal: React.FC = () => {
                 closeCycleStory();
               }}
               aria-label="Close story"
-              className="flex sm:hidden w-8 h-8 rounded-full bg-black/55 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-xs items-center justify-center text-white cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
-              title="Close Story"
+              className="flex w-8 h-8 rounded-full bg-black/55 hover:bg-[#5E43F3] active:scale-95 backdrop-blur-xs items-center justify-center text-white cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E43F3]"
+              title="Close Story (Esc)"
             >
               <X className="w-4 h-4 text-white" />
             </button>
